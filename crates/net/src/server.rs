@@ -808,9 +808,12 @@ impl Server {
             self.send_all(now, &tells, |guest| guest.seat.is_some_and(|s| s.number == number));
         }
         while let Some(Chat { to, from, text, is_for_team }) = machine.online.chat.pop_front() {
-            // A server at which nobody plays has no player 0, so that what scripts say for him is from itself.
-            let is_there = machine.online.player(from).is_some();
-            let from = if is_there { from } else { OF_SERVER };
+            let from = match machine.online.is_server_itself(from) {
+                true => OF_SERVER,
+                // Whoever has gone says nothing any more.
+                false if machine.online.player(from).is_none() => continue,
+                false => from,
+            };
             let tells = written(&Tells::Said { from, text, is_for_team });
             self.send_all(now, &tells, |guest| guest.seat.is_some_and(|s| s.number == to));
         }

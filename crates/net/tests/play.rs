@@ -271,3 +271,41 @@ fn a_server_knows_its_guests_again_after_it_has_ended() {
     assert_eq!(run(&[&ada, &bo], ""), [Some((2, true)), None]);
     _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn what_somebody_has_said_goes_with_him_and_is_from_nobody_else() {
+    let mut game = Game::new("gone", Default::default());
+    game.enter(&Key::new().unwrap(), Game::visitor("Ada"));
+    game.run(0.5);
+    let named = |name: &str| openwarband_script::Newcomer {
+        name: name.into(),
+        identity: name.into(),
+        ..Default::default()
+    };
+    let runs = |game: &mut Game, script: &str| {
+        let script = game.house.program().named(script).unwrap();
+        assert!(game.house.run(script, &[]));
+    };
+    let heard = |game: &mut Game| {
+        game.run(0.3);
+        let said = game.guests[0].client.take_said().into_iter();
+        said.map(|line| (line.from, line.text)).collect::<Vec<_>>()
+    };
+    // Whoever is there is heard.
+    assert_eq!(game.house.join(named("Bo")).unwrap().number, 2);
+    runs(&mut game, "talks");
+    assert_eq!(heard(&mut game), [(2, "for the first".to_owned())]);
+    // He says something, goes, and nobody comes.
+    runs(&mut game, "talks");
+    game.house.drop_player(2);
+    assert_eq!(heard(&mut game), []);
+    // The next time, somebody else gets his number at once.
+    assert_eq!(game.house.join(named("Bo")).unwrap().number, 2);
+    runs(&mut game, "talks");
+    game.house.drop_player(2);
+    assert_eq!(game.house.join(named("Cy")).unwrap().number, 2);
+    assert_eq!(heard(&mut game), []);
+    // What scripts say for player 0 is from the server, at which nobody plays.
+    runs(&mut game, "greets");
+    assert_eq!(heard(&mut game), [(-1, "from the server".to_owned())]);
+}

@@ -36,6 +36,8 @@ fn module(name: &str) -> (PathBuf, Vec<String>) {
         .script("falls", "store_trigger_param_1 $fallen\nstore_trigger_param_2 $killer\nval_add $falls 1\ntry_begin\nagent_get_player_id :by $killer\nplayer_is_active :by\nplayer_get_kill_count :kills :by\nval_add :kills 1\nplayer_set_kill_count :by :kills\ntry_end")
         .script("joins", "store_trigger_param_1 :who\nval_add $joined 1\nmultiplayer_send_int_to_player :who 2 77")
         .script("leaves", "val_add $left 1")
+        .script("talks", "multiplayer_send_chat_message_to_player 1 2 \"for the first\"")
+        .script("greets", "multiplayer_send_chat_message_to_player 1 0 \"from the server\"")
         .script("wse_chat_message_received", "val_add $chats 1\nstr_store_string s9 s0\ntry_begin\nstr_equals s0 \"hush\"\nset_trigger_result 1\ntry_end")
         .script("ends", "val_add $ended 1")
         .script("spawns", "multiplayer_is_server\ntry_for_range :who 1 10\nplayer_is_active :who\nplayer_get_team_no :team :who\nlt :team 2\nplayer_get_agent_id :agent :who\nlt :agent 0\nplayer_spawn_new_agent :who 0\ntry_end")

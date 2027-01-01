@@ -34,6 +34,9 @@ const MOST_MAIL_BYTES: usize = 1 << 24;
 
 const MOST_BANS: usize = 1 << 14;
 
+/// The number of whoever plays at the server.
+const OWN_PLAYER: i64 = 0;
+
 const MOST_CHAT: usize = 256;
 
 /// Scenes that are played one after the other.
@@ -399,6 +402,12 @@ impl Online {
         (self.role == Role::Dedicated).then_some(&mut self.hosting)
     }
 
+    /// Whether this number stands for the server itself, and not for a player: that of its own player, if nobody plays
+    /// at it.
+    pub fn is_server_itself(&self, number: i64) -> bool {
+        number == OWN_PLAYER && self.player(number).is_none()
+    }
+
     /// Whether whoever has got this seat still sits there.
     pub fn has(&self, seat: Seat) -> bool {
         self.player(seat.number).is_some_and(|player| player.ticket == seat.ticket)
@@ -481,6 +490,7 @@ impl Online {
     fn forget(&mut self, player: i64) {
         self.arrived.retain(|(from, _)| *from != player);
         self.leaving.retain(|mail| mail.to != To::Player(player));
+        self.chat.retain(|chat| chat.from != player && chat.to != player);
         let arrived = self.arrived.iter().map(|(_, mail)| mail);
         self.bytes = arrived.chain(&self.leaving).map(Mail::bytes).sum();
     }
@@ -1185,7 +1195,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("multiplayer_send_chat_message_to_player", |m, v| {
         let (to, from, is_for_team) = (m.get(v, 0), m.get(v, 1), or(m, v, 3, 0) != 0);
-        if m.leads(v) && (from == 0 || m.known_player(v, 1).is_some()) && to != 0 {
+        let is_from_somebody = m.online.is_server_itself(from) || m.known_player(v, 1).is_some();
+        if is_from_somebody && m.leads(v) && to != OWN_PLAYER {
             let Some(text) = m.known_text(v, 2) else { return true };
             let text = within(&text, MOST_NAME).to_owned();
             m.online.chat.push_back(Chat { to, from, text, is_for_team });
