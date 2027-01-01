@@ -184,7 +184,7 @@ impl Mission {
         let kind = self.held(id)?;
         let length = kind.of(&self.rules.items)?.length.clamp(0, 1000) as f32 / 100.0;
         let bones = self.bones(figure, id);
-        let hand = bones.get(figure.item)?;
+        let hand = bones.get(figure.items[1])?;
         Some([Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end)))
     }
 

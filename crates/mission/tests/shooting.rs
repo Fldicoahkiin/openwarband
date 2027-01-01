@@ -80,7 +80,7 @@ fn rules() -> Rulebook {
         skeleton: Skeleton::new(&skeleton),
         clips: Arc::new(Clips::default()),
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
-        item: 19,
+        items: [14, 19],
         hands: [13, 18],
         foot: None,
     });

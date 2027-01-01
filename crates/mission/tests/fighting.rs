@@ -92,7 +92,7 @@ fn figure() -> Figure {
         skeleton: Skeleton::new(&skeleton),
         clips: Arc::new(Clips::default()),
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO; 2], radius: 0.25 }],
-        item: 19,
+        items: [14, 19],
         hands: [13, 18],
         foot: Some(FOOT),
     }
@@ -197,15 +197,20 @@ fn a_weapon_reaches_as_far_as_it_is_long() {
 }
 
 #[test]
-fn the_left_hand_hits_only_if_a_script_lets_it() {
-    // The sword in the right hand is too short by far.
-    let hits = |left_hits: bool| {
-        let mut mission = duel(1.4, &[SWORD, LONG], &[]);
+fn a_script_lets_the_left_hand_move_the_weapon_of_the_right_one() {
+    let hits = |far: f32, left_hits: bool, bone: usize| {
+        let mut mission = duel(far, &[SWORD, LONG], &[]);
         mission.agents.gear[0].held[1] = Some(1);
         mission.agents.extras_mut(0).left_hits = left_hits;
-        strike(&mut mission, 0).len()
+        Arc::make_mut(&mut mission.rules).figure.as_mut().unwrap().items[0] = bone;
+        let blows = strike(&mut mission, 0);
+        blows.iter().map(|(blow, _)| blow.weapon.unwrap().kind).collect::<Vec<_>>()
     };
-    assert_eq!((hits(false), hits(true)), (0, 1));
+    // A left hand as far ahead as his foot reaches somebody who is too far away for the right one. It is the sword that
+    // hits, and not what he holds there.
+    assert_eq!((hits(1.4, false, FOOT), hits(1.4, true, FOOT)), (vec![], vec![SWORD]));
+    // The right hand hits nobody then, as somebody without a left one shows.
+    assert_eq!((hits(1.0, false, 99), hits(1.0, true, 99)), (vec![SWORD], vec![]));
 }
 
 #[test]

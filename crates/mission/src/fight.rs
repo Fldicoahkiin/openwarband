@@ -416,8 +416,8 @@ pub struct Figure {
     pub skeleton: Skeleton,
     pub clips: Arc<Clips>,
     pub capsules: Vec<Capsule>,
-    /// The bone that carries what the right hand holds.
-    pub item: usize,
+    /// The bones that carry what the left and the right hand hold.
+    pub items: [usize; 2],
     /// The left and the right hand, for whoever strikes without a weapon.
     pub hands: [usize; 2],
     /// The foot that kicks.
@@ -427,7 +427,7 @@ pub struct Figure {
 impl PartialEq for Figure {
     /// Two are the same if weapons hit them in the same way.
     fn eq(&self, other: &Self) -> bool {
-        (self.item, self.hands, &self.capsules) == (other.item, other.hands, &other.capsules)
+        (self.items, self.hands, &self.capsules) == (other.items, other.hands, &other.capsules)
     }
 }
 
@@ -757,16 +757,9 @@ impl Mission {
             // As long as a hand.
             kind.map_or(0.15, |kind| kind.length.clamp(0, 1000) as f32 / 100.0)
         };
-        // How long the thing in his left hand is, for those whom it lets hit as well.
-        let left = |by: AgentId| {
-            let own = self.agents.extras(by).filter(|own| own.left_hits);
-            let place = own.and(self.agents.gear[by].held[1])?;
-            let item = self.agents.gear[by].items.get(usize::from(place))?.as_ref()?;
-            Some(item.of(&rules.items)?.length.clamp(0, 1000) as f32 / 100.0)
-        };
-        let all = self.agents.iter().filter(strikes).map(|by| (by, length(by), left(by)));
+        let all = self.agents.iter().filter(strikes).map(|by| (by, length(by)));
         let all: Vec<_> = all.collect();
-        let lengths = all.iter().map(|(_, length, left)| length.max(left.unwrap_or(0.0)));
+        let lengths = all.iter().map(|(_, length)| *length);
         let Some(longest) = lengths.reduce(f32::max) else { return };
         let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
         let places = alive.map(|id| (id, self.agents.frame(id).at));
@@ -774,21 +767,21 @@ impl Mission {
         let late = if self.has_late() { LATE } else { 0.0 };
         let squares = Squares::new(places, longest + ARMS + late);
         // Where the weapon of each one is, and whom it meets there.
-        let met = each(&all, |&(by, length, left)| {
+        let met = each(&all, |&(by, length)| {
             let weapon = self.held(by);
             let bones = self.bones(figure, by);
             // Without a weapon, either hand may be the one that strikes.
-            let hands = if weapon.is_some() { &[figure.item][..] } else { &figure.hands[..] };
-            let hands = hands.iter().map(|hand| (*hand, length));
-            let other = Some(figure.hands[0]).zip(left);
-            let blades: Vec<[Vec3; 2]> = (hands.chain(other).take(2))
-                .filter_map(|(hand, length)| Some((bones.get(hand)?, length)))
-                .map(|(hand, length)| {
-                    [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end))
-                })
+            let is_left = self.agents.extras(by).is_some_and(|own| own.left_hits);
+            let hands = match weapon {
+                Some(_) => &figure.items[usize::from(!is_left)..][..1],
+                None => &figure.hands[..],
+            };
+            let blades: Vec<[Vec3; 2]> = (hands.iter())
+                .filter_map(|hand| bones.get(*hand))
+                .map(|hand| [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end)))
                 .collect();
             let frame = self.agents.frame(by);
-            let (at, reach) = (frame.at, length.max(left.unwrap_or(0.0)) + ARMS);
+            let (at, reach) = (frame.at, length + ARMS);
             // How the weapon moves by itself, seen from the one who strikes.
             let back = frame.axes.transpose();
             let now = std::array::from_fn(|n| {

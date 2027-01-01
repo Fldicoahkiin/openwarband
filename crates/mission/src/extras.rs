@@ -46,7 +46,7 @@ pub struct Extras {
     pub personal: BTreeMap<u16, u16>,
     /// How bones are turned besides, seen from himself: from where, to where, since when and in how many seconds.
     pub bones: BTreeMap<usize, Turn>,
-    /// What he holds in his left hand hits as well when he strikes.
+    /// His left hand moves the weapon when he strikes, and not his right one.
     pub left_hits: bool,
     /// His own steps do nothing before then.
     pub slides: f64,
