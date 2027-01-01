@@ -4,6 +4,7 @@ use crate::{
     campaign::{About, Data, Faction, Item, Note, Quest, Visiting},
     chance::MERCHANDISE,
     machine::{Does, Event, Given, Machine},
+    shown::or,
     state::Kind,
 };
 use openwarband_words::say;
@@ -18,13 +19,16 @@ const AGENT: usize = 1 << 12;
 /// Groups of visitors that may wait in all scenes together.
 const MOST_VISITORS: usize = 1 << 14;
 
-/// Lets more people wait for a record in the scene whose visitors are being changed.
+/// Lets more people wait for a record in the scene whose visitors are being changed. `dna` is for all visitors of the
+/// record, and 0 leaves it as it is.
 fn visit(m: &mut Machine, record: i64, (troop, count): (i64, i64), dna: Option<i64>) -> bool {
     let place = (m.state.campaign.visited, record);
     if RECORDS.contains(&record) {
         m.invite(place, Visiting { troop, count, ..Visiting::default() });
-        if let Some(own) = m.state.campaign.visitors.get_mut(&place) {
-            own.dna = dna.filter(|dna| *dna != 0);
+        match dna {
+            Some(0) => (),
+            Some(dna) => m.look_alike(place, dna),
+            None => _ = m.state.campaign.visitor_dna.remove(&place),
         }
     }
     true
@@ -66,6 +70,14 @@ impl Machine {
                 "{MOST_VISITORS} groups of visitors wait already",
                 "已经有 {MOST_VISITORS} 批访客等着进场"
             ));
+        }
+    }
+
+    /// Gives all visitors of a record the same face and the same things.
+    fn look_alike(&mut self, place: (i64, i64), dna: i64) {
+        let known = &mut self.state.campaign.visitor_dna;
+        if known.len() < MOST_VISITORS || known.contains_key(&place) {
+            known.insert(place, dna);
         }
     }
 
@@ -264,11 +276,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let scene = m.state.campaign.visited;
         m.look(m.state.campaign.visitors.len());
         m.state.campaign.visitors.retain(|(of, _), _| *of != scene);
+        m.look(m.state.campaign.visitor_dna.len());
+        m.state.campaign.visitor_dna.retain(|(of, _), _| *of != scene);
         true
     }),
     ("set_visitor", |m, v| {
-        let dna = (v.count > 2).then(|| m.get(v, 2));
-        visit(m, m.get(v, 0), (m.get(v, 1), 1), dna)
+        let dna = or(m, v, 2, 0);
+        visit(m, m.get(v, 0), (m.get(v, 1), 1), Some(dna))
     }),
     ("set_visitors", |m, v| {
         let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));

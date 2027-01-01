@@ -393,7 +393,8 @@ fn visitors_wait_in_their_scene_and_do_not_say_where_the_player_goes() {
     let visitors: Vec<_> = (campaign.visitors.iter())
         .map(|((scene, record), who)| {
             let groups = who.groups.iter().map(|own| (own.troop, own.count));
-            (*scene, *record, groups.collect::<Vec<_>>(), who.dna)
+            let dna = campaign.visitor_dna.get(&(*scene, *record)).copied();
+            (*scene, *record, groups.collect::<Vec<_>>(), dna)
         })
         .collect();
     let wanted = [

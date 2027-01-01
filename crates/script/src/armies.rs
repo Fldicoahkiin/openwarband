@@ -564,7 +564,6 @@ impl Machine {
         let (campaign, came) = (&mut self.state.campaign, self.armies.lines[line].came);
         let place = (scene, line as i64);
         let queue = campaign.visitors.get_mut(&place)?;
-        let dna = queue.dna;
         let next = queue.groups.last_mut().map(|own| {
             own.count -= 1;
             *own
@@ -577,6 +576,7 @@ impl Machine {
             campaign.visitors.remove(&place);
         }
         let next = next?;
+        let dna = campaign.visitor_dna.get(&place).copied();
         let usual = 147 * campaign.seed + 79 * scene + 37 * line as i64 + 19 * came;
         let is_hero = campaign.troop(next.troop).is_some_and(|troop| troop.is_hero());
         Some((next, dna.or((!is_hero).then_some(usual))))
@@ -776,6 +776,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let scene = m.mission.as_ref().map(|mission| mission.scene);
         if let Some(scene) = scene.filter(|_| m.state.campaign.troop(troop).is_some()) {
             m.invite((scene, line), visiting);
+            m.state.campaign.visitor_dna.remove(&(scene, line));
         }
         true
     }),

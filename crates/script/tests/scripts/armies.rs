@@ -430,6 +430,31 @@ fn whoever_was_named_last_comes_first_and_only_once() {
 }
 
 #[test]
+fn a_record_has_one_number_for_the_looks_of_all_its_visitors() {
+    let module = Module::default()
+        .script("named", "modify_visitors_at_site 0\nset_visitor 0 trp_2 77\nset_visitor 0 trp_3 0")
+        .script("more", "set_visitor 0 trp_2")
+        .script("others", "set_visitors 0 trp_2 2")
+        .script("again", "reset_visitors\nset_visitor 0 trp_2");
+    let (mut machine, _) = war("one-number", module, &["3 8208 0 16 1"]);
+    machine.state.campaign.shown.met.party = -1;
+    machine.state.campaign.seed = 1000;
+    let mut dna = |names: &[&str]| -> Vec<u32> {
+        for name in names {
+            let part = machine.program().named(name).unwrap();
+            assert!(machine.run(part, &[]));
+        }
+        machine.begin_mission(rules(), &stage()).unwrap();
+        machine.mission.take().unwrap().agents.origins.iter().map(|own| own.dna).collect()
+    };
+    assert_eq!(dna(&["named"]), [77, 77]);
+    // It stays for those who come later, until others are named without one.
+    assert_eq!(dna(&["more"]), [77]);
+    assert_eq!(dna(&["more", "others"]), [147_000, 147_019, 147_038]);
+    assert_eq!(dna(&["named", "again"]), [147_000]);
+}
+
+#[test]
 fn a_party_loses_those_who_fall_and_heroes_keep_their_wounds() {
     let (mut machine, _) = war("losses", Module::default(), &[DEFENDERS, ATTACKERS]);
     machine.begin_mission(rules(), &stage()).unwrap();

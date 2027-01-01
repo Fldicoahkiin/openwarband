@@ -273,8 +273,6 @@ pub struct Visiting {
 #[serde(default)]
 pub struct Visitors {
     pub groups: Vec<Visiting>,
-    /// What the faces and the things of ordinary soldiers among them are drawn from, if a script has said it.
-    pub dna: Option<i64>,
 }
 
 /// A line of the log.
@@ -527,6 +525,10 @@ pub struct Campaign {
     /// Who will be in scenes: by the scene, and the record of the mission template that brings them in.
     #[serde(with = "pairs")]
     pub visitors: BTreeMap<(i64, i64), Visitors>,
+    /// What the faces and the things of the soldiers among them are drawn from, if a script has said it. It stays after they
+    /// have come, until a script names others without it.
+    #[serde(with = "pairs")]
+    pub visitor_dna: BTreeMap<(i64, i64), i64>,
     /// What the player can read again later.
     pub log: Log,
     /// What the player has in front of him.
