@@ -4,6 +4,7 @@
 //! no bit of them.
 
 mod contact;
+mod near;
 mod route;
 mod solid;
 mod walk;
@@ -55,6 +56,12 @@ pub struct Hit {
     pub out: Option<DVec3>,
     /// It has been touched from behind, where nobody is meant to be.
     pub back: bool,
+}
+
+impl Hit {
+    fn ground(self) -> Ground {
+        Ground { height: self.point.z, normal: self.normal, material: self.material }
+    }
 }
 
 /// The part of what belongs to nothing in particular.
@@ -235,9 +242,13 @@ impl Scene {
 
     /// The highest surface below a place, at most `reach` down.
     pub fn ground(&self, place: DVec3, reach: f64) -> Option<Ground> {
-        let start = place + DVec3::Z * GROUND_SLACK;
-        let hit = self.ray(start, DVec3::Z * -(reach.max(0.0) + GROUND_SLACK))?;
-        Some(Ground { height: hit.point.z, normal: hit.normal, material: hit.material })
+        let (start, way) = Self::down(place, reach);
+        self.ray(start, way).map(Hit::ground)
+    }
+
+    /// The ray that finds the ground below a place.
+    fn down(place: DVec3, reach: f64) -> (DVec3, DVec3) {
+        (place + DVec3::Z * GROUND_SLACK, DVec3::Z * -(reach.max(0.0) + GROUND_SLACK))
     }
 
     /// The first surface on the way from `start` to `start + way`.
@@ -280,16 +291,27 @@ impl Scene {
     }
 
     fn ray_among(&self, only: Option<u32>, start: DVec3, way: DVec3) -> Option<Hit> {
+        let seen = Cell::new(0);
+        let found = self.find_by_ray(only, start, way, &seen);
+        self.looked.fetch_add(seen.get(), Ordering::Relaxed);
+        found.map(Self::hit)
+    }
+
+    fn find_by_ray(
+        &self,
+        only: Option<u32>,
+        start: DVec3,
+        way: DVec3,
+        seen: &Cell<u64>,
+    ) -> Option<Found> {
         if way == DVec3::ZERO {
             return None;
         }
-        let (names, seen) = (|a: u32, b: u32| self.order(a, b), Cell::new(0));
+        let names = |a: u32, b: u32| self.order(a, b);
         let look = |id: u32, best: Option<Found>| {
-            self.shapes[&ShapeId(id)].ray(start, way, only, best, &seen, &names)
+            self.shapes[&ShapeId(id)].ray(start, way, only, best, seen, &names)
         };
-        let found = self.tree().ray(start, way, &seen, look);
-        self.looked.fetch_add(seen.get(), Ordering::Relaxed);
-        found.map(Self::hit)
+        self.tree().ray(start, way, seen, look)
     }
 
     /// What stops an upright capsule on a straight way. `foot` is its lowest point and `height` its
@@ -299,26 +321,36 @@ impl Scene {
     /// from it, but not into it. A capsule that starts inside something goes nowhere until it has
     /// been moved `out`.
     pub fn sweep(&self, foot: DVec3, radius: f64, height: f64, way: DVec3) -> Option<Hit> {
-        let capsule = Capsule::new(foot, radius, height);
-        let (names, seen) = (|a: u32, b: u32| self.order(a, b), Cell::new(0));
-        let find = |capsule: &Capsule, way: DVec3| {
-            let look = |id: u32, best: Option<Found>| {
-                self.shapes[&ShapeId(id)].sweep(capsule, way, best, &seen, &names)
-            };
-            self.tree().sweep(capsule, way, &seen, look).map(Self::hit)
+        let seen = Cell::new(0);
+        let find = |capsule: &Capsule, way: DVec3| self.find_by_sweep(capsule, way, &seen);
+        let hit = Self::stopped(&Capsule::new(foot, radius, height), way, find);
+        self.looked.fetch_add(seen.get(), Ordering::Relaxed);
+        hit
+    }
+
+    fn find_by_sweep(&self, capsule: &Capsule, way: DVec3, seen: &Cell<u64>) -> Option<Found> {
+        let names = |a: u32, b: u32| self.order(a, b);
+        let look = |id: u32, best: Option<Found>| {
+            self.shapes[&ShapeId(id)].sweep(capsule, way, best, seen, &names)
         };
-        let hit = find(&capsule, way);
-        self.looked.fetch_add(seen.take(), Ordering::Relaxed);
-        let mut hit = hit?;
+        self.tree().sweep(capsule, way, seen, look)
+    }
+
+    /// What stops a capsule, with the whole way out if it is inside something.
+    fn stopped(
+        capsule: &Capsule,
+        way: DVec3,
+        find: impl Fn(&Capsule, DVec3) -> Option<Found>,
+    ) -> Option<Hit> {
+        let mut hit = Self::hit(find(capsule, way)?);
         // Off the surface that it is in the deepest, and again if that has put it into another.
         if let Some(mut out) = hit.out {
             for _ in 1..MOST_PUSHES {
-                let next = find(&capsule.moved(out), DVec3::ZERO).and_then(|hit| hit.out);
-                let Some(more) = next else { break };
+                let next = find(&capsule.moved(out), DVec3::ZERO).map(Self::hit);
+                let Some(more) = next.and_then(|hit| hit.out) else { break };
                 out += more;
             }
             hit.out = Some(out);
-            self.looked.fetch_add(seen.take(), Ordering::Relaxed);
         }
         Some(hit)
     }

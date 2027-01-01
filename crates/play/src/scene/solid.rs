@@ -372,6 +372,22 @@ impl Shape {
         walk(&solid.nodes, |i| Bounds::of(&solid.corners[i]), path, limit, seen, visit);
     }
 
+    fn face(&self, i: usize) -> Face {
+        let corners = self.triangle(i);
+        let triangle = Triangle::new(corners.map(|c| c.as_dvec3()));
+        let (material, part) = (self.solid.materials[i], self.part(i));
+        Face { bounds: Bounds::of(&self.solid.corners[i]), corners, triangle, material, part }
+    }
+
+    /// Finds the triangles in a box and a little around it.
+    pub fn gather(&self, low: DVec3, high: DVec3, seen: &Cell<u64>, faces: &mut Vec<Face>) {
+        let path = self.path((low + high) * 0.5, DVec3::ZERO, [(high - low) * 0.5; 2]);
+        self.walk(&path, 1.0, seen, |i, _, limit| {
+            faces.extend((!self.is_hidden(i)).then(|| self.face(i)));
+            limit
+        });
+    }
+
     /// The first triangle on the way from `start` to `start + way`, seen from either side.
     pub fn ray(
         &self,
@@ -384,21 +400,30 @@ impl Shape {
     ) -> Option<Found> {
         let path = self.path(start, way, [DVec3::ZERO; 2]);
         self.walk(&path, best.map_or(1.0, |b| b.share), seen, |i, _, limit| {
-            let part = self.part(i);
-            if self.is_hidden(i) || only.is_some_and(|only| only != part) {
-                return best.map_or(1.0, |b| b.share);
-            }
-            let corners = self.triangle(i);
-            let triangle = Triangle::new(corners.map(|c| c.as_dvec3()));
-            if let Some((share, contact)) = ray(&triangle, start, way)
-                && share <= limit
-            {
-                let material = self.solid.materials[i];
-                let found = Found { share, depth: 0.0, contact, material, part, corners };
-                best = Found::or(best, found, names);
+            if !self.is_hidden(i) && only.is_none_or(|only| only == self.part(i)) {
+                best = self.face(i).ray(start, way, limit, best, names);
             }
             best.map_or(1.0, |b| b.share)
         });
+        best
+    }
+
+    /// The same among some of its triangles.
+    pub fn ray_among(
+        &self,
+        faces: &[Face],
+        start: DVec3,
+        way: DVec3,
+        mut best: Option<Found>,
+        names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
+    ) -> Option<Found> {
+        let path = self.path(start, way, [DVec3::ZERO; 2]);
+        for face in faces {
+            let limit = best.map_or(1.0, |b| b.share);
+            if path.enters(face.bounds.low, face.bounds.high, beyond(limit)).is_some() {
+                best = face.ray(start, way, limit, best, names);
+            }
+        }
         best
     }
 
@@ -413,27 +438,92 @@ impl Shape {
     ) -> Option<Found> {
         let path = self.path(capsule.low, way, around(capsule));
         self.walk(&path, best.map_or(1.0, |b| b.share), seen, |i, from, limit| {
-            if self.is_hidden(i) {
-                return best.map_or(1.0, |b| b.share);
-            }
-            let corners = self.triangle(i);
-            let triangle = Triangle::new(corners.map(|c| c.as_dvec3()));
-            let (material, part) = (self.solid.materials[i], self.part(i));
-            // A capsule whose way only comes to the box of a triangle is not near the triangle yet.
-            let near = from == 0.0;
-            if near && let Some((depth, contact)) = depth(&triangle, capsule) {
-                let found = Found { share: 0.0, depth, contact, material, part, corners };
-                best = Found::or(best, found, names);
-            } else if let Some(share) = meet(&triangle, capsule, way, near)
-                && share <= limit
-            {
-                let contact = triangle.contact(&capsule.moved(way * share));
-                let found = Found { share, depth: 0.0, contact, material, part, corners };
-                best = Found::or(best, found, names);
+            if !self.is_hidden(i) {
+                best = self.face(i).stop(capsule, way, from, limit, best, names);
             }
             best.map_or(1.0, |b| b.share)
         });
         best
+    }
+
+    /// The same among some of its triangles.
+    pub fn sweep_among(
+        &self,
+        faces: &[Face],
+        capsule: &Capsule,
+        way: DVec3,
+        mut best: Option<Found>,
+        names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
+    ) -> Option<Found> {
+        let path = self.path(capsule.low, way, around(capsule));
+        for face in faces {
+            let limit = best.map_or(1.0, |b| b.share);
+            if let Some(from) = path.enters(face.bounds.low, face.bounds.high, beyond(limit)) {
+                best = face.stop(capsule, way, from, limit, best, names);
+            }
+        }
+        best
+    }
+}
+
+/// A triangle of a shape, where it stands in the scene.
+pub struct Face {
+    /// Among the triangles of the shape.
+    bounds: Bounds,
+    corners: [Vec3; 3],
+    triangle: Triangle,
+    material: u32,
+    part: u32,
+}
+
+impl Face {
+    fn found(&self, share: f64, depth: f64, contact: Contact) -> Found {
+        let Self { material, part, corners, .. } = *self;
+        Found { share, depth, contact, material, part, corners }
+    }
+
+    fn ray(
+        &self,
+        start: DVec3,
+        way: DVec3,
+        limit: f64,
+        best: Option<Found>,
+        names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
+    ) -> Option<Found> {
+        match ray(&self.triangle, start, way) {
+            Some((share, contact)) if share <= limit => {
+                Found::or(best, self.found(share, 0.0, contact), names)
+            }
+            _ => best,
+        }
+    }
+
+    /// Stops a capsule that gets into its box after `from`.
+    fn stop(
+        &self,
+        capsule: &Capsule,
+        way: DVec3,
+        from: f32,
+        limit: f64,
+        best: Option<Found>,
+        names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
+    ) -> Option<Found> {
+        let triangle = &self.triangle;
+        if triangle.is_clear_of(capsule, way) {
+            return best;
+        }
+        // A capsule whose way only comes to the box of a triangle is not near the triangle yet.
+        let near = from == 0.0;
+        if near && let Some((depth, contact)) = depth(triangle, capsule) {
+            return Found::or(best, self.found(0.0, depth, contact), names);
+        }
+        match meet(triangle, capsule, way, near) {
+            Some(share) if share <= limit => {
+                let contact = triangle.contact(&capsule.moved(way * share));
+                Found::or(best, self.found(share, 0.0, contact), names)
+            }
+            _ => best,
+        }
     }
 }
 
@@ -501,6 +591,16 @@ impl Tree {
         look: impl FnMut(u32, Option<Found>) -> Option<Found>,
     ) -> Option<Found> {
         self.walk(&Path::new(start, way, [DVec3::ZERO; 2]), seen, look)
+    }
+
+    /// The shapes in a box.
+    pub fn gather(&self, low: DVec3, high: DVec3, seen: &Cell<u64>, mut found: impl FnMut(u32)) {
+        let path = Path::new((low + high) * 0.5, DVec3::ZERO, [(high - low) * 0.5; 2]);
+        let bounds = |i: usize| self.shapes[i].1;
+        walk(&self.nodes, bounds, &path, 1.0, seen, |i, _, limit| {
+            found(self.shapes[i].0);
+            limit
+        });
     }
 
     /// The same for a capsule.

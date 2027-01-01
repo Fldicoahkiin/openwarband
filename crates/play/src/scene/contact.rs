@@ -50,6 +50,8 @@ pub struct Contact {
 pub struct Triangle {
     corners: [DVec3; 3],
     normal: DVec3,
+    /// So narrow that its normal is no measure for a distance.
+    is_thin: bool,
 }
 
 /// An edge has the same numbers in both triangles that share it, whichever way it runs in them.
@@ -60,7 +62,21 @@ fn sorted(a: DVec3, b: DVec3) -> (DVec3, DVec3) {
 impl Triangle {
     pub fn new(corners: [DVec3; 3]) -> Self {
         let [a, b, c] = corners;
-        Self { corners, normal: (b - a).cross(c - a).normalize_or_zero() }
+        let across = (b - a).cross(c - a);
+        let long = (b - a).length_squared().max((c - a).length_squared());
+        let is_thin = across.length_squared() < 1e-12 * long * long;
+        Self { corners, normal: across.normalize_or_zero(), is_thin }
+    }
+
+    /// Whether a capsule stays so far on one side on its whole way that nothing else need be asked.
+    pub fn is_clear_of(&self, capsule: &Capsule, way: DVec3) -> bool {
+        // More than what gets lost in the numbers.
+        const SLACK: f64 = 1e-6;
+        let low = (capsule.low - self.corners[0]).dot(self.normal);
+        let (up, on) = (self.normal.z * capsule.length, way.dot(self.normal));
+        let (least, most) = (low + up.min(0.0) + on.min(0.0), low + up.max(0.0) + on.max(0.0));
+        let reach = capsule.radius + TOUCH + SLACK;
+        !self.is_thin && (least > reach || most < -reach)
     }
 
     fn edges(&self) -> [(DVec3, DVec3); 3] {

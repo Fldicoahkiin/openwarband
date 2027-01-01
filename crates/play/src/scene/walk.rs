@@ -1,6 +1,6 @@
 //! How something on two feet gets about: along walls, up steps, down slopes and off ledges.
 
-use super::{Ground, Hit, Scene};
+use super::{Ground, Hit, Scene, near::Near};
 use glam::DVec3;
 
 /// What walks. Its body is a capsule.
@@ -54,13 +54,13 @@ impl Walker {
     }
 
     /// The part of the body that nothing may get into. What is lower than a step is no obstacle.
-    fn sweep(&self, scene: &Scene, foot: DVec3, way: DVec3) -> Option<Hit> {
+    fn sweep(&self, scene: &Near, foot: DVec3, way: DVec3) -> Option<Hit> {
         let height = (self.height - self.step).max(self.side() * 2.0);
         scene.sweep(foot + DVec3::Z * self.step, self.side(), height, way)
     }
 
     /// The same for a level way. What it walks into stops it a little earlier than what is beside it.
-    fn ahead(&self, scene: &Scene, foot: DVec3, way: DVec3) -> Option<Hit> {
+    fn ahead(&self, scene: &Near, foot: DVec3, way: DVec3) -> Option<Hit> {
         let (length, more) = (way.length(), self.radius - self.side());
         let hit = self.sweep(scene, foot, way * ((length + more) / length))?;
         let share = (hit.share * (length + more) - more).max(0.0) / length;
@@ -68,7 +68,7 @@ impl Walker {
     }
 
     /// The ground at most `down` below a foot, or up to a step above it.
-    fn below(&self, scene: &Scene, foot: DVec3, down: f64) -> Option<Below> {
+    fn below(&self, scene: &Near, foot: DVec3, down: f64) -> Option<Below> {
         let from = foot + DVec3::Z * self.step;
         // A ball instead of a point, which would fall through the gap between two planks.
         let radius = self.radius * 0.6;
@@ -100,7 +100,7 @@ impl Walker {
 
     /// The last place on the way from a foot where its head still has room when it has come up to the
     /// ground there. Something hangs too low above `to`.
-    fn under(&self, scene: &Scene, foot: DVec3, to: DVec3) -> DVec3 {
+    fn under(&self, scene: &Near, foot: DVec3, to: DVec3) -> DVec3 {
         /// Halves of the way, down to a few millimetres.
         const HALVES: usize = 6;
         let (mut free, mut last, mut low) = (foot, 0.0, 1.0);
@@ -122,7 +122,7 @@ impl Walker {
 
     /// Goes as far as it can, then on along the wall that is in the way. One that stands follows the
     /// ground.
-    fn slide(&self, scene: &Scene, foot: DVec3, way: DVec3, stands: bool) -> (DVec3, Option<Hit>) {
+    fn slide(&self, scene: &Near, foot: DVec3, way: DVec3, stands: bool) -> (DVec3, Option<Hit>) {
         let (mut foot, mut rest, mut wall) = (foot, way, None);
         let mut before = None;
         for _ in 0..MOST_WALLS {
@@ -178,21 +178,26 @@ impl Scene {
     /// falls, until there is ground.
     pub fn walk(&self, foot: DVec3, walker: &Walker, way: DVec3) -> Walk {
         let mut foot = foot;
+        // As far as it gets, with a step down and one up.
+        let wide = DVec3::splat(walker.radius + way.truncate().length() + 0.05);
+        let low = foot - wide.with_z(walker.step * 2.0 + walker.radius - way.z.min(0.0));
+        let high = foot + wide.with_z(walker.step + walker.height + way.z.max(0.0) + 0.05);
+        let near = &Near::new(self, low, high);
         // Something may have been put where it is.
-        if let Some(out) = walker.sweep(self, foot, DVec3::ZERO).and_then(|hit| hit.out) {
+        if let Some(out) = walker.sweep(near, foot, DVec3::ZERO).and_then(|hit| hit.out) {
             foot += out.with_z(0.0);
         }
-        let stands = way.z <= 0.0 && walker.below(self, foot, TOUCHING).is_some();
+        let stands = way.z <= 0.0 && walker.below(near, foot, TOUCHING).is_some();
         if way.z > 0.0 {
-            let head = self.sweep(foot, walker.side(), walker.height, DVec3::Z * way.z);
+            let head = near.sweep(foot, walker.side(), walker.height, DVec3::Z * way.z);
             foot.z += way.z * head.map_or(1.0, |hit| hit.share);
         }
-        let (mut foot, wall) = walker.slide(self, foot, way.with_z(0.0), stands);
+        let (mut foot, wall) = walker.slide(near, foot, way.with_z(0.0), stands);
         if way.z > 0.0 {
             return Walk { foot, ground: None, wall };
         }
         let down = if stands { walker.step } else { -way.z };
-        let ground = walker.below(self, foot, down).map(|(ground, _)| ground);
+        let ground = walker.below(near, foot, down).map(|(ground, _)| ground);
         foot.z = ground.map_or(foot.z + way.z, |ground| ground.height);
         Walk { foot, ground, wall }
     }
