@@ -6,11 +6,13 @@ use crate::{
     costs::Spread,
     keys,
     over::Over,
+    performance::{self, Parts, Performance},
     session::{Session, Setup},
 };
 use anyhow::{Result, anyhow};
 use openwarband_agent::{Agent, Next};
 use openwarband_play::{Due, Key, Ticks};
+use openwarband_version::VERSION;
 use openwarband_words::{Words, say};
 use std::{
     sync::{
@@ -160,7 +162,7 @@ impl App {
         let Some(setup) = self.setup.take() else { return Ok(()) };
         let [width, height] = setup.size;
         let attributes = Window::default_attributes()
-            .with_title("OpenWarband")
+            .with_title(format!("OpenWarband {VERSION}"))
             .with_inner_size(PhysicalSize::new(width, height));
         let window = Arc::new(events.create_window(attributes)?);
         let (rate, seconds) = (self.rate, self.seconds);
@@ -365,6 +367,8 @@ impl Times {
     }
 }
 
+/// With F10 they turn to how much the window tells about how fast the game runs.
+const CTRL: [&str; 2] = ["left_ctrl", "right_ctrl"];
 /// Steps of an agent that are made up for in one picture.
 const MOST_STEPS: u64 = 6;
 /// A game that has run for this long has got going.
@@ -428,7 +432,7 @@ fn play_one(
     [held, bench_on, points_on]: [&AtomicBool; 3],
 ) -> Result<Option<Over>> {
     let mut size = setup.size;
-    let (opening, by_hand) = (setup.agent.clone(), setup.by_hand);
+    let (opening, by_hand, tells) = (setup.agent.clone(), setup.by_hand, setup.performance);
     let (game, work) = setup.game()?;
     let mut session = Session::new(setup, game.as_ref(), work)?;
     session.drawer.hurry();
@@ -458,7 +462,11 @@ fn play_one(
     let mut settled = false;
     let mut times = Times::default();
     let mut before = start;
-    let (mut pictures, mut counted) = (0u32, start);
+    let mut performance = Performance::new(start);
+    if let Some(tells) = tells {
+        performance::tell(&mut session, tells)?;
+    }
+    let mut ctrl = false;
     loop {
         let now = Instant::now();
         let length = Ticks(ticks(now).0 - last.0);
@@ -480,6 +488,16 @@ fn play_one(
         let (mut quit, mut back) = (false, false);
         while let Ok((at, what)) = signals.try_recv() {
             let time = Ticks(ticks(at).0.saturating_add_signed(-lost));
+            match what {
+                What::Down(key) if CTRL.contains(&key.name()) => ctrl = true,
+                What::Up(key) if CTRL.contains(&key.name()) => ctrl = false,
+                What::Lost => ctrl = false,
+                _ => {}
+            }
+            if ctrl && what.is_down("f10") {
+                performance.turn(&mut session)?;
+                continue;
+            }
             if by_hand
                 && let Some(editing) = &mut session.editing
                 && (bench.on || what.is_down("tab"))
@@ -579,6 +597,11 @@ fn play_one(
                 let [card, strokes] = session.drawer.card();
                 let next = now - before;
                 times.add([played - now, drew - played, showed - drew, next, card, strokes]);
+                let waited = session.drawer.waited();
+                let drawing = (drew - played).saturating_sub(waited);
+                let parts =
+                    Parts { game: played - now, drawing, waiting: waited + (showed - drew), card };
+                performance.add(next, parts);
                 before = now;
             }
             // The picture before stays. A model may be half written, for example.
@@ -597,22 +620,16 @@ fn play_one(
             session.play.plugins.refresh();
         }
         let said = bench.said(session.editing.as_ref());
-        if said != told {
-            window.set_title(&format!("OpenWarband{said}"));
-            told.clone_from(&said);
-        }
-        pictures += 1;
-        let passed = now.duration_since(counted).as_secs_f64();
-        if passed > 1.0 {
-            let rate = f64::from(pictures) / passed;
+        if performance.renew(now, &mut session)? || said != told {
             let trouble = session.stopped().or_else(|| session.trouble.clone());
             let trouble = trouble.map(|trouble| format!(" · {trouble}")).unwrap_or_default();
-            let agent = held.load(Ordering::Relaxed);
-            let who = if agent { " · an agent plays, Escape takes over" } else { "" };
-            window.set_title(&format!(
-                "OpenWarband · {rate:.0} pictures a second{who}{said}{trouble}"
-            ));
-            (pictures, counted) = (0, now);
+            let who = match held.load(Ordering::Relaxed) {
+                true => say!(" · an agent plays, Escape takes over", " · AI 在玩，按 Esc 自己来"),
+                false => Words::default(),
+            };
+            let (title, rate) = (performance::title(&session), performance.rate);
+            window.set_title(&format!("{title} · {rate:.0} FPS{who}{said}{trouble}"));
+            told.clone_from(&said);
         }
         match period {
             Some(period) => {

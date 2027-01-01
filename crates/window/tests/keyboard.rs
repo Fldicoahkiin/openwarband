@@ -133,6 +133,7 @@ fn run(rate: f64) {
         remaster: vec![],
         size: [800, 450],
         listening: Default::default(),
+        performance: None,
         agent: None,
     };
     let (listener, heard) = channel();
@@ -373,6 +374,7 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
         remaster: vec![],
         size: [1280, 720],
         listening: Default::default(),
+        performance: None,
         agent: Some(Opening {
             access: Access::Editor,
             key_file: key_file.clone(),

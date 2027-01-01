@@ -166,6 +166,7 @@ fn the_next_session_keeps_what_the_player_has_changed_in_this_one() {
         remaster: vec![],
         size: [320, 180],
         listening: Default::default(),
+        performance: None,
         agent: Some(opening),
     };
     let left = |agent| Some(Left { agent, pack_off: true, ..Left::default() });

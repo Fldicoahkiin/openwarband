@@ -18,7 +18,7 @@ use openwarband_model::Room;
 use openwarband_play::{Batch, Blend, BodyId, Figure, Parameters, Point, Wearer, World};
 use openwarband_remaster::Packs;
 use openwarband_render::{
-    Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
+    Affine, Api, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, ScreenId, Shadows,
     SheetId, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
     TextureSource, TextureUse, TransparentOrder, Vertex,
@@ -84,7 +84,17 @@ impl Screens<'_> {
         open: &openwarband_screens::Screens,
         size: [u32; 2],
     ) -> Result<()> {
-        let Self { shelf, game, pictures, sheet } = self;
+        self.lay_on(self.sheet, renderer, open, size)
+    }
+
+    fn lay_on(
+        &mut self,
+        sheet: SheetId,
+        renderer: &mut Renderer,
+        open: &openwarband_screens::Screens,
+        size: [u32; 2],
+    ) -> Result<()> {
+        let Self { shelf, game, pictures, .. } = self;
         let size = size.map(|edge| edge as f32);
         let draw = || openwarband_screens::draw(open, &**shelf, size);
         let mut drawn = draw();
@@ -94,7 +104,7 @@ impl Screens<'_> {
         }
         let studio = Studio { library: game, shelf, paintings: &open.paintings };
         let (pieces, runs) = pictures.sheet(renderer, &studio, &drawn);
-        Ok(renderer.update_sheet(*sheet, &pieces, &runs)?)
+        Ok(renderer.update_sheet(sheet, &pieces, &runs)?)
     }
 }
 
@@ -139,6 +149,12 @@ pub struct Drawer<'a> {
     map: Option<Atlas<'a>>,
     names: Option<SheetId>,
     on_map: bool,
+    /// The sheet over everything else, and whether there is anything on it.
+    top: Option<SheetId>,
+    has_top: bool,
+    /// What the last picture came to, and how long it waited for the graphics card.
+    drawn: [u64; 3],
+    waited: Duration,
     /// What can fly there, by the names of the items.
     missiles: HashMap<String, usize>,
     still: Option<View>,
@@ -268,6 +284,10 @@ impl<'a> Drawer<'a> {
             map: None,
             names: None,
             on_map: false,
+            top: None,
+            has_top: false,
+            drawn: [0; 3],
+            waited: Duration::ZERO,
             missiles: HashMap::new(),
             still,
             shown: None,
@@ -289,6 +309,19 @@ impl<'a> Drawer<'a> {
     pub fn show_screens(&mut self, shelf: Rc<GameShelf>, game: &'a openwarband_assets::Library) {
         let (sheet, pictures) = (self.renderer.create_sheet(), shelf::Pictures::default());
         self.screens = Some(Screens { shelf, game, pictures, sheet });
+    }
+
+    pub fn has_screens(&self) -> bool {
+        self.screens.is_some()
+    }
+
+    /// Lays this over everything else, from the next picture on until the next time. Nothing without screens.
+    pub fn write_over(&mut self, open: Option<&openwarband_screens::Screens>) -> Result<()> {
+        let open = open.zip(self.screens.as_mut());
+        self.has_top = open.is_some();
+        let Some((open, screens)) = open else { return Ok(()) };
+        let sheet = *self.top.get_or_insert_with(|| self.renderer.create_sheet());
+        screens.lay_on(sheet, &mut self.renderer, open, self.size)
     }
 
     /// Puts what the module shows at this moment onto its sheet.
@@ -600,6 +633,23 @@ impl<'a> Drawer<'a> {
         format!("{:?}", self.renderer.adapter())
     }
 
+    /// The name of the graphics card, and what it is spoken to with.
+    pub fn card_and_api(&self) -> (&str, Api) {
+        let adapter = self.renderer.adapter();
+        (&adapter.name, adapter.api)
+    }
+
+    /// The draws of the last picture that the camera or a light saw, all its draws, and the triangles of all
+    /// passes.
+    pub fn drawn(&self) -> [u64; 3] {
+        self.drawn
+    }
+
+    /// How much of the time for the last picture went by until the graphics card was done with one before.
+    pub fn waited(&self) -> Duration {
+        self.waited
+    }
+
     pub fn resize(&mut self, size: [u32; 2]) -> Result<()> {
         if size != self.size && size[0] > 0 && size[1] > 0 {
             self.renderer.destroy_target(self.target)?;
@@ -899,9 +949,13 @@ impl<'a> Drawer<'a> {
         // Menus lie over the names on the map.
         let names = self.names.filter(|_| self.on_map);
         let screens = self.screens.iter().map(|screens| screens.sheet);
-        let sheets: Vec<_> = veil.into_iter().chain(names).chain(screens).collect();
+        let top = self.top.filter(|_| self.has_top);
+        let sheets: Vec<_> = veil.into_iter().chain(names).chain(screens).chain(top).collect();
         let over = Over { strokes: &strokes, sheets: &sheets };
-        self.renderer.render_over(self.target, &frame, over)?;
+        let report = self.renderer.render_over(self.target, &frame, over)?;
+        let triangles = report.passes.iter().map(|pass| pass.triangles).sum();
+        self.drawn = [report.visible as u64, report.draws as u64, triangles];
+        self.waited = report.waited;
         drop(values);
         self.surfaces.end(&mut self.renderer)?;
         self.beat = beat;

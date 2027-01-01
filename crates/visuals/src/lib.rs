@@ -22,7 +22,7 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
 /// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 9] = [
+pub static PARAMETERS: [EngineParameter; 10] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -60,6 +60,12 @@ pub static PARAMETERS: [EngineParameter; 9] = [
         say!(
             "What is seen: 0 the picture, 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to.",
             "看什么：0 画面，1 远近，2 表面朝哪边，3 怎样移动，4 能投影的灯照出的光，5 太阳照得到的地方，6 四周的光有多少照进来，7 灯照得到的地方。"
+        )
+    }),
+    EngineParameter::whole("picture.performance", 2.0, [0.0, 2.0], Origin::Engine, || {
+        say!(
+            "What the window tells about how fast the game runs: 0 nothing, 1 the pictures a second, 2 that and what the time and the memory go into. Ctrl+F10 turns to the next one.",
+            "窗口里显示多少运行情况：0 不显示，1 只有每秒多少帧，2 再加上时间和内存花在哪里。按 Ctrl+F10 换下一种。"
         )
     }),
     EngineParameter::switch("remaster.on", true, Origin::Engine, || {

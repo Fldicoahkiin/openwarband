@@ -55,6 +55,7 @@ fn player(game: &Path, module: &str, folder: &Path, name: &str, address: &str) -
         visuals: None,
         size: [640, 360],
         listening: Listening::default(),
+        performance: None,
         agent: None,
     }
 }

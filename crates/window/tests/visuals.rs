@@ -50,6 +50,7 @@ fn tavern(game: PathBuf) -> Setup {
         remaster: vec![],
         size: [320, 180],
         listening: Default::default(),
+        performance: None,
         agent: None,
     }
 }

@@ -15,6 +15,7 @@ pub mod models;
 pub mod over;
 mod pad;
 pub mod people;
+mod performance;
 pub mod pictures;
 mod reach;
 mod remaster;

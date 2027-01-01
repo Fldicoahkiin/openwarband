@@ -108,6 +108,9 @@ pub struct Setup {
     pub listening: Listening,
     /// Lets agents play.
     pub agent: Option<Opening>,
+    /// How much the window tells about how fast the game runs, in place of what the player has chosen last. See
+    /// `picture.performance`.
+    pub performance: Option<f64>,
 }
 
 impl Setup {
@@ -685,6 +688,38 @@ impl<'a> Session<'a> {
         let mut world = self.play.plugins.world_mut();
         looks::show(&mut world, &self.start.looks, &self.drawer.library);
         Ok(())
+    }
+
+    /// The folder of the module that is played or whose scene is there.
+    pub fn module_name(&self) -> Option<&str> {
+        let over = self.start.over.as_ref().map(|over| over.desk.module());
+        over.or_else(|| self.visit.as_ref().map(|visit| &*visit.module))
+    }
+
+    /// The name of the scene that is there.
+    pub fn place_name(&self) -> Option<String> {
+        self.drawer.place().map(|place| place.scene).filter(|scene| !scene.is_empty())
+    }
+
+    /// The folder in `languages` for texts over the game while no module runs.
+    pub fn texts(&self) -> &'static str {
+        match self.start.language {
+            openwarband_play::Language::English => "en",
+            openwarband_play::Language::Chinese => "cns",
+        }
+    }
+
+    /// Whether anything can be written over the game, which takes the letters of the game. They are fetched if
+    /// there is only a scene so far.
+    pub fn can_write(&mut self) -> Result<bool> {
+        if let (false, Some(visit), Some(game)) =
+            (self.drawer.has_screens(), &self.visit, self.game)
+        {
+            let folder = Folder::of(&visit.game, &visit.module);
+            let shelf = GameShelf::open(game, &visit.game, &folder, self.texts())?;
+            self.drawer.show_screens(Rc::new(shelf), game);
+        }
+        Ok(self.drawer.has_screens())
     }
 
     /// Goes into the scene of a mission if scripts want one. Whoever lets the game go on calls this behind it.

@@ -3115,6 +3115,7 @@ dependencies = [
  "clap",
  "gilrs",
  "glam 0.34.4",
+ "libc",
  "openwarband-agent",
  "openwarband-assets",
  "openwarband-edit",

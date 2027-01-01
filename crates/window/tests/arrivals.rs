@@ -48,6 +48,7 @@ fn setup(game: PathBuf) -> Setup {
         remaster: vec![],
         size: [320, 180],
         listening: Listening::default(),
+        performance: None,
         agent: None,
     }
 }

@@ -42,6 +42,15 @@ impl From<Speech> for Language {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum Performance {
+    Off,
+    /// The pictures a second.
+    Rate,
+    /// That, and what the time and the memory go into.
+    All,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Allowed {
     /// What a player can see and do.
     Player,
@@ -88,6 +97,10 @@ struct Arguments {
     /// The size of the picture in pixels, as WIDTHxHEIGHT.
     #[arg(long, default_value = "1280x720", value_parser = size)]
     size: [u32; 2],
+    /// What is written over the game about how fast it runs. Ctrl+F10 turns to the next one. What the player has
+    /// chosen last if left out.
+    #[arg(long, env = "OPENWARBAND_PERFORMANCE")]
+    performance: Option<Performance>,
     /// Pictures a second. As many as the screen shows if left out, or 60 without a window.
     #[arg(long)]
     rate: Option<f64>,
@@ -271,6 +284,10 @@ const CHINESE: &[(&str, &str)] = &[
     ("language", "插件和全部消息用的语言，不写就跟随系统"),
     ("size", "画面的宽和高，单位是像素，写成 宽x高"),
     ("rate", "每秒多少张画面。不写时和屏幕一致，没有窗口时是 60"),
+    (
+        "performance",
+        "在游戏上面写多少运行情况：off 不写，rate 只写每秒多少帧，all 再加上时间和内存花在哪里。按 Ctrl+F10 换下一种。不写就用玩家上次选的",
+    ),
     ("settings", "保存插件设置的文件"),
     ("scene", "搭起游戏里的一个场景，例如 `scn_village_1`"),
     (
@@ -517,6 +534,7 @@ fn main() -> Result<()> {
             (None, false) => Listening::Speakers,
         },
         agent,
+        performance: arguments.performance.map(|tells| f64::from(tells as u8)),
     };
     let thread = std::thread::Builder::new().stack_size(openwarband_play::STACK);
     if let Some(path) = arguments.picture {

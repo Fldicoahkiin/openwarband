@@ -68,7 +68,18 @@ fn whole() -> Option<u64> {
     Some(kilobytes << 10)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn whole() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v0>::zeroed();
+    // SAFETY: the flavor says which structure stands there, and it has room for all of it.
+    let failed = unsafe {
+        libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V0, usage.as_mut_ptr().cast())
+    };
+    // SAFETY: every number is fine in it, and it began with zeros.
+    (failed == 0).then(|| unsafe { usage.assume_init() }.ri_phys_footprint)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn whole() -> Option<u64> {
     None
 }
@@ -79,6 +90,11 @@ fn mb(bytes: u64) -> f64 {
 
 fn engine() -> u64 {
     HELD.load(Ordering::Relaxed).max(0) as u64
+}
+
+/// Megabytes that the program holds, as the system counts them where it does.
+pub fn megabytes() -> f64 {
+    mb(whole().unwrap_or_else(engine))
 }
 
 /// The whole, what the program has asked for, and what of that is Lua, in one line. `when` begins it.

@@ -63,6 +63,7 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
             remaster: vec![],
             size: [480, 640],
             listening: Default::default(),
+            performance: None,
             agent: None,
         },
         None,

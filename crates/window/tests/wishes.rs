@@ -43,6 +43,7 @@ fn setup(game: &Path, folder: &Path) -> Setup {
         remaster: vec![],
         size: SIZE,
         listening: Listening::default(),
+        performance: None,
         agent: None,
     }
 }

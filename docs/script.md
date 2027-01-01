@@ -616,6 +616,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--record file` | Writes all input at the end |
 | `--replay file` | Plays it again |
 | `--rate 15` | Pictures a second. Without it, each one waits for the screen |
+| `--performance off` | Writes nothing over the game about how fast it runs. `rate` leaves the pictures a second, `all` [tells everything](#performance) |
 | `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments. At the end it says how low and how far the bodies of plugins have been, and which of them fell out of the scene, when, and whether they came back. At every full hour it clears the garbage of Lua away, and says how much memory Lua, the engine and the graphics driver have |
 | `--headless 2 --blind` | Needs no graphics card either, and leaves out the scenes of the game. Everything else runs as usual. For testing plugins |
 | `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
@@ -641,6 +642,26 @@ A recording is text and can be written by hand. An event names its step, counted
 ```
 
 `--record` adds five more things, which may be left out: `engine` with the version that made it, `settings` with the values at the start, `changed` with those that were changed during the game and the step, `frames` with the lengths of the pictures, and `results` with 16 digits for each step. They stand for all the numbers that plugins gave to bodies in that step, and for where it was seen from. Two runs were the same, bit for bit, for as long as these digits are the same.
+
+<a id="performance"></a>
+### How fast it runs
+
+The title of the window names the engine with its version, the module, what draws, and the pictures a second. In the upper left corner the window tells more. Ctrl+F10 turns from everything to nothing and then to the pictures a second alone, and that stays so the next time. The line "Show framerate" in the options does the same, and so does the parameter [`picture.performance`](parameters.md#picture).
+
+| | |
+|---|---|
+| FPS, 1% low | Pictures a second, and how fast the slowest in a hundred still come. If the second number is far below the first, the game stutters |
+| The bars | The last 150 pictures, each as high as it took. The line is at 60 pictures a second |
+| Game speed | At 100% there are 60 steps a second. Below that the computer cannot keep up, and the game goes on in slow motion |
+| CPU | Milliseconds of a picture for steps, plugins and scripts, for getting the drawing ready, and for waiting: for the graphics card and for the screen. If most of it is waiting, the graphics card is what holds the game back |
+| Cores busy | How many processor cores worked at the same time, on average |
+| GPU | Milliseconds that the graphics card worked on a picture |
+| Drawn | The draws that the camera or a light saw, of all in the scene, and the triangles of all passes |
+| People, horses, missiles | Those that are alive, and what is flying. Only in a scene with a mission |
+| Memory | What the program holds, and the part of it that plugins hold in Lua |
+| The last two lines | The scene and where the camera is in it, the version, the module, the graphics card and the size of the picture |
+
+Without the files of a game there are no letters to write with, and only the title tells the pictures a second. A module or a plugin can lay the numbers out in another way with a `performance.lua` of its own, see [screens](screens.md#original).
 
 <a id="same"></a>
 ## The same result every time
