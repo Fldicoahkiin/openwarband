@@ -68,7 +68,7 @@ impl Clips {
         (out, missing)
     }
 
-    fn get(&self, name: &str) -> Option<&assets::Clip> {
+    pub(crate) fn get(&self, name: &str) -> Option<&assets::Clip> {
         // Nearly all names are in small letters.
         self.0.get(name).or_else(|| self.0.get(&name.to_ascii_lowercase()))
     }

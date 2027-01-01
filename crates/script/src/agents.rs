@@ -1,5 +1,5 @@
-//! Operations on agents. Without a mission, or for a number that nobody has, a condition does not hold,
-//! what asks for somebody or something gets -1, what asks for a number gets 0, and the others do nothing.
+//! Operations on agents. Without a mission, or for a number that nobody has, a condition does not hold, and the others
+//! do nothing: what they would write stays as it was.
 
 use crate::{
     Position,
@@ -92,29 +92,37 @@ fn is(m: &mut Machine, v: Given, holds: fn(&Mission, AgentId, &Values) -> bool) 
     m.mission.as_ref().is_some_and(|mission| holds(mission, id, &values))
 }
 
-/// Writes a number that belongs to the agent in the second place.
-fn number(m: &mut Machine, v: Given, get: fn(&Mission, AgentId, &Values) -> i64) -> bool {
-    read(m, v, 0, get)
-}
-
-/// The same for something that has a number itself.
-fn which(m: &mut Machine, v: Given, get: fn(&Mission, AgentId, &Values) -> Option<i64>) -> bool {
+/// Writes something about the agent in the second place. If there is no such thing, the variable stays as it is.
+fn known(m: &mut Machine, v: Given, get: fn(&Mission, AgentId, &Values) -> Option<i64>) -> bool {
     let (id, values) = (m.whom(v, 1), m.values(v));
     let found = m.mission.as_ref().zip(id).and_then(|(mission, id)| get(mission, id, &values));
-    m.put(v, 0, found.unwrap_or(-1));
+    found.into_iter().for_each(|found| m.put(v, 0, found));
     true
 }
 
-fn read(
-    m: &mut Machine,
-    v: Given,
-    otherwise: i64,
-    get: fn(&Mission, AgentId, &Values) -> i64,
-) -> bool {
+/// The same for what every agent has.
+fn number(m: &mut Machine, v: Given, get: fn(&Mission, AgentId, &Values) -> i64) -> bool {
     let (id, values) = (m.whom(v, 1), m.values(v));
-    let found = m.mission.as_ref().zip(id).map(|(mission, id)| get(mission, id, &values));
-    m.put(v, 0, found.unwrap_or(otherwise));
+    if let Some((mission, id)) = m.mission.as_ref().zip(id) {
+        let found = get(mission, id, &values);
+        m.put(v, 0, found);
+    }
     true
+}
+
+/// The same for somebody or something by its number, with -1 for nobody and nothing.
+fn which(m: &mut Machine, v: Given, get: fn(&Mission, AgentId, &Values) -> Option<i64>) -> bool {
+    let (id, values) = (m.whom(v, 1), m.values(v));
+    if let Some((mission, id)) = m.mission.as_ref().zip(id) {
+        let found = get(mission, id, &values);
+        m.put(v, 0, found.unwrap_or(-1));
+    }
+    true
+}
+
+/// A place among the things of somebody, or nothing for one that nobody has.
+fn place_of(value: i64) -> Option<usize> {
+    usize::try_from(value).ok().filter(|place| *place < ITEM_SLOTS)
 }
 
 /// Writes a place that belongs to the agent in the second place.
@@ -135,11 +143,20 @@ fn change(m: &mut Machine, v: Given, does: fn(&mut Mission, AgentId, &Values)) -
     true
 }
 
+/// The same for a change that knows more than the values.
+fn with(m: &mut Machine, v: Given, does: impl FnOnce(&mut Mission, AgentId)) -> bool {
+    let id = m.whom(v, 0);
+    if let Some((mission, id)) = m.mission.as_mut().zip(id) {
+        does(mission, id);
+    }
+    true
+}
+
 /// The same with a place that comes second.
 fn change_at(m: &mut Machine, v: Given, does: fn(&mut Mission, AgentId, Frame, &Values)) -> bool {
-    let (id, values, frame) = (m.whom(v, 0), m.values(v), m.position(v, 1).into());
-    if let (Some(mission), Some(id)) = (&mut m.mission, id) {
-        does(mission, id, frame, &values);
+    let (id, values, place) = (m.whom(v, 0), m.values(v), m.known_positions(v, [1]));
+    if let (Some(mission), Some(id), Some([place])) = (&mut m.mission, id, place) {
+        does(mission, id, place.into(), &values);
     }
     true
 }
@@ -293,7 +310,7 @@ macro_rules! factor {
     ($get:literal, $set:literal, $which:ident) => {
         [
             ($get, |m, v| {
-                read(m, v, 100, |mission, id, _| whole(mission.agents.factors[id].$which * 100.0))
+                number(m, v, |mission, id, _| whole(mission.agents.factors[id].$which * 100.0))
             }),
             ($set, |m, v| {
                 change(m, v, |mission, id, v| {
@@ -467,9 +484,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     // What he has.
     ("agent_get_wielded_item", |m, v| which(m, v, wielded)),
     ("agent_get_wielded_item_slot_no", |m, v| {
-        which(m, v, |mission, id, v| {
+        known(m, v, |mission, id, v| {
             let hand = usize::try_from(v.get(2)).ok()?;
-            mission.agents.gear[id].held.get(hand)?.map(i64::from)
+            Some(mission.agents.gear[id].held.get(hand)?.map_or(-1, i64::from))
         })
     }),
     ("agent_get_item_slot", |m, v| {
@@ -479,23 +496,35 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_get_item_slot_modifier", |m, v| {
-        number(m, v, |mission, id, v| slot(mission, id, v.get(2)).map_or(0, |i| i.modifier.into()))
+        known(m, v, |mission, id, v| {
+            let place = place_of(v.get(2))?;
+            Some(mission.agents.gear[id].items[place].map_or(0, |item| item.modifier.into()))
+        })
     }),
+    // It is new again after that, with all of its shots and points.
     ("agent_set_item_slot_modifier", |m, v| {
+        let modifier = m.get(v, 2);
+        if !(0..=MOST_MODIFIER).contains(&modifier) {
+            m.wrong(say!("there is no modifier {modifier}", "没有 {modifier} 号修饰"));
+            return true;
+        }
         change(m, v, |mission, id, v| {
-            let value = v.get(2) as i32;
+            let (rules, value) = (mission.rules.clone(), v.get(2) as i32);
             if let Some(item) = slot_mut(mission, id, v.get(1)) {
                 item.modifier = value;
+                item.refill(&rules.items);
             }
         })
     }),
+    ("agent_get_item_slot_flags", |m, v| {
+        known(m, v, |mission, id, v| {
+            let item = mission.agents.gear[id].items[place_of(v.get(2))?];
+            Some(item.map_or(0, |item| state(mission, &item)))
+        })
+    }),
     ("agent_get_ammo", |m, v| number(m, v, shots)),
-    ("agent_get_ammo_for_slot", |m, v| {
-        number(m, v, |mission, id, v| slot(mission, id, v.get(2)).map_or(0, |i| i.ammo.into()))
-    }),
-    ("agent_get_item_cur_ammo", |m, v| {
-        number(m, v, |mission, id, v| slot(mission, id, v.get(2)).map_or(0, |i| i.ammo.into()))
-    }),
+    ("agent_get_ammo_for_slot", |m, v| known(m, v, shots_at)),
+    ("agent_get_item_cur_ammo", |m, v| known(m, v, shots_at)),
     ("agent_set_item_slot_ammo", |m, v| {
         change(m, v, |mission, id, v| {
             let most = slot(mission, id, v.get(1)).map(|item| item.most_ammo(&mission.rules.items));
@@ -505,16 +534,22 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_get_item_slot_hit_points", |m, v| {
-        number(m, v, |mission, id, v| {
-            slot(mission, id, v.get(2)).map_or(0, |item| item.hit_points.into())
+        known(m, v, |mission, id, v| {
+            let item = mission.agents.gear[id].items[place_of(v.get(2))?];
+            Some(item.map_or(0, |item| state(mission, &item) & 0xffff))
         })
     }),
     ("agent_set_item_slot_hit_points", |m, v| {
         change(m, v, |mission, id, v| {
-            let kinds = &mission.rules.items;
-            let most = slot(mission, id, v.get(1)).map(|item| item.most_hit_points(kinds));
-            if let (Some(most), Some(item)) = (most, slot_mut(mission, id, v.get(1))) {
-                item.hit_points = v.get(2).min(most.into()).max(0) as i32;
+            let rules = mission.rules.clone();
+            let Some(item) = slot_mut(mission, id, v.get(1)) else { return };
+            // What has shots keeps those there that are gone.
+            let shots = item.most_ammo(&rules.items);
+            let most = if shots > 0 { shots } else { item.most_hit_points(&rules.items) };
+            let value = v.get(2).clamp(0, most.into()) as i32;
+            match shots > 0 {
+                true => item.ammo = most - value,
+                false => item.hit_points = value,
             }
         })
     }),
@@ -564,10 +599,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_get_animation_progress", |m, v| {
-        number(m, v, |mission, id, v| {
+        known(m, v, |mission, id, v| {
             let channels = &mission.agents.doing[id].channels;
-            let channel = usize::try_from(v.get(2)).ok().and_then(|n| channels.get(n));
-            channel.map_or(0, |channel| whole(channel.progress * 100.0))
+            let channel = channels.get(usize::try_from(v.get(2)).ok()?)?;
+            Some((channel.progress * 100.0) as i64)
         })
     }),
     ("agent_set_animation", |m, v| {
@@ -602,13 +637,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_set_stand_animation", |m, v| {
-        change(m, v, |mission, id, v| {
-            mission.agents.doing[id].stands = u16::try_from(v.get(1)).ok();
+        let action = m.action(v, 1);
+        with(m, v, |mission, id| {
+            action.into_iter().for_each(|action| mission.agents.doing[id].stands = action);
         })
     }),
     ("agent_set_walk_forward_animation", |m, v| {
-        change(m, v, |mission, id, v| {
-            mission.agents.doing[id].walks = u16::try_from(v.get(1)).ok();
+        let action = m.action(v, 1);
+        with(m, v, |mission, id| {
+            action.into_iter().for_each(|action| mission.agents.doing[id].walks = action);
         })
     }),
     ("agent_get_attack_action", |m, v| {
@@ -631,10 +668,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         change(m, v, |mission, id, v| mission.agents.minds[id].alarmed = v.is_on(1))
     }),
     ("agent_set_scripted_destination", |m, v| {
-        change_at(m, v, |mission, id, at, v| send(mission, id, at, v, true))
+        m.lower(v, 1, 2) && change_at(m, v, |mission, id, at, v| send(mission, id, at, v, true))
     }),
     ("agent_set_scripted_destination_no_attack", |m, v| {
-        change_at(m, v, |mission, id, at, v| send(mission, id, at, v, false))
+        m.lower(v, 1, 2) && change_at(m, v, |mission, id, at, v| send(mission, id, at, v, false))
     }),
     ("agent_get_scripted_destination", |m, v| {
         place(m, v, |mission, id| mission.agents.minds[id].goes)
@@ -756,12 +793,26 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     // What he carries of the scene.
     ("agent_get_attached_scene_prop", |m, v| {
-        which(m, v, |mission, id, _| mission.agents.carried[id].map(|carried| carried.prop))
+        known(m, v, |mission, id, v| {
+            let carried = mission.agents.carried[id].get(usize::try_from(v.get(2)).ok()?)?;
+            Some(carried.map_or(-1, |carried| carried.prop))
+        })
     }),
     ("agent_set_attached_scene_prop", |m, v| {
+        let prop = m.get(v, 1);
+        if prop >= 0 && m.prop(v, 1).is_none() {
+            return true;
+        }
         change(m, v, |mission, id, v| {
-            let prop = Some(v.get(1)).filter(|prop| *prop >= 0);
-            mission.agents.carried[id] = prop.map(|prop| Carried { prop, offset: Vec3::ZERO });
+            let bones = mission.rules.body(mission.agents.kinds[id]);
+            let bones = bones.map_or(0, |figure| figure.skeleton.bones());
+            let place = usize::try_from(v.get(2)).ok();
+            let Some(place) = place.and_then(|at| mission.agents.carried[id].get_mut(at)) else {
+                return;
+            };
+            let bone = usize::try_from(v.get(3)).ok().filter(|bone| *bone < bones).unwrap_or(0);
+            let (prop, turns) = (v.get(1), v.is_on(4));
+            *place = (prop >= 0).then_some(Carried { prop, offset: Vec3::ZERO, bone, turns });
         })
     }),
     ("agent_set_attached_scene_prop_x", |m, v| carry(m, v, 0)),
@@ -781,11 +832,56 @@ fn slot_mut(mission: &mut Mission, id: AgentId, place: i64) -> Option<&mut Item>
 
 /// Moves what he carries, in centimetres.
 fn carry(m: &mut Machine, v: Given, axis: usize) -> bool {
-    let (id, values) = (m.whom(v, 0), m.values(v));
-    if let Some(carried) =
-        m.mission.as_mut().zip(id).and_then(|(mission, id)| mission.agents.carried[id].as_mut())
-    {
-        carried.offset[axis] = values.get(1) as f32 / 100.0;
+    let values = m.values(v);
+    with(m, v, |mission, id| {
+        let place = usize::try_from(values.get(2)).ok();
+        let carried = place.and_then(|at| mission.agents.carried[id].get_mut(at)?.as_mut());
+        carried.into_iter().for_each(|own| own.offset[axis] = values.get(1) as f32 / 100.0);
+    })
+}
+
+/// `imod_large_bag` in `header_items.py`, the last one of them.
+const MOST_MODIFIER: i64 = 42;
+
+/// What the original keeps about a piece in one number: what a shield can still take, or how many shots are gone, and
+/// its modifier in the upper byte.
+fn state(mission: &Mission, item: &Item) -> i64 {
+    let shots = item.most_ammo(&mission.rules.items);
+    let low = match shots > 0 {
+        true => i64::from((shots - item.ammo).clamp(0, 0xff)),
+        false => i64::from(item.hit_points.clamp(0, 0xffff)),
+    };
+    low | i64::from(item.modifier & 0xff) << 24
+}
+
+/// Shots that the piece in a place has left.
+fn shots_at(mission: &Mission, id: AgentId, values: &Values) -> Option<i64> {
+    let item = mission.agents.gear[id].items[place_of(values.get(2))?];
+    Some(item.map_or(0, |item| item.ammo.into()))
+}
+
+impl Machine {
+    /// The animation that a value names, or none at all for one below 0. The answer is nothing for one that is not
+    /// there, which is written down.
+    pub(crate) fn action(&mut self, given: Given, at: usize) -> Option<Option<u16>> {
+        let number = self.get(given, at);
+        if number < 0 {
+            return Some(None);
+        }
+        let action = u16::try_from(number).ok();
+        let actions = self.mission.as_ref().map(|mission| &mission.rules.actions);
+        let action = action.filter(|n| actions.is_none_or(|own| own.get(*n).is_some()));
+        if action.is_none() {
+            self.wrong(say!("there is no animation {number}", "没有 {number} 号动作"));
+        }
+        action.map(Some)
     }
-    true
+
+    /// Brings the place in a register to the ground below it, if the value behind `wants` says so.
+    fn lower(&mut self, given: Given, at: usize, wants: usize) -> bool {
+        if self.get(given, wants) != 0 {
+            self.lower_to_ground(given, at);
+        }
+        true
+    }
 }

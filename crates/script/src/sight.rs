@@ -5,6 +5,7 @@
 
 use crate::{
     machine::{Does, Given, Machine},
+    online::Role,
     state::Position,
     triggers::Place,
 };
@@ -32,6 +33,8 @@ const MOST_HUNG: usize = 4096;
 const MOST_BURSTS: usize = 512;
 /// Seconds that the camera or the colour may take for one way.
 const MOST_SECONDS: f64 = 86_400.0;
+/// How much slower a way may begin and end than it goes in between.
+const MOST_SMOOTH: i64 = 1000;
 /// Metres to the back of the world, where `module.ini` says nothing about `far_plane_distance`.
 const FAR: f32 = 1250.0;
 /// Width and height of the screen as scripts count them.
@@ -104,18 +107,22 @@ struct Way<T> {
     /// Seconds that have passed, and those that all of it takes.
     passed: f64,
     length: f64,
-    /// Begins and ends slowly.
-    smooth: bool,
+    /// How much slower it begins and ends than it goes in between. With 0 it always goes alike.
+    smooth: f32,
 }
 
 impl<T: Goes> Way<T> {
     fn at(value: T) -> Self {
-        Self { from: value, to: value, passed: 0.0, length: 0.0, smooth: false }
+        Self { from: value, to: value, passed: 0.0, length: 0.0, smooth: 0.0 }
     }
 
     fn part(&self) -> f32 {
         let part = if self.passed < self.length { self.passed / self.length } else { 1.0 } as f32;
-        if self.smooth { part * part * (3.0 - 2.0 * part) } else { part }
+        let half = self.smooth * std::f32::consts::PI / 2.0;
+        match half > 0.0 {
+            true => 0.5 + ((part - 0.5) * 2.0 * half).atan() / (2.0 * half.atan()),
+            false => part,
+        }
     }
 
     fn now(&self) -> T {
@@ -123,7 +130,8 @@ impl<T: Goes> Way<T> {
     }
 
     /// Goes to another value in so many milliseconds, from where it is now.
-    fn go(&mut self, to: T, milliseconds: i64, smooth: bool) {
+    fn go(&mut self, to: T, milliseconds: i64, smooth: i64) {
+        let smooth = smooth.clamp(0, MOST_SMOOTH) as f32;
         let length = (milliseconds.max(0) as f64 / 1000.0).min(MOST_SECONDS);
         *self = Self { from: self.now(), to, passed: 0.0, length, smooth };
     }
@@ -148,6 +156,31 @@ enum Lead {
         from: Eye,
         way: Way<f32>,
     },
+}
+
+/// An agent whom the camera of a script goes with. Its place is counted from his then.
+#[derive(Clone, Copy, Debug)]
+struct Followed {
+    agent: i64,
+    /// It turns with him as well.
+    turns: bool,
+    at: Position,
+}
+
+/// A movement that the camera of a script goes through, with the place from where it begins.
+#[derive(Clone, Copy, Debug)]
+struct Film {
+    action: u16,
+    passed: f32,
+    from: Position,
+}
+
+/// How far the view of the player still turns by itself.
+#[derive(Clone, Copy, Debug, Default)]
+struct Turning {
+    /// Radians to the left and up.
+    left: [f32; 2],
+    seconds: f32,
 }
 
 /// Something that particles and lamps hang from.
@@ -182,6 +215,8 @@ pub enum Hung {
     Lamp {
         flicker: f32,
         seconds: f32,
+        /// Metres that it reaches, if a script says so. Otherwise that follows from its colour.
+        range: Option<f32>,
     },
 }
 
@@ -242,7 +277,12 @@ pub struct Sight {
     /// The player looks through the eyes of the one whom he plays.
     pub first_person: bool,
     pub weather: Weather,
+    /// Radians to the left and up by which the view of the player turns in this step besides what he does himself.
+    pub turned: [f32; 2],
+    turning: Turning,
     lead: Lead,
+    follows: Option<Followed>,
+    film: Option<Film>,
     /// Red, green, blue and how much of the picture it covers.
     tint: Way<[f32; 4]>,
     hanging: Vec<Hanging>,
@@ -260,7 +300,11 @@ impl Default for Sight {
             skies: None,
             first_person: false,
             weather: Weather::default(),
+            turned: [0.0; 2],
+            turning: Turning::default(),
             lead: Lead::Engine,
+            follows: None,
+            film: None,
             tint: Way::at([0.0; 4]),
             hanging: vec![],
             bursts: VecDeque::new(),
@@ -304,7 +348,17 @@ impl Sight {
     pub fn eye(&self, own: Eye) -> Eye {
         match &self.lead {
             Lead::Engine => own,
-            Lead::Script { at, aperture } => Eye { at: at.now(), aperture: aperture.now() },
+            Lead::Script { at, aperture } => {
+                let (own, aperture) = (at.now(), aperture.now());
+                let at = match self.follows {
+                    Some(Followed { turns: true, at, .. }) => at.with(&own),
+                    Some(Followed { at, .. }) => {
+                        Position { place: moved(own.place, at.place), ..own }
+                    }
+                    None => own,
+                };
+                Eye { at, aperture }
+            }
             Lead::Back { from, way } => {
                 let part = way.now();
                 let at = from.at.towards(own.at, part);
@@ -381,6 +435,63 @@ fn color(number: i64) -> [f32; 4] {
     [16, 8, 0, 24].map(|shift| (number >> shift & 0xff) as f32 / 255.0)
 }
 
+fn moved(place: [f32; 3], by: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|n| place[n] + by[n])
+}
+
+impl Machine {
+    /// Where somebody is whom the camera goes with.
+    fn place_of_agent(&self, agent: i64) -> Option<Position> {
+        let agents = &self.mission.as_ref()?.agents;
+        Some(agents.frame(agents.find(agent)?).into())
+    }
+
+    /// Lets the camera of a script go with somebody, or through a movement. At the end of that, the engine has it again.
+    fn carry_camera(&mut self, seconds: f64) {
+        if let Some(Followed { agent, .. }) = self.sight.follows {
+            let at = self.place_of_agent(agent);
+            match at.zip(self.sight.follows.as_mut()) {
+                Some((at, follows)) => follows.at = at,
+                None => self.sight.follows = None,
+            }
+        }
+        let (Some(mut film), Some(mission)) = (self.sight.film, &self.mission) else { return };
+        film.passed += seconds as f32;
+        let place = mission.rules.film(film.action, film.passed);
+        match (place, &mut self.sight.lead) {
+            (Some(place), Lead::Script { at, .. }) => {
+                *at = Way::at(film.from.with(&place.into()));
+                self.sight.film = Some(film);
+            }
+            (None, lead @ Lead::Script { .. }) => (*lead, self.sight.film) = (Lead::Engine, None),
+            _ => self.sight.film = None,
+        }
+    }
+
+    /// Turns the view of the player a little further, if a script wants it.
+    fn turn_view(&mut self, seconds: f64) {
+        let Turning { left, seconds: rest } = self.sight.turning;
+        let share = if rest > seconds as f32 { seconds as f32 / rest } else { 1.0 };
+        self.sight.turned = left.map(|left| left * share);
+        let seconds = (rest - seconds as f32).max(0.0);
+        self.sight.turning = Turning { left: left.map(|left| left * (1.0 - share)), seconds };
+    }
+}
+
+/// Turns the view of whoever plays an agent. Turns that come together add up, and the longer time counts for what is
+/// left of all.
+fn turn_view(m: &mut Machine, v: Given) -> bool {
+    let (Some(id), values) = (m.whom(v, 0), m.values(v)) else { return true };
+    let is_own = m.mission.as_ref().is_some_and(|mission| mission.player == Some(id));
+    if is_own && m.online.role != Role::Guest {
+        let [up, left] = [1, 2].map(|at| values.real(at).to_radians());
+        let turning = &mut m.sight.turning;
+        turning.left = [turning.left[0] + left, turning.left[1] + up];
+        turning.seconds = turning.seconds.max((values.get(3).max(0) as f32 / 1000.0).min(3600.0));
+    }
+    true
+}
+
 fn moves(m: &mut Machine, change: impl FnOnce(&mut Way<Position>, &mut Way<f32>)) -> bool {
     // Without a mission, and while the engine leads the camera, it stays where it is.
     if m.mission.is_some()
@@ -403,7 +514,7 @@ fn set_mode(m: &mut Machine, v: Given) -> bool {
         _ if by_hand => Lead::Script { at: Way::at(now.at), aperture: Way::at(now.aperture) },
         Lead::Script { .. } if m.get(v, 1) > 0 => {
             let mut way = Way::at(0.0);
-            way.go(1.0, m.get(v, 1), m.get(v, 2) != 0);
+            way.go(1.0, m.get(v, 1), m.get(v, 2));
             Lead::Back { from: now, way }
         }
         Lead::Back { from, way } => Lead::Back { from, way },
@@ -542,6 +653,8 @@ impl Machine {
     /// Lets time pass for the camera, and hears whether the player wants to see through other eyes.
     pub(crate) fn look_on(&mut self, seconds: f64) {
         self.sight.pass(seconds);
+        self.carry_camera(seconds);
+        self.turn_view(seconds);
         if self.mission.is_some() && self.keys.clicks(CHANGE_VIEW) {
             self.sight.first_person ^= true;
         }
@@ -560,7 +673,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         moves(m, |at, _| *at = Way::at(to))
     }),
     ("mission_cam_animate_to_position", |m, v| {
-        let (to, time, smooth) = (m.position(v, 0), m.get(v, 1), m.get(v, 2) != 0);
+        let (to, time, smooth) = (m.position(v, 0), m.get(v, 1), m.get(v, 2));
         moves(m, |at, _| at.go(to, time, smooth))
     }),
     ("mission_cam_get_aperture", |m, v| {
@@ -573,24 +686,43 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         moves(m, |_, aperture| *aperture = Way::at(to))
     }),
     ("mission_cam_animate_to_aperture", |m, v| {
-        let (to, time, smooth) = (m.get(v, 0).clamp(1, 170) as f32, m.get(v, 1), m.get(v, 2) != 0);
+        let (to, time, smooth) = (m.get(v, 0).clamp(1, 170) as f32, m.get(v, 1), m.get(v, 2));
         moves(m, |_, aperture| aperture.go(to, time, smooth))
     }),
     ("mission_cam_animate_to_position_and_aperture", |m, v| {
         let (place, wide) = (m.position(v, 0), m.get(v, 1).clamp(1, 170) as f32);
-        let (time, smooth) = (m.get(v, 2), m.get(v, 3) != 0);
+        let (time, smooth) = (m.get(v, 2), m.get(v, 3));
         moves(m, |at, aperture| {
             at.go(place, time, smooth);
             aperture.go(wide, time, smooth);
         })
     }),
+    ("mission_cam_set_target_agent", |m, v| {
+        if let Some(agent) = m.whom(v, 0).map(|id| id as i64)
+            && let Some(at) = m.place_of_agent(agent)
+        {
+            m.sight.follows = Some(Followed { agent, turns: m.get(v, 1) != 0, at });
+        }
+        true
+    }),
+    ("mission_cam_clear_target_agent", |m, _| {
+        m.sight.follows = None;
+        true
+    }),
+    ("mission_cam_set_animation", |m, v| {
+        if let (Some(Some(action)), Lead::Script { at, .. }) = (m.action(v, 0), &m.sight.lead) {
+            m.sight.film = Some(Film { action, passed: 0.0, from: at.now() });
+        }
+        true
+    }),
+    ("agent_add_view_rotation", turn_view),
     ("mission_cam_set_screen_color", |m, v| {
         m.sight.tint = Way::at(color(m.get(v, 0)));
         true
     }),
     ("mission_cam_animate_to_screen_color", |m, v| {
         let (to, time) = (color(m.get(v, 0)), m.get(v, 1));
-        m.sight.tint.go(to, time, false);
+        m.sight.tint.go(to, time, 0);
         true
     }),
     ("is_camera_in_first_person", |m, _| m.sight.first_person),
@@ -668,7 +800,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 ];
 
 fn add_lamp(m: &mut Machine, v: Given) -> bool {
-    let flicker = m.get(v, 0).clamp(0, 100) as f32 / 100.0;
-    let seconds = m.get(v, 1).clamp(0, 100_000) as f32 / 100.0;
-    hang(m, Hung::Lamp { flicker, seconds }, None)
+    let [flicker, seconds, range] = [0, 1, 2].map(|at| m.get(v, at));
+    if flicker < 0 || seconds < 0 {
+        return true;
+    }
+    let (flicker, seconds) = (flicker.min(100) as f32 / 100.0, seconds.min(100_000) as f32 / 100.0);
+    let range = (range > 0).then(|| range.min(10_000) as f32);
+    hang(m, Hung::Lamp { flicker, seconds, range }, None)
 }

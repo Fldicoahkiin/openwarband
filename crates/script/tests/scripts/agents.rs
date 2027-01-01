@@ -497,7 +497,7 @@ fn what_is_not_there_is_told_and_changes_nothing() {
     let mut ready = ready(script);
     let before = ready.machine.mission.clone();
     assert!(ready.run("go"));
-    assert_eq!(registers(&ready), [-1, 0, 0]);
+    assert_eq!(registers(&ready), [0, 0, 0]);
     assert_eq!(ready.machine.mission, before);
     let mistakes: Vec<_> =
         ready.machine.mistakes().map(|m| (m.operation, m.why.en.clone())).collect();
@@ -507,7 +507,7 @@ fn what_is_not_there_is_told_and_changes_nothing() {
     // On the map there is no mission at all.
     ready.machine.mission = None;
     assert!(ready.run("go"));
-    assert_eq!(registers(&ready), [-1, 0, -1]);
+    assert_eq!(registers(&ready), [0, 0, -1]);
 }
 
 #[test]

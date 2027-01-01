@@ -8,7 +8,7 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Words, say};
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap},
+    collections::{BinaryHeap, HashMap, HashSet},
 };
 
 /// Metres that a way keeps from the ends of the sides that it goes through.
@@ -22,7 +22,12 @@ const MOST_ENTRIES: i64 = 1 << 20;
 #[derive(Clone, Debug, PartialEq)]
 struct Face {
     corners: Vec<Vec3>,
+    /// The numbers of the corners in the mesh. Faces beside each other share them.
+    numbers: Vec<u32>,
     middle: Vec3,
+    /// Scripts move and close faces of one group together, such as those in a gate.
+    group: Option<i32>,
+    closed: bool,
     /// The face behind each side, from one corner to the next.
     beside: Vec<Option<usize>>,
 }
@@ -35,6 +40,10 @@ pub struct Paths {
 
 fn cross(a: Vec2, b: Vec2, c: Vec2) -> f32 {
     (b - a).perp_dot(c - a)
+}
+
+fn middle(corners: &[Vec3]) -> Vec3 {
+    corners.iter().sum::<Vec3>() / corners.len() as f32
 }
 
 fn square(at: Vec2) -> [i32; 2] {
@@ -58,11 +67,12 @@ impl Face {
 }
 
 impl Paths {
-    /// From corners, and faces with the numbers of theirs in turn. The error says what is wrong with them.
-    pub fn new(corners: &[[f32; 3]], faces: &[Vec<u32>]) -> Result<Self, Words> {
+    /// From corners, and faces with the numbers of theirs in turn and with their groups. The error says what is wrong
+    /// with them.
+    pub fn new(corners: &[[f32; 3]], faces: &[(Vec<u32>, Option<i32>)]) -> Result<Self, Words> {
         let mut sides: HashMap<(u32, u32), Vec<(usize, usize)>> = HashMap::new();
         let mut out = Self::default();
-        for own in faces {
+        for (own, group) in faces {
             let mut own = own.clone();
             let at = |corner: &u32| corners.get(*corner as usize).map(|at| Vec3::from(*at));
             let Some(places) = own.iter().map(at).collect::<Option<Vec<_>>>() else { continue };
@@ -83,17 +93,29 @@ impl Paths {
                 let (a, b) = (own[n], own[(n + 1) % own.len()]);
                 sides.entry((a.min(b), a.max(b))).or_default().push((number, n));
             }
-            let middle = places.iter().sum::<Vec3>() / places.len() as f32;
-            let count = places.len();
-            out.faces.push(Face { corners: places, middle, beside: vec![None; count] });
+            out.faces.push(Face {
+                middle: middle(&places),
+                beside: vec![None; places.len()],
+                corners: places,
+                numbers: own,
+                group: *group,
+                closed: false,
+            });
         }
         for both in sides.values().filter(|both| both.len() == 2) {
             let [(one, n), (other, m)] = both[..] else { continue };
             out.faces[one].beside[n] = Some(other);
             out.faces[other].beside[m] = Some(one);
         }
+        out.find_squares()?;
+        Ok(out)
+    }
+
+    /// Finds out which faces are in which squares.
+    fn find_squares(&mut self) -> Result<(), Words> {
+        self.squares.clear();
         let mut entries = 0i64;
-        for (number, face) in out.faces.iter().enumerate() {
+        for (number, face) in self.faces.iter().enumerate() {
             let low = face.corners.iter().fold(Vec2::INFINITY, |low, at| low.min(at.xy()));
             let high = face.corners.iter().fold(Vec2::NEG_INFINITY, |high, at| high.max(at.xy()));
             let ([x0, y0], [x1, y1]) = (square(low), square(high));
@@ -107,10 +129,41 @@ impl Paths {
                 ));
             }
             for (x, y) in (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))) {
-                out.squares.entry([x, y]).or_default().push(number as u32);
+                self.squares.entry([x, y]).or_default().push(number as u32);
             }
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// How many faces there are.
+    pub fn faces(&self) -> usize {
+        self.faces.len()
+    }
+
+    /// The group of the face that somebody stands on, if it has one.
+    pub fn group(&self, at: Vec3) -> Option<i32> {
+        self.faces[self.at(at)?].group
+    }
+
+    /// Opens or closes the faces of a group. Nobody goes onto one that is closed.
+    pub fn close(&mut self, group: i32, closed: bool) {
+        let own = self.faces.iter_mut().filter(|face| face.group == Some(group));
+        own.for_each(|face| face.closed = closed);
+    }
+
+    /// Moves the faces of a group. Those beside them are stretched, since they share corners.
+    pub fn shift(&mut self, group: i32, by: Vec3) -> Result<(), Words> {
+        let own = self.faces.iter().filter(|face| face.group == Some(group));
+        let moved: HashSet<u32> = own.flat_map(|face| face.numbers.iter().copied()).collect();
+        if moved.is_empty() || !by.is_finite() {
+            return Ok(());
+        }
+        for face in &mut self.faces {
+            let corners = face.corners.iter_mut().zip(&face.numbers);
+            corners.filter(|(_, number)| moved.contains(number)).for_each(|(at, _)| *at += by);
+            face.middle = middle(&face.corners);
+        }
+        self.find_squares()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -153,7 +206,8 @@ impl Paths {
                     && cross(a, b, *q) >= 0.0
             };
             let Some((side, ..)) = self.faces[face].sides().find(leaves) else { return false };
-            let Some(next) = self.faces[face].beside[side] else { return false };
+            let next = self.faces[face].beside[side].filter(|next| !self.faces[*next].closed);
+            let Some(next) = next else { return false };
             (before, face) = (Some(face), next);
         }
         false
@@ -193,7 +247,8 @@ impl Paths {
             let (cost, .., at) = came[&face];
             let own = &self.faces[face];
             for (side, next) in own.beside.iter().enumerate() {
-                let Some(next) = next.filter(|next| !done[*next]) else { continue };
+                let is_new = |next: &usize| !done[*next] && !self.faces[*next].closed;
+                let Some(next) = next.filter(is_new) else { continue };
                 let corners = [own.corners[side], own.corners[(side + 1) % own.corners.len()]];
                 let through = (corners[0] + corners[1]) / 2.0;
                 let cost = cost + at.distance(through);
@@ -262,7 +317,7 @@ fn pull(from: Vec3, doors: &[[Vec3; 2]]) -> Vec<Vec3> {
 mod tests {
     use super::*;
 
-    /// Squares of eight metres, those that are marked with a dot.
+    /// Squares of eight metres where there is no `#`. A digit is the group of its square.
     fn field(rows: &[&str]) -> Paths {
         let wide = rows[0].len() + 1;
         let corner = |x: usize, y: usize| (y * wide + x) as u32;
@@ -271,14 +326,15 @@ mod tests {
             .collect();
         let mut faces = vec![];
         for (y, row) in rows.iter().enumerate() {
-            for (x, _) in row.bytes().enumerate().filter(|(_, mark)| *mark == b'.') {
+            for (x, mark) in row.bytes().enumerate().filter(|(_, mark)| *mark != b'#') {
                 let around = [(0, 0), (1, 0), (1, 1), (0, 1)];
                 let mut face: Vec<_> = around.iter().map(|(i, j)| corner(x + i, y + j)).collect();
                 // Files have both turns.
                 if (x + y) % 2 == 0 {
                     face.reverse();
                 }
-                faces.push(face);
+                let group = char::from(mark).to_digit(10).map(|group| group as i32);
+                faces.push((face, group));
             }
         }
         Paths::new(&corners, &faces).unwrap()
@@ -329,12 +385,32 @@ mod tests {
         let square = |wide: f32| [[0.0, 0.0], [wide, 0.0], [wide, wide], [0.0, wide]];
         let mesh = |wide: f32, count: usize| {
             let corners = square(wide).map(|[x, y]| [x, y, 0.0]);
-            Paths::new(&corners, &vec![vec![0, 1, 2, 3]; count])
+            Paths::new(&corners, &vec![(vec![0, 1, 2, 3], None); count])
         };
         // Each of these is in 64 x 64 squares.
         assert!(mesh(511.0, 200).is_ok());
         assert!(mesh(511.0, 60_000).unwrap_err().en.contains("too wide, up to number 256"));
         assert!(mesh(1e30, 1).is_err());
+    }
+
+    #[test]
+    fn faces_of_a_group_are_closed_and_moved_together() {
+        let mut gate = field(&["..1..", "##1##", "..1.."]);
+        let (here, there) = (Vec3::new(4.0, 4.0, 0.0), Vec3::new(36.0, 20.0, 0.0));
+        assert_eq!(gate.group(Vec3::new(20.0, 12.0, 0.0)), Some(1));
+        assert_eq!((gate.group(here), gate.group(Vec3::splat(-9.0))), (None, None));
+        assert!(!gate.way(here, there).is_empty());
+        gate.close(1, true);
+        assert!(gate.way(here, there).is_empty());
+        gate.close(1, false);
+        assert!(!gate.way(here, there).is_empty());
+        // The face beside it goes up with the corners that they share.
+        gate.shift(1, Vec3::Z * 4.0).unwrap();
+        let heights = |face: &Face| face.corners.iter().map(|at| at.z).collect::<Vec<_>>();
+        assert_eq!(heights(&gate.faces[2]), [4.0; 4]);
+        assert_eq!(heights(&gate.faces[1]).iter().sum::<f32>(), 8.0);
+        gate.shift(7, Vec3::X).unwrap();
+        assert_eq!(gate.faces[0].corners[0].x, 0.0);
     }
 
     #[test]

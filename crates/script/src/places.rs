@@ -70,6 +70,12 @@ impl Position {
         with(with(with([0.0; 3], right, way[0]), front, way[1]), up, way[2])
     }
 
+    /// A place that is given from this one, as the world has it.
+    pub(crate) fn with(&self, other: &Self) -> Self {
+        let place = with(self.place, self.outward(other.place), 1.0);
+        Self { place, axes: other.axes.map(|axis| self.outward(axis)) }
+    }
+
     fn inward(&self, way: Vector) -> Vector {
         self.axes.map(|axis| dot(axis, way))
     }
@@ -218,9 +224,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("position_transform_position_to_parent", |m, v| {
         let (parent, child) = (m.position(v, 1), m.position(v, 2));
-        let place = with(parent.place, parent.outward(child.place), 1.0);
-        let axes = child.axes.map(|axis| parent.outward(axis));
-        m.put_position(v, 0, Position { place, axes })
+        m.put_position(v, 0, parent.with(&child))
     }),
     ("position_transform_position_to_local", |m, v| {
         let (parent, child) = (m.position(v, 1), m.position(v, 2));

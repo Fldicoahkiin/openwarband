@@ -197,6 +197,18 @@ fn a_weapon_reaches_as_far_as_it_is_long() {
 }
 
 #[test]
+fn the_left_hand_hits_only_if_a_script_lets_it() {
+    // The sword in the right hand is too short by far.
+    let hits = |left_hits: bool| {
+        let mut mission = duel(1.4, &[SWORD, LONG], &[]);
+        mission.agents.gear[0].held[1] = Some(1);
+        mission.agents.extras_mut(0).left_hits = left_hits;
+        strike(&mut mission, 0).len()
+    };
+    assert_eq!((hits(false), hits(true)), (0, 1));
+}
+
+#[test]
 fn friends_and_the_dead_are_not_hit() {
     let mut mission = duel(1.0, &[SWORD], &[]);
     mission.set_relation(0, 1, 1);

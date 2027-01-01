@@ -384,6 +384,7 @@ impl Mission {
         self.use_things(ground);
         self.ride_down();
         self.fly(ground, seconds);
+        self.carry_things();
         self.move_things(ground);
         self.let_go();
         (self.replays, self.asks.quiet) = (false, false);
@@ -472,7 +473,9 @@ impl Mission {
                 None => Vec2::ZERO,
             };
             let walking = self.walking;
-            let own = self.agents.extras(id).and_then(|own| own.turns);
+            let own = self.agents.extras(id);
+            let slides = own.is_some_and(|own| self.time < own.slides);
+            let own = own.and_then(|own| own.turns);
             let body = &mut self.agents.bodies[id];
             let most = own.unwrap_or(walking.turns) * seconds;
             let turned = match reins {
@@ -482,6 +485,8 @@ impl Mission {
             body.yaw = wrap(body.yaw + turned);
             body.look = control.look;
             let now = body.speed.xy();
+            // Whoever has been pushed goes on as he does.
+            let wanted = if slides { now } else { wanted };
             let gains = wanted.length_squared() > now.length_squared();
             let change = if gains { walking.gains } else { walking.loses } * seconds;
             let change = reins.map_or(change, |(.., change)| change);

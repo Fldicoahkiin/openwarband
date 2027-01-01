@@ -1,12 +1,15 @@
 //! What scripts have changed about single people, and what most people do not have.
 
 use crate::{
-    Actions, Attack, Channel, Mission, Way,
+    Actions, Attack, Channel, Deform, Mission, Way,
     agents::{AgentId, Agents},
     skeleton::Skeleton,
 };
 use glam::{Affine3A, Quat, Vec3};
-use std::{cell::Cell, collections::BTreeMap};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Movements and bones of one person that may have been changed, and those of everybody together.
 pub const MOST_CHANGED: usize = 256;
@@ -43,8 +46,40 @@ pub struct Extras {
     pub personal: BTreeMap<u16, u16>,
     /// How bones are turned besides, seen from himself: from where, to where, since when and in how many seconds.
     pub bones: BTreeMap<usize, Turn>,
+    /// What he holds in his left hand hits as well when he strikes.
+    pub left_hits: bool,
+    /// His own steps do nothing before then.
+    pub slides: f64,
+    /// Radians that a rider can turn to his right and to his left, for each kind of movement in the order of
+    /// `amf_rider_rot_`, the first one for those without any.
+    pub twists: Option<Box<[[f32; 2]; TURNS]>>,
+    /// A horse that stays upright on a slope and in a turn.
+    pub upright: bool,
+    /// The sounds of his feet and of his voice in the place of the usual ones, by their kinds. One below 0 is silence.
+    pub steps: [Option<i64>; 5],
+    pub voices: [Option<i64>; 8],
+    /// What happens to him that no trigger hears of.
+    pub unheard: BTreeSet<i64>,
+    /// The level of detail that he is always drawn at, or 0.
+    pub level: u8,
+    /// What scripts do with the meshes of his body and of his things, by `bmm_`.
+    pub meshes: BTreeMap<u8, Meshed>,
     /// Whom his present strike has met, and which one of his strikes that is.
     pub(crate) met: (u32, Vec<AgentId>),
+}
+
+/// Kinds of movements that a rider turns in different ways for.
+pub const TURNS: usize = 12;
+
+/// Meshes that somebody can have, by `bmm_`.
+pub const MESHES: u8 = 28;
+
+/// A mesh of somebody.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Meshed {
+    pub hidden: bool,
+    /// It changes its shape, or has done so.
+    pub deform: Option<Deform>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +118,15 @@ impl Default for Extras {
             fades: None,
             personal: BTreeMap::new(),
             bones: BTreeMap::new(),
+            left_hits: false,
+            slides: 0.0,
+            twists: None,
+            upright: false,
+            steps: [None; 5],
+            voices: [None; 8],
+            unheard: BTreeSet::new(),
+            level: 0,
+            meshes: BTreeMap::new(),
             met: (0, vec![]),
         }
     }
@@ -181,10 +225,9 @@ pub(crate) fn personal(own: &Extras, channel: &mut Channel, actions: &Actions, c
 }
 
 impl Mission {
-    /// Lets somebody go up or down at this speed until he lands. Whoever stands is not pressed into the ground.
+    /// Lets somebody leave the ground and go up or down at this speed until he lands.
     pub fn lift(&mut self, id: AgentId, speed: f32) {
-        let is_up = self.agents.bodies[id].lifts.is_some();
-        if speed.is_finite() && (is_up || speed > 0.0) && self.agents.riding[id].horse.is_none() {
+        if speed.is_finite() && self.agents.riding[id].horse.is_none() {
             self.agents.bodies[id].lifts = Some(speed);
         }
     }

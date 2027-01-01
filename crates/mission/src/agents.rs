@@ -318,11 +318,18 @@ impl Default for Factors {
     }
 }
 
-/// A scene prop that somebody carries, and where, in metres.
+/// Props of the scene that somebody can carry at once.
+pub const CARRIES: usize = 4;
+
+/// A scene prop that somebody carries.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carried {
     pub prop: i64,
+    /// Metres from the bone that it goes with, to the right, ahead and up of whoever carries it.
     pub offset: Vec3,
+    pub bone: usize,
+    /// It turns with the bone, and not only with whoever carries it.
+    pub turns: bool,
 }
 
 /// Everybody. All lists are equally long.
@@ -347,7 +354,7 @@ pub struct Agents {
     /// The points that he goes to one after the other, the next one last. Nothing if he goes straight.
     pub ways: Vec<Vec<Vec3>>,
     pub factors: Vec<Factors>,
-    pub carried: Vec<Option<Carried>>,
+    pub carried: Vec<[Option<Carried>; CARRIES]>,
     pub(crate) extras: BTreeMap<AgentId, Extras>,
     /// When it was found out who the enemies near somebody are, for those whom a script has asked about.
     pub(crate) enemies: BTreeMap<AgentId, (f64, Vec<AgentId>)>,
@@ -439,7 +446,7 @@ impl Agents {
         self.ways.push(vec![]);
         self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());
-        self.carried.push(None);
+        self.carried.push([None; CARRIES]);
         id
     }
 

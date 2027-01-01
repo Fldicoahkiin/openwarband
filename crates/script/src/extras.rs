@@ -2,6 +2,7 @@
 
 use crate::{
     Position,
+    agents::whole,
     machine::{Does, Given, Machine},
     shown::or,
     sight::Holder,
@@ -9,15 +10,18 @@ use crate::{
 };
 use glam::{Mat3, Quat, Vec3};
 use openwarband_mission::{
-    AgentId, Extras, Frame, MOST_CHANGED, MOST_CHANGED_OF_ALL, Mission, Turn, on_what,
+    AgentId, Deform, Extras, Frame, MESHES, MOST_CHANGED, MOST_CHANGED_OF_ALL, Meshed, Mission,
+    Paths, TURNS, TWIST, Turn, on_what,
 };
-use openwarband_words::say;
-use std::collections::BTreeMap;
+use openwarband_words::{Words, say};
+use std::{collections::BTreeMap, f32::consts::TAU, sync::Arc};
 
 /// Metres from the feet to the eyes.
 const EYES: f32 = 1.6;
 /// Metres that a ray goes if nobody says how far.
 const FAR: f32 = 1000.0;
+/// Levels of detail are counted from 1 up to this one.
+pub(crate) const MOST_LEVEL: u8 = 5;
 
 fn set(m: &mut Machine, v: Given, does: impl FnOnce(&mut Extras, f64)) -> bool {
     let id = m.whom(v, 0);
@@ -38,10 +42,21 @@ fn about<T>(
     id.zip(m.mission.as_ref()).map(|(id, mission)| get(mission, id))
 }
 
+/// Writes a number about the agent in the second place, if there is one.
 fn number(m: &mut Machine, v: Given, get: impl FnOnce(&Mission, AgentId) -> i64) -> bool {
-    let value = about(m, v, 1, get).unwrap_or(0);
-    m.put(v, 0, value);
+    known(m, v, |mission, id| Some(get(mission, id)))
+}
+
+/// The same for what not everybody has.
+fn known(m: &mut Machine, v: Given, get: impl FnOnce(&Mission, AgentId) -> Option<i64>) -> bool {
+    let value = about(m, v, 1, get).flatten();
+    value.into_iter().for_each(|value| m.put(v, 0, value));
     true
+}
+
+/// The same for a number with digits behind the point.
+fn real(m: &mut Machine, v: Given, get: impl FnOnce(&Mission, AgentId) -> f32) -> bool {
+    about(m, v, 1, get).is_none_or(|value| m.put_real(v, 0, value.into()))
 }
 
 /// Something that scripts have changed about somebody, or `usual` if they have not changed anything.
@@ -63,6 +78,15 @@ fn has_room(m: &mut Machine) -> bool {
     has_room
 }
 
+/// Changes the mesh that soldiers walk on. Looking through all of it counts as work.
+fn change_paths(m: &mut Machine, does: impl FnOnce(&mut Paths) -> Result<(), Words>) -> bool {
+    let Some(mission) = &mut m.mission else { return true };
+    let count = mission.paths.faces();
+    let changed = does(Arc::make_mut(&mut mission.paths));
+    m.look(count);
+    changed.map_or_else(|why| m.stop_for(why), |()| true)
+}
+
 /// So many, or as many as there are if nobody says how many.
 fn many(m: &Machine, v: Given, none: u32) -> u32 {
     let most = or(m, v, 2, 0);
@@ -73,9 +97,83 @@ fn many(m: &Machine, v: Given, none: u32) -> u32 {
     }
 }
 
+/// Seconds, unless there are fewer than none.
 fn seconds(m: &Machine, v: Given) -> Option<f32> {
-    Some(m.get(v, 1)).filter(|seconds| *seconds > 0).map(|seconds| seconds as f32)
+    Some(m.get(v, 1)).filter(|seconds| *seconds >= 0).map(|seconds| seconds as f32)
 }
+
+/// Whether somebody has a mesh of this kind, by `bmm_`. The body and its clothes are always there, and a thing if he
+/// has it.
+fn has_mesh(mission: &Mission, id: AgentId, kind: i64) -> Option<u8> {
+    let things = match kind {
+        3 => Some(4),
+        9..=12 => Some(kind - 9),
+        13..=16 => Some(kind - 13),
+        17..=20 => Some(kind - 17),
+        24 | 25 => Some(7),
+        _ => None,
+    };
+    let kind = u8::try_from(kind).ok().filter(|kind| *kind < MESHES)?;
+    let items = &mission.agents.gear[id].items;
+    things.is_none_or(|place| items[place as usize].is_some()).then_some(kind)
+}
+
+/// Changes a mesh of somebody, if he has it.
+fn mesh(m: &mut Machine, v: Given, does: impl FnOnce(&mut Meshed, f64)) -> bool {
+    let wanted = m.get(v, 1);
+    let found = about(m, v, 0, |mission, id| Some((id, has_mesh(mission, id, wanted)?)));
+    if let Some(((id, kind), mission)) = found.flatten().zip(m.mission.as_mut()) {
+        let now = mission.time;
+        does(mission.agents.extras_mut(id).meshes.entry(kind).or_default(), now);
+    }
+    true
+}
+
+/// Lets a mesh go from one of its frames to another one.
+fn deform(m: &mut Machine, v: Given, cycles: bool) -> bool {
+    let [from, to, lasts] = [2, 3, 4].map(|at| m.get(v, at));
+    if lasts < 0 || cycles && lasts == 0 {
+        return true;
+    }
+    let ([from, to], lasts) = ([from, to].map(|own| own.max(0) as f32), lasts as f32 / 1000.0);
+    mesh(m, v, |own, begins| {
+        own.deform = Some(Deform { from, to, begins, lasts, cycles, is_over: false });
+    })
+}
+
+/// How a mesh of somebody is at present: its frame, and how much of its way is done.
+fn deformed(mission: &Mission, id: AgentId, kind: i64) -> Option<(f32, f32)> {
+    let kind = has_mesh(mission, id, kind)?;
+    let own = mission.agents.extras(id).and_then(|own| own.meshes.get(&kind)?.deform);
+    Some(own.map_or((0.0, 1.0), |own| own.at(mission.time)))
+}
+
+/// Gives somebody a sound of his own. One below 0 is silence.
+fn sound(m: &mut Machine, v: Given, which: fn(&mut Extras) -> &mut [Option<i64>]) -> bool {
+    let (kind, sound) = (usize::try_from(m.get(v, 1)), m.get(v, 2));
+    if sound >= 0 && !m.is_sound(sound) {
+        return true;
+    }
+    set(m, v, |own, _| {
+        let place = kind.ok().and_then(|kind| which(own).get_mut(kind));
+        place.into_iter().for_each(|place| *place = Some(sound));
+    })
+}
+
+impl Machine {
+    /// Whether the module has a sound with this number. Otherwise that is written down.
+    pub(crate) fn is_sound(&mut self, number: i64) -> bool {
+        let count = self.data().sounds.len();
+        let is_known = usize::try_from(number).is_ok_and(|at| at < count);
+        if !is_known {
+            self.wrong(say!("there is no sound {number}", "没有编号是 {number} 的声音"));
+        }
+        is_known
+    }
+}
+
+/// Events of single people that scripts can keep their triggers from.
+const DISABLED: [i64; 4] = [-102, -109, -110, -113];
 
 /// Lets somebody appear or disappear once some seconds have passed.
 fn fade(m: &mut Machine, v: Given, comes: bool) -> bool {
@@ -108,84 +206,178 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         set(m, v, |own, _| own.strikes = most)
     }),
     ("agent_has_multihit", |m, v| {
-        about(m, v, 0, |mission, id| own(mission, id, false, |own| own.strikes > 1))
-            .unwrap_or(false)
+        about(m, v, 0, |mission, id| own(mission, id, false, |own| own.strikes > 1)).unwrap_or(true)
     }),
     ("agent_set_can_piercing", |m, v| {
         let most = many(m, v, 0);
         set(m, v, |own, _| own.pierces = most)
     }),
     ("agent_has_piercing", |m, v| {
-        about(m, v, 0, |mission, id| own(mission, id, false, |own| own.pierces > 0))
-            .unwrap_or(false)
+        about(m, v, 0, |mission, id| own(mission, id, false, |own| own.pierces > 0)).unwrap_or(true)
     }),
     ("agent_set_crush_through", |m, v| {
-        let how = m.get(v, 1).clamp(0, 2) as u8;
-        set(m, v, |own, _| own.crushes = how)
+        let how = u8::try_from(m.get(v, 1)).ok().filter(|how| *how <= 2);
+        set(m, v, |own, _| own.crushes = how.unwrap_or(own.crushes))
     }),
     ("agent_get_crush_through", |m, v| {
         number(m, v, |mission, id| own(mission, id, 0, |own| own.crushes.into()))
     }),
     ("agent_set_dropped_items_prune_time", |m, v| {
         let seconds = seconds(m, v);
-        set(m, v, |own, _| own.dropped = seconds)
+        set(m, v, |own, _| own.dropped = seconds.or(own.dropped))
     }),
     ("agent_set_missile_items_prune_time", |m, v| {
         let seconds = seconds(m, v);
-        set(m, v, |own, _| own.missiles = seconds)
+        set(m, v, |own, _| own.missiles = seconds.or(own.missiles))
     }),
     ("agent_set_action_speed_modifier", |m, v| {
-        let share = m.get(v, 1).clamp(0, 10_000) as f32 / 100.0;
-        set(m, v, |own, _| own.acts = share)
+        let share = Some(m.get(v, 1)).filter(|share| (0..=1000).contains(share));
+        set(m, v, |own, _| own.acts = share.map_or(own.acts, |share| share as f32 / 100.0))
     }),
     ("agent_get_action_speed_modifier", |m, v| {
         number(m, v, |mission, id| (own(mission, id, 1.0, |own| own.acts) * 100.0).round() as i64)
     }),
     ("agent_set_time_speed_multiplier", |m, v| {
-        let share = m.values(v).real(1).clamp(0.0, 100.0);
-        set(m, v, |own, _| own.time = share)
+        let share = m.values(v).real(1).min(100.0);
+        set(m, v, |own, _| own.time = if share >= 0.0 { share } else { own.time })
     }),
     ("agent_get_time_speed_multiplier", |m, v| {
-        let share =
-            about(m, v, 1, |mission, id| own(mission, id, 1.0, |own| own.time)).unwrap_or(1.0);
-        m.put_real(v, 0, share.into())
+        real(m, v, |mission, id| own(mission, id, 1.0, |own| own.time))
     }),
     ("agent_add_stun", |m, v| {
         let seconds = f64::from(blends(m, v, 1));
-        set(m, v, |own, now| own.stunned = own.stunned.max(now) + seconds)
+        set(m, v, |own, now| own.stunned = own.stunned.max(now + seconds))
     }),
+    // Only soldiers on foot do it, and not those whom somebody plays.
     ("agent_kick", |m, v| {
-        if let Some((id, mission)) = m.whom(v, 0).zip(m.mission.as_mut()) {
+        let Some(id) = m.whom(v, 0) else { return true };
+        let is_played = m.online.players().any(|own| own.agent == Some(id as i64));
+        if let Some(mission) = m.mission.as_mut().filter(|own| own.player != Some(id))
+            && !is_played
+            && mission.agents.minds[id].can_kick
+        {
             mission.agents.controls[id].kicks = true;
         }
         true
     }),
+    // However it is called, it is how fast he goes ahead.
     ("agent_get_current_vertical_speed", |m, v| {
-        number(m, v, |mission, id| {
-            let body = &mission.agents.bodies[id];
-            (body.lifts.unwrap_or(body.speed.z) * 100.0) as i64
-        })
+        number(m, v, |mission, id| whole(mission.agents.bodies[id].speed.y * 100.0))
     }),
     ("agent_set_current_vertical_speed", |m, v| {
         let speed = m.get(v, 1).clamp(-100_000, 100_000) as f32 / 100.0;
         if let Some((id, mission)) = m.whom(v, 0).zip(m.mission.as_mut()) {
-            mission.lift(id, speed);
+            mission.agents.bodies[id].speed.y = speed;
         }
         true
     }),
     ("agent_accelerate", |m, v| {
-        let more = Vec3::from(m.position(v, 1).place).clamp_length_max(1000.0);
+        let Some([push]) = m.known_positions(v, [1]) else { return true };
+        let more = Vec3::from(push.place).clamp_length_max(1000.0);
+        let seconds = f64::from(m.values(v).real(2).clamp(0.0, 1000.0));
         if let Some((id, mission)) = m.whom(v, 0).zip(m.mission.as_mut()) {
             // Along the axes of the scene, while his own speed is seen from himself.
             let frame = mission.agents.frame(id);
             let body = &mut mission.agents.bodies[id];
             body.speed += frame.axes.transpose() * more.with_z(0.0);
             let up = body.lifts.unwrap_or(0.0) + more.z;
-            if more.z != 0.0 {
-                mission.lift(id, up);
+            mission.lift(id, up);
+            if seconds > 0.0 {
+                let now = mission.time;
+                let own = mission.agents.extras_mut(id);
+                own.slides = own.slides.max(now) + seconds;
             }
         }
         true
+    }),
+    ("agent_set_left_hand_weapon_collision", |m, v| {
+        let on = m.get(v, 1) != 0;
+        set(m, v, |own, _| own.left_hits = on)
+    }),
+    ("agent_set_enable_tilt", |m, v| {
+        let on = m.get(v, 1) != 0;
+        set(m, v, |own, _| own.upright = !on)
+    }),
+    ("agent_get_horse_rotation_velocity", |m, v| {
+        real(m, v, |mission, id| mission.agents.doing[id].turns)
+    }),
+    ("agent_set_rider_rotation_angles", |m, v| {
+        let (kind, values) = (usize::try_from(m.get(v, 1)), m.values(v));
+        let angles = [2, 3].map(|at| values.real(at).to_radians().clamp(0.0, TAU));
+        set(m, v, |own, _| {
+            if let Some(kind) = kind.ok().filter(|kind| *kind < TURNS) {
+                own.twists.get_or_insert_with(|| Box::new(TWIST))[kind] = angles;
+            }
+        })
+    }),
+    ("agent_get_rider_rotation_angles", |m, v| {
+        let (kind, side, unit) = (m.get(v, 2), m.get(v, 3), m.state.multiplier as f32);
+        known(m, v, |mission, id| {
+            let angles =
+                own(mission, id, TWIST, |own| own.twists.as_deref().copied().unwrap_or(TWIST));
+            let angles = angles.get(usize::try_from(kind).ok()?)?;
+            let angle = angles.get(usize::try_from(side).ok()?)?;
+            // A little more, for what is lost in the numbers.
+            Some((angle.to_degrees() * unit + 1e-3) as i64)
+        })
+    }),
+    ("agent_set_default_rider_rotation_angles", |m, v| set(m, v, |own, _| own.twists = None)),
+    ("agent_set_trigger_disabled", |m, v| {
+        let (kind, off) = (m.get(v, 1), m.get(v, 2) != 0);
+        set(m, v, |own, _| {
+            if DISABLED.contains(&kind) {
+                _ = if off { own.unheard.insert(kind) } else { own.unheard.remove(&kind) };
+            }
+        })
+    }),
+    ("agent_is_trigger_disabled", |m, v| {
+        let kind = m.get(v, 1);
+        about(m, v, 0, |mission, id| own(mission, id, false, |own| own.unheard.contains(&kind)))
+            .unwrap_or(true)
+    }),
+    ("agent_set_footstep_sound", |m, v| sound(m, v, |own| &mut own.steps)),
+    ("agent_set_voice_sound", |m, v| sound(m, v, |own| &mut own.voices)),
+    ("agent_set_forced_lod", |m, v| {
+        let level = u8::try_from(m.get(v, 1)).ok().filter(|level| *level <= MOST_LEVEL);
+        set(m, v, |own, _| own.level = level.unwrap_or(own.level))
+    }),
+    ("agent_body_meta_mesh_set_visibility", |m, v| {
+        let hidden = m.get(v, 2) == 0;
+        mesh(m, v, |own, _| own.hidden = hidden)
+    }),
+    ("agent_body_meta_mesh_set_vertex_keys_time_point", |m, v| {
+        let frame = m.get(v, 2).max(0) as f32;
+        mesh(m, v, |own, begins| {
+            let (from, to, lasts, cycles, is_over) = (frame, frame, 0.0, false, true);
+            own.deform = Some(Deform { from, to, begins, lasts, cycles, is_over });
+        })
+    }),
+    ("agent_body_meta_mesh_deform_in_range", |m, v| deform(m, v, false)),
+    ("agent_body_meta_mesh_deform_in_cycle_loop", |m, v| deform(m, v, true)),
+    ("agent_body_meta_mesh_get_current_deform_progress", |m, v| {
+        let kind = m.get(v, 2);
+        known(m, v, |mission, id| Some((deformed(mission, id, kind)?.1 * 100.0) as i64))
+    }),
+    ("agent_body_meta_mesh_get_current_deform_frame", |m, v| {
+        let kind = m.get(v, 2);
+        known(m, v, |mission, id| Some(whole(deformed(mission, id, kind)?.0)))
+    }),
+    ("agent_get_current_ai_mesh_face_group", |m, v| {
+        number(m, v, |mission, id| {
+            mission.paths.group(mission.agents.frame(id).at).map_or(-1, i64::from)
+        })
+    }),
+    ("ai_mesh_face_group_show_hide", |m, v| {
+        let (group, closed) = (m.get(v, 0), m.get(v, 1) == 0);
+        change_paths(m, |paths| {
+            i32::try_from(group).iter().for_each(|group| paths.close(*group, closed));
+            Ok(())
+        })
+    }),
+    ("ai_mesh_face_group_translate", |m, v| {
+        let (group, by) = (m.get(v, 0), m.known_positions(v, [1]));
+        let (Ok(group), Some([by])) = (i32::try_from(group), by) else { return true };
+        change_paths(m, |paths| paths.shift(group, by.place.into()))
     }),
     ("agent_set_visibility", |m, v| {
         let on = m.get(v, 1) != 0;
@@ -213,11 +405,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_get_personal_animation", |m, v| {
-        let action = m.get(v, 2);
+        let Some(Some(action)) = m.action(v, 2) else { return true };
         number(m, v, |mission, id| {
-            let from = u16::try_from(action).ok();
-            let to = own(mission, id, None, |own| own.personal.get(&from?).copied());
-            to.map_or(action, i64::from)
+            let to = own(mission, id, None, |own| own.personal.get(&action).copied());
+            to.unwrap_or(action).into()
         })
     }),
     ("agent_set_default_animations", |m, v| set(m, v, |own, _| own.personal.clear())),
@@ -227,18 +418,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             let figure = mission.rules.body(mission.agents.kinds[id]);
             figure.map_or(0, |figure| figure.skeleton.bones())
         });
-        let Some(count) = count else { return true };
-        let Some(bone) = usize::try_from(bone).ok().filter(|bone| *bone < count) else {
-            m.wrong(say!(
-                "there is no bone {bone}; the skeleton has {count}",
-                "没有 {bone} 号骨头，骨架一共 {count} 块"
-            ));
-            return true;
-        };
+        // A bone that the skeleton does not have is passed over.
+        let bone = usize::try_from(bone).ok().filter(|bone| *bone < count.unwrap_or(0));
+        let (Some(bone), Some([turned])) = (bone, m.known_positions(v, [2])) else { return true };
         if !has_room(m) {
             return true;
         }
-        let Frame { axes, .. } = m.position(v, 2).into();
+        let Frame { axes, .. } = turned.into();
         let axis = |n: usize, usual: Vec3| axes.col(n).normalize_or(usual);
         let axes = Mat3::from_cols(axis(0, Vec3::X), axis(1, Vec3::Y), axis(2, Vec3::Z));
         let to = Quat::from_mat3(&axes).normalize();
@@ -266,7 +452,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("agent_ai_set_simple_behavior", |m, v| {
         let (behavior, seconds) = (m.get(v, 1), or(m, v, 2, 0));
-        let behavior = i32::try_from(behavior).unwrap_or(0);
+        let Some(behavior) = i32::try_from(behavior).ok().filter(|own| (0..16).contains(own))
+        else {
+            return true;
+        };
         set(m, v, |own, now| {
             let until = if seconds > 0 { now + seconds as f64 } else { f64::INFINITY };
             own.behaves = Some((behavior, until));
@@ -275,7 +464,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     // What they ask.
     ("agent_get_ground_scene_prop", |m, v| {
         let at = about(m, v, 1, |mission, id| mission.agents.frame(id).at);
-        let on = at.and_then(|at| m.ask_ground(|ground| on_what(ground, at)));
+        let Some(at) = at else { return true };
+        let on = m.ask_ground(|ground| on_what(ground, at));
         m.put(v, 0, on.map_or(-1, |thing| thing as i64));
         true
     }),
@@ -286,7 +476,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.ask_ground(|ground| ground.touches(from, to)).is_none()
     }),
     ("agent_ai_get_move_target_position", |m, v| {
-        let goal = about(m, v, 1, |mission, id| mission.goal(id));
+        // It looks back to where he comes from.
+        let goal = about(m, v, 1, |mission, id| {
+            let (goal, at) = (mission.goal(id)?.at, mission.agents.frame(id).at);
+            let back = (at - goal).with_z(0.0);
+            Some(Frame::upright(goal, (-back.x).atan2(back.y)))
+        });
         goal.flatten().is_none_or(|goal| m.put_position(v, 0, goal.into()))
     }),
     ("agent_get_position_in_group", |m, v| {
@@ -294,7 +489,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let place = about(m, v, 1, |mission, id| {
             mission.place_in_division(id).unwrap_or_else(|| mission.agents.frame(id))
         });
-        place.is_none_or(|place| m.put_position(v, 0, place.into()))
+        // The way that he looks does not belong to it.
+        place.is_none_or(|place| m.put_position(v, 0, Frame::upright(place.at, 0.0).into()))
     }),
     ("team_get_gap_distance", |m, v| {
         look_at_all(m);

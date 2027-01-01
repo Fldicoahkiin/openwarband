@@ -8,7 +8,7 @@ use crate::{
     past::Past,
     rules::Asks,
 };
-use glam::{Vec2, Vec3};
+use glam::{Mat3, Vec2, Vec3};
 use openwarband_table::{Parameters, Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -127,6 +127,19 @@ impl Rulebook {
             Kind::Human => self.figure.as_ref(),
             Kind::Horse => self.mount.as_ref(),
         }
+    }
+
+    /// Where the first bone of a movement has got to after some seconds, seen from where it was before. Nothing once the
+    /// movement is over, or if its clip is not there.
+    pub fn film(&self, action: u16, passed: f32) -> Option<Frame> {
+        let part = self.actions.get(action)?.parts.first()?;
+        let clip = self.figure.as_ref()?.clips.get(&part.clip)?;
+        let share = Some(passed / part.seconds.max(1e-3)).filter(|share| *share < 1.0)?;
+        let [first, last] = part.frames.map(|frame| frame as f32);
+        let frame = first + (last - first) * share;
+        let turn = clip.rotation(0, frame).filter(|turn| turn.is_finite()).unwrap_or_default();
+        let at = Some(clip.shift(frame)).filter(|at| at.is_finite()).unwrap_or_default();
+        Some(Frame { at, axes: Mat3::from_quat(turn) })
     }
 
     /// The rules of the original with the actions and items of a module.

@@ -29,10 +29,10 @@ const LIST: [(&str, u32, u32, f32); 29] = [
     ("horse_walk_backward", 0, 0, 1.9),
     ("horse_fall_right", 0, 0x0500_005f, 1.75),
     ("horse_fall_roll", 0, 0x0500_005f, 2.5),
-    ("ready_slash_horseback_right", 0, KEEPS, 0.35),
-    ("release_slash_horseback_right", 0, ONCE, 0.7),
-    ("ready_slash_horseback_left", 0, KEEPS, 0.35),
-    ("release_slash_horseback_left", 0, ONCE, 0.7),
+    ("ready_slash_horseback_right", 0, KEEPS | 0x7000, 0.35),
+    ("release_slash_horseback_right", 0, ONCE | 0x7000, 0.7),
+    ("ready_slash_horseback_left", 0, KEEPS | 0x8000, 0.35),
+    ("release_slash_horseback_left", 0, ONCE | 0x8000, 0.7),
     ("strike_fall_back_rise", 0, 0x0a00_0050, 1.7),
     ("jump_end", 0, 0x0a00_0040, 0.3),
     ("fall_rider_right", 0, 0x0400_005f, 2.2),
@@ -293,7 +293,7 @@ fn from_a_horse_he_strikes_to_the_side_where_he_looks() {
     assert_eq!(field.0.agents.bodies[horse].yaw, 0.0);
     field.0.agents.controls[man].look.x = 3.0;
     field.step(0.6);
-    assert!((field.0.agents.doing[man].twist - 1.9).abs() < 0.01);
+    assert!((field.0.agents.doing[man].twist - 2.0).abs() < 0.01);
     field.0.agents.controls[man].attack = None;
     field.step(2.0);
     assert_eq!(

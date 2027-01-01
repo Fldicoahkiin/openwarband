@@ -4,7 +4,8 @@ use crate::{
     agents::rules,
     support::{Module, Ready},
 };
-use openwarband_mission::Mission;
+use glam::Vec3;
+use openwarband_mission::{Frame, Mission};
 use openwarband_script::{Eye, Flow, Holder, Hung, Machine, Place, Position, Sight};
 
 /// A mission without anybody in it, seen from 10 m before the middle of the world.
@@ -63,6 +64,62 @@ fn a_script_leads_the_camera_and_gives_it_back() {
     machine.step(500.0);
     assert!(!machine.sight.leads());
     assert_eq!(eye(&machine.sight), machine.sight.seen);
+}
+
+#[test]
+fn the_camera_of_a_script_goes_with_somebody() {
+    let go = "set_fixed_point_multiplier 100
+        mission_cam_set_mode 1 0 0
+        init_position pos1
+        position_set_y pos1 300
+        mission_cam_set_position pos1
+        mission_cam_set_target_agent 1 0";
+    let turns = "mission_cam_set_target_agent 1 1";
+    let module = Module::default().script("go", go).script("turns", turns);
+    let mut ready = module.script("alone", "mission_cam_clear_target_agent").machine();
+    ready.machine.mission = Some(Box::new(crate::agents::field(rules())));
+    let put = |ready: &mut Ready, at: Vec3| {
+        let mission = ready.machine.mission.as_mut().unwrap();
+        mission.agents.put(1, Frame::upright(at, std::f32::consts::FRAC_PI_2));
+        ready.machine.step(16.0);
+        eye(&ready.machine.sight).at
+    };
+    assert!(ready.run("go"));
+    let seen = put(&mut ready, Vec3::new(10.0, 20.0, 1.0));
+    assert!(close(seen.place, [10.0, 23.0, 1.0]) && close(seen.axes[1], [0.0, 1.0, 0.0]));
+    assert!(ready.run("turns"));
+    let seen = put(&mut ready, Vec3::new(10.0, 20.0, 1.0));
+    assert!(close(seen.place, [7.0, 20.0, 1.0]) && close(seen.axes[1], [-1.0, 0.0, 0.0]));
+    assert!(ready.run("alone"));
+    assert!(close(put(&mut ready, Vec3::ZERO).place, [0.0, 3.0, 0.0]));
+}
+
+#[test]
+fn the_view_of_the_player_turns_by_itself_if_a_script_says_so() {
+    let mut ready = Module::default()
+        .script("go", "set_fixed_point_multiplier 10\nagent_add_view_rotation 0 100 200 1000")
+        .script("other", "agent_add_view_rotation 1 100 100")
+        .script("at once", "set_fixed_point_multiplier 1\nagent_add_view_rotation 0 -10 0")
+        .machine();
+    ready.machine.mission = Some(Box::new(crate::agents::field(rules())));
+    let degrees = |ready: &mut Ready, steps: usize| {
+        let mut sum = [0.0; 2];
+        for _ in 0..steps {
+            ready.machine.step(50.0);
+            let turned = ready.machine.sight.turned;
+            sum = [0, 1].map(|n: usize| sum[n] + turned[n].to_degrees());
+        }
+        sum.map(|angle: f32| angle.round())
+    };
+    // Nobody plays the other one.
+    assert!(ready.run("other"));
+    assert_eq!(degrees(&mut ready, 5), [0.0, 0.0]);
+    assert!(ready.run("go"));
+    assert_eq!(degrees(&mut ready, 10), [10.0, 5.0]);
+    // What is left of both comes in the time that is left.
+    assert!(ready.run("at once"));
+    assert_eq!(degrees(&mut ready, 10), [10.0, -5.0]);
+    assert_eq!(degrees(&mut ready, 5), [0.0, 0.0]);
 }
 
 #[test]
@@ -166,7 +223,7 @@ fn lamps_and_particles_hang_from_whatever_a_trigger_belongs_to() {
         [
             (Hung::Particles { system: 7, flow: Flow::Usual }, [2.55; 3]),
             (Hung::Particles { system: 9, flow }, [2.55; 3]),
-            (Hung::Lamp { flicker: 0.1, seconds: 0.3 }, [1.5, 1.3, 0.7]),
+            (Hung::Lamp { flicker: 0.1, seconds: 0.3, range: None }, [1.5, 1.3, 0.7]),
         ]
     );
     machine.event(Place::Item(0), -50, &[4, 1]);

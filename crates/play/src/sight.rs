@@ -123,13 +123,14 @@ impl World {
         });
         let mouse = mouse.sum();
         let Some(module) = &self.module else { return Wants { mouse, ..Wants::default() } };
-        let keys = &module.machine.keys;
+        let (keys, turned) = (&module.machine.keys, module.machine.sight.turned);
         let holds = |key: i64| if keys.down.contains(&key) { 1.0 } else { 0.0 };
         Wants {
             mouse,
             closer: keys.acts(ZOOM),
             nearer: holds(PLUS) - holds(MINUS),
             himself: keys.acts(VIEW_HIMSELF),
+            turned: turned.map(f64::from).into(),
         }
     }
 

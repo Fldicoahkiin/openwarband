@@ -745,25 +745,38 @@ impl Mission {
             // As long as a hand.
             kind.map_or(0.15, |kind| kind.length.clamp(0, 1000) as f32 / 100.0)
         };
-        let all: Vec<_> = self.agents.iter().filter(strikes).map(|by| (by, length(by))).collect();
-        let Some(longest) = all.iter().map(|(_, length)| *length).reduce(f32::max) else { return };
+        // How long the thing in his left hand is, for those whom it lets hit as well.
+        let left = |by: AgentId| {
+            let own = self.agents.extras(by).filter(|own| own.left_hits);
+            let place = own.and(self.agents.gear[by].held[1])?;
+            let item = self.agents.gear[by].items.get(usize::from(place))?.as_ref()?;
+            Some(item.of(&rules.items)?.length.clamp(0, 1000) as f32 / 100.0)
+        };
+        let all = self.agents.iter().filter(strikes).map(|by| (by, length(by), left(by)));
+        let all: Vec<_> = all.collect();
+        let lengths = all.iter().map(|(_, length, left)| length.max(left.unwrap_or(0.0)));
+        let Some(longest) = lengths.reduce(f32::max) else { return };
         let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
         let places = alive.map(|id| (id, self.agents.frame(id).at));
         // Whoever is seen late may have gone some metres since.
         let late = if self.has_late() { LATE } else { 0.0 };
         let squares = Squares::new(places, longest + ARMS + late);
-        for (by, length) in all {
+        for (by, length, left) in all {
             let Some((way, _)) = self.agents.doing[by].strikes else { continue };
             let weapon = self.held(by);
             let bones = self.bones(figure, by);
             // Without a weapon, either hand may be the one that strikes.
             let hands = if weapon.is_some() { &[figure.item][..] } else { &figure.hands[..] };
-            let blades: Vec<[Vec3; 2]> = (hands.iter())
-                .filter_map(|hand| bones.get(*hand))
-                .map(|hand| [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end)))
+            let hands = hands.iter().map(|hand| (*hand, length));
+            let other = Some(figure.hands[0]).zip(left);
+            let blades: Vec<[Vec3; 2]> = (hands.chain(other).take(2))
+                .filter_map(|(hand, length)| Some((bones.get(hand)?, length)))
+                .map(|(hand, length)| {
+                    [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end))
+                })
                 .collect();
             let frame = self.agents.frame(by);
-            let (at, reach) = (frame.at, length + ARMS);
+            let (at, reach) = (frame.at, length.max(left.unwrap_or(0.0)) + ARMS);
             // How the weapon moves by itself, seen from the one who strikes.
             let back = frame.axes.transpose();
             let now = std::array::from_fn(|n| {
@@ -799,7 +812,8 @@ impl Mission {
             let from = (at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
             let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);
             let bone = own.capsules[capsule].bone;
-            let along = (place - blades[hand][0]).length() / length.max(1e-3);
+            let [grip, point] = blades[hand];
+            let along = (place - grip).length() / (point - grip).length().max(1e-3);
             let ends =
                 now[hand].zip(was[hand]).map(|(now, was)| [now[0] - was[0], now[1] - was[1]]);
             let own = ends.map(|[from, to]| frame.axes * from.lerp(to, along.min(1.0)) / STEP);

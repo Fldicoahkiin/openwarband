@@ -40,6 +40,15 @@ impl Machine {
         found.map(|touch| touch.at.z).or_else(|| self.terrain(at))
     }
 
+    /// Brings the place in a register to the height of the ground.
+    pub(crate) fn lower_to_ground(&mut self, given: Given, at: usize) {
+        let mut position = self.position(given, at);
+        if let Some(height) = self.ground_below(position.place.into()) {
+            position.place[2] = height;
+            self.put_position(given, at, position);
+        }
+    }
+
     /// The height of the bare ground at a place.
     fn terrain(&mut self, at: Vec3) -> Option<f32> {
         self.ask_ground(|ground| ground.terrain(at.xy()))
@@ -55,10 +64,8 @@ fn above(m: &mut Machine, v: Given, height: fn(&mut Machine, Vec3) -> Option<f32
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("position_set_z_to_ground_level", |m, v| {
-        let mut position = m.position(v, 0);
-        let Some(height) = m.ground_below(position.place.into()) else { return true };
-        position.place[2] = height;
-        m.put_position(v, 0, position)
+        m.lower_to_ground(v, 0);
+        true
     }),
     ("position_get_distance_to_ground_level", |m, v| above(m, v, Machine::ground_below)),
     ("position_get_distance_to_terrain", |m, v| above(m, v, Machine::terrain)),

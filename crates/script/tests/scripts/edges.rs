@@ -7,7 +7,7 @@
 //! it. Without these words neither may happen.
 
 use crate::support::{Module, Ready};
-use openwarband_script::Machine;
+use openwarband_script::{Kind, Machine};
 
 type Row = (&'static str, &'static str, &'static str);
 
@@ -832,6 +832,387 @@ fn dictionaries_arrays_and_the_stack_of_lua() {
         let holds = ready.run("go");
         // Each script begins without any files.
         _ = std::fs::remove_dir_all(&folder);
+        wrong(row, &ready.machine, holds, |name| ready.global(name))
+    });
+}
+
+/// The player with a sword and a shield on a horse, which is number 4, one of his own men with a bow, arrows and an axe,
+/// and two enemies with swords. See `agents::field`.
+const PEOPLE: &[Row] = &[
+    ("agent_slot_gt", "agent_slot_gt 9 1 -5", "fails says"),
+    ("agent_slot_gt", "agent_set_slot 1 3 7;agent_slot_gt 1 3 6;agent_slot_gt 1 4 -1", ""),
+    ("agent_slot_gt", "agent_slot_gt 1 1048576 -5", "fails"),
+    ("team_slot_gt", "team_slot_gt 1 1 -1", ""),
+    ("team_slot_gt", "team_slot_gt 8 1 -1", "fails"),
+    (
+        "agent_get_item_modifier",
+        "assign $a 7;agent_get_item_modifier $a 9;agent_get_item_modifier $b 1;agent_get_item_modifier $c 4",
+        "$a=7 $b=-1 $c=0 says",
+    ),
+    (
+        "agent_get_item_slot_modifier",
+        "assign $a 7;agent_get_item_slot_modifier $a 0 10;agent_get_item_slot_modifier $a 0 -1;agent_get_item_slot_modifier $b 0 9;agent_get_item_slot_modifier $a 9 0",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "agent_get_animation_progress",
+        "assign $a 7;agent_get_animation_progress $a 1 2;agent_get_animation_progress $a -1;agent_set_animation 1 1;set_fixed_point_multiplier 1000;agent_set_animation_progress 1 289;agent_get_animation_progress $b 1",
+        "$a=7 $b=28 says",
+    ),
+    ("agent_get_dna", "assign $a 7;agent_get_dna $a 9;agent_get_dna $b 1", "$a=7 $b=1234 says"),
+    (
+        "agent_get_ground_scene_prop",
+        "assign $a 7;agent_get_ground_scene_prop $a 9;agent_get_ground_scene_prop $b 1",
+        "$a=7 $b=-1 says",
+    ),
+    (
+        "agent_set_item_slot_ammo",
+        "agent_set_item_slot_ammo 1 1 999;agent_get_item_cur_ammo $a 1 1;agent_set_item_slot_ammo 1 1 -1;agent_get_item_cur_ammo $b 1 1;agent_set_item_slot_ammo 1 10 5;agent_set_item_slot_ammo 9 1 5",
+        "$a=30 $b=0 says",
+    ),
+    (
+        "agent_get_item_slot_hit_points",
+        "assign $a 7;agent_get_item_slot_hit_points $a 0 10;agent_get_item_slot_hit_points $b 0 1;agent_set_item_slot_ammo 1 1 20;agent_get_item_slot_hit_points $c 1 1;agent_get_item_slot_hit_points $a 9 1",
+        "$a=7 $b=200 $c=10 says",
+    ),
+    (
+        "agent_set_item_slot_hit_points",
+        "agent_set_item_slot_hit_points 0 1 999;agent_get_item_slot_hit_points $a 0 1;agent_set_item_slot_hit_points 1 1 4;agent_get_item_cur_ammo $b 1 1;agent_set_item_slot_hit_points 0 11 4;agent_set_item_slot_hit_points 9 1 4",
+        "$a=200 $b=26 says",
+    ),
+    (
+        "agent_get_wielded_item_slot_no",
+        "assign $a 7;agent_get_wielded_item_slot_no $a 0 2;agent_get_wielded_item_slot_no $b 0;agent_get_wielded_item_slot_no $c 0 1;agent_get_wielded_item_slot_no $d 1 1;agent_get_wielded_item_slot_no $a 9",
+        "$a=7 $b=0 $c=1 $d=-1 says",
+    ),
+    (
+        "agent_get_scale",
+        "assign $a 7;agent_get_scale $a 9;agent_get_scale $b 1",
+        "$a=7 $b=100 says",
+    ),
+    (
+        "agent_set_forced_lod",
+        "agent_set_forced_lod 1 6;agent_set_forced_lod 1 -1;agent_set_forced_lod 9 1",
+        "says",
+    ),
+    (
+        "agent_get_item_slot_flags",
+        "assign $a 7;agent_get_item_slot_flags $a 0 10;agent_set_item_slot_hit_points 0 1 150;agent_get_item_slot_flags $b 0 1;agent_set_item_slot_modifier 1 1 42;agent_set_item_slot_ammo 1 1 30;agent_get_item_slot_flags $c 1 1;agent_get_item_slot_flags $d 1 7",
+        "$a=7 $b=150 $c=704643076 $d=0",
+    ),
+    (
+        "agent_ai_get_move_target_position",
+        "position_set_x pos1 500;agent_ai_get_move_target_position pos1 9;position_get_x $a pos1",
+        "$a=500 says",
+    ),
+    (
+        "agent_set_horse",
+        "agent_set_horse 0 77;agent_get_horse $a 0;agent_get_rider $b 4;agent_set_horse 1 4;agent_get_horse $c 1;agent_set_horse 9 4",
+        "$a=-1 $b=-1 $c=4 says",
+    ),
+    (
+        "agent_ai_set_simple_behavior",
+        "agent_ai_set_simple_behavior 1 16;agent_ai_set_simple_behavior 1 -1;agent_ai_set_simple_behavior 9 1",
+        "says",
+    ),
+    ("agent_accelerate", "agent_accelerate 1 128;agent_accelerate 9 pos1", "says"),
+    (
+        "agent_set_item_slot_modifier",
+        "agent_set_item_slot_hit_points 0 1 5;agent_set_item_slot_modifier 0 1 43;agent_get_item_slot_hit_points $a 0 1;agent_set_item_slot_modifier 0 1 25;agent_get_item_slot_hit_points $b 0 1;agent_get_item_slot_modifier $c 0 1;agent_set_item_slot_modifier 0 10 1",
+        "$a=5 $b=247 $c=25 says",
+    ),
+    (
+        "agent_body_meta_mesh_set_vertex_keys_time_point",
+        "agent_body_meta_mesh_set_vertex_keys_time_point 1 4 30;agent_body_meta_mesh_get_current_deform_frame $a 1 4;agent_body_meta_mesh_set_vertex_keys_time_point 1 28 1;agent_body_meta_mesh_set_vertex_keys_time_point 9 1 1",
+        "$a=30 says",
+    ),
+    (
+        "agent_body_meta_mesh_set_visibility",
+        "agent_body_meta_mesh_set_visibility 1 28 0;agent_body_meta_mesh_set_visibility 1 -1 0;agent_body_meta_mesh_set_visibility 9 1 0",
+        "says",
+    ),
+    (
+        "agent_set_personal_animation",
+        "agent_set_personal_animation 1 0 2;agent_set_personal_animation 1 -1 1;agent_get_personal_animation $a 1 0",
+        "$a=0 says",
+    ),
+    (
+        "agent_get_personal_animation",
+        "assign $a 7;agent_get_personal_animation $a 1 2;agent_get_personal_animation $a 9 1;agent_set_personal_animation 1 0 1;agent_get_personal_animation $b 1 0",
+        "$a=7 $b=1 says",
+    ),
+    (
+        "agent_set_default_animations",
+        "agent_set_personal_animation 1 0 1;agent_set_default_animations 1;agent_get_personal_animation $a 1 0;agent_set_default_animations 9",
+        "$a=0 says",
+    ),
+    (
+        "agent_cancel_current_animation",
+        "agent_set_animation 1 1;agent_cancel_current_animation 1 2;agent_get_animation $a 1;agent_cancel_current_animation 1 0;agent_get_animation $b 1;agent_cancel_current_animation 9 0",
+        "$a=1 $b=-1 says",
+    ),
+    (
+        "agent_get_ranged_damage_modifier",
+        "assign $a 7;agent_get_ranged_damage_modifier $a 9;agent_get_ranged_damage_modifier $b 1",
+        "$a=7 $b=100 says",
+    ),
+    ("agent_add_stun", "agent_add_stun 1 0;agent_add_stun 9 100", "says"),
+    (
+        "agent_body_meta_mesh_deform_in_range",
+        "agent_body_meta_mesh_deform_in_range 1 4 -5 30 0;agent_body_meta_mesh_get_current_deform_frame $a 1 4;agent_body_meta_mesh_deform_in_range 1 4 1 2 -1;agent_body_meta_mesh_get_current_deform_frame $b 1 4;agent_body_meta_mesh_deform_in_range 9 4 1 2 1",
+        "$a=30 $b=30 says",
+    ),
+    (
+        "agent_body_meta_mesh_deform_in_cycle_loop",
+        "agent_body_meta_mesh_deform_in_cycle_loop 1 4 1 2 0;agent_body_meta_mesh_get_current_deform_progress $a 1 4;agent_body_meta_mesh_deform_in_cycle_loop 1 4 -7 20 100;agent_body_meta_mesh_get_current_deform_progress $b 1 4;agent_body_meta_mesh_get_current_deform_frame $c 1 4",
+        "$a=100 $b=0 $c=0",
+    ),
+    (
+        "agent_body_meta_mesh_get_current_deform_progress",
+        "assign $a 7;agent_body_meta_mesh_get_current_deform_progress $a 1 28;agent_body_meta_mesh_get_current_deform_progress $a 1 3;agent_body_meta_mesh_get_current_deform_progress $a 9 4",
+        "$a=7 says",
+    ),
+    (
+        "agent_body_meta_mesh_get_current_deform_frame",
+        "assign $a 7;agent_body_meta_mesh_get_current_deform_frame $a 1 -1;agent_body_meta_mesh_get_current_deform_frame $b 1 4",
+        "$a=7 $b=0",
+    ),
+    (
+        "agent_set_footstep_sound",
+        "agent_set_footstep_sound 1 5 -1;agent_set_footstep_sound 1 0 -1;agent_set_footstep_sound 1 0 99",
+        "says",
+    ),
+    (
+        "agent_get_horse_rotation_velocity",
+        "assign $a 7;agent_get_horse_rotation_velocity $a 9;agent_get_horse_rotation_velocity $b 4",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "agent_get_current_vertical_speed",
+        "assign $a 7;agent_get_current_vertical_speed $a 9;agent_get_current_vertical_speed $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "agent_set_current_vertical_speed",
+        "agent_set_current_vertical_speed 1 -250;agent_get_current_vertical_speed $a 1;agent_set_current_vertical_speed 9 1",
+        "$a=-250 says",
+    ),
+    (
+        "agent_get_position_in_group",
+        "position_set_x pos1 500;agent_get_position_in_group pos1 9;position_get_x $a pos1;agent_get_position_in_group 128 1",
+        "$a=500 says",
+    ),
+    (
+        "agent_get_current_ai_mesh_face_group",
+        "assign $a 7;agent_get_current_ai_mesh_face_group $a 9;agent_get_current_ai_mesh_face_group $b 1",
+        "$a=7 $b=-1 says",
+    ),
+    (
+        "agent_set_time_speed_multiplier",
+        "agent_set_time_speed_multiplier 1 250;agent_set_time_speed_multiplier 1 -1;agent_get_time_speed_multiplier $a 1;agent_set_time_speed_multiplier 9 1",
+        "$a=250 says",
+    ),
+    (
+        "agent_get_time_speed_multiplier",
+        "assign $a 7;agent_get_time_speed_multiplier $a 9;agent_get_time_speed_multiplier $b 1",
+        "$a=7 $b=100 says",
+    ),
+    ("agent_kick", "agent_kick 0;agent_kick 9", "says"),
+    (
+        "agent_set_dropped_items_prune_time",
+        "agent_set_dropped_items_prune_time 1 -1;agent_set_dropped_items_prune_time 9 1",
+        "says",
+    ),
+    (
+        "agent_set_missile_items_prune_time",
+        "agent_set_missile_items_prune_time 1 -1;agent_set_missile_items_prune_time 9 1",
+        "says",
+    ),
+    (
+        "agent_set_action_speed_modifier",
+        "agent_set_action_speed_modifier 1 1000;agent_set_action_speed_modifier 1 1001;agent_set_action_speed_modifier 1 -1;agent_get_action_speed_modifier $a 1",
+        "$a=1000",
+    ),
+    (
+        "agent_get_action_speed_modifier",
+        "assign $a 7;agent_get_action_speed_modifier $a 9;agent_get_action_speed_modifier $b 1",
+        "$a=7 $b=100 says",
+    ),
+    ("agent_set_left_hand_weapon_collision", "agent_set_left_hand_weapon_collision 9 1", "says"),
+    ("agent_ai_set_can_weapon_switch", "agent_ai_set_can_weapon_switch 9 1", "says"),
+    ("agent_ai_set_can_fight", "agent_ai_set_can_fight 9 1", "says"),
+    ("agent_fade_out_advanced", "agent_fade_out_advanced 1 -5;agent_fade_out_advanced 9 1", "says"),
+    ("agent_fade_in_advanced", "agent_fade_in_advanced 9 1", "says"),
+    ("agent_set_voice_sound", "agent_set_voice_sound 1 8 -1;agent_set_voice_sound 9 0 -1", "says"),
+    ("agent_set_enable_tilt", "agent_set_enable_tilt 9 0", "says"),
+    (
+        "agent_set_rider_rotation_angles",
+        "agent_set_rider_rotation_angles 0 12 1 1;agent_set_rider_rotation_angles 0 3 9000 4550;agent_get_rider_rotation_angles $a 0 3 0;agent_get_rider_rotation_angles $b 0 3 1;agent_get_rider_rotation_angles $c 0 9 0;agent_set_rider_rotation_angles 9 1 1 1",
+        "$a=9000 $b=4550 $c=3724 says",
+    ),
+    (
+        "agent_get_rider_rotation_angles",
+        "assign $a 7;agent_get_rider_rotation_angles $a 0 12 0;agent_get_rider_rotation_angles $a 0 1 2;agent_get_rider_rotation_angles $a 9 1 0",
+        "$a=7 says",
+    ),
+    (
+        "agent_set_default_rider_rotation_angles",
+        "agent_set_rider_rotation_angles 0 5 1 1;agent_set_default_rider_rotation_angles 0;set_fixed_point_multiplier 1;agent_get_rider_rotation_angles $a 0 5 1;agent_set_default_rider_rotation_angles 9",
+        "$a=114 says",
+    ),
+    ("agent_ai_set_can_aim", "agent_ai_set_can_aim 9 1", "says"),
+    (
+        "agent_set_can_multihit",
+        "agent_set_can_multihit 1 1 -4;agent_has_multihit 1;agent_set_can_multihit 9 1",
+        "says",
+    ),
+    ("agent_has_multihit", "agent_has_multihit 9", "says"),
+    (
+        "agent_has_multihit",
+        "agent_set_can_multihit 1 1;agent_set_can_multihit 1 0;agent_has_multihit 1",
+        "fails",
+    ),
+    (
+        "agent_set_crush_through",
+        "agent_set_crush_through 1 2;agent_set_crush_through 1 3;agent_set_crush_through 1 -1;agent_get_crush_through $a 1",
+        "$a=2",
+    ),
+    (
+        "agent_get_crush_through",
+        "assign $a 7;agent_get_crush_through $a 9;agent_get_crush_through $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "agent_set_trigger_disabled",
+        "agent_set_trigger_disabled 1 -28 1;agent_is_trigger_disabled 1 -28",
+        "fails",
+    ),
+    (
+        "agent_set_trigger_disabled",
+        "agent_set_trigger_disabled 1 -102 5;agent_set_trigger_disabled 1 -109 1;agent_set_trigger_disabled 1 -109 0;agent_is_trigger_disabled 1 -102;neg|agent_is_trigger_disabled 1 -109;neg|agent_is_trigger_disabled 2 -102",
+        "",
+    ),
+    ("agent_is_trigger_disabled", "agent_is_trigger_disabled 9 -102", "says"),
+    (
+        "agent_set_can_piercing",
+        "agent_set_can_piercing 1 1;agent_has_piercing 1;agent_set_can_piercing 9 1",
+        "says",
+    ),
+    ("agent_has_piercing", "agent_has_piercing 9", "says"),
+    ("agent_has_piercing", "agent_has_piercing 1", "fails"),
+    (
+        "agent_set_bone_rotation",
+        "agent_set_bone_rotation 1 99 pos1;agent_set_bone_rotation 9 1 pos1",
+        "says",
+    ),
+    (
+        "agent_clear_bone_rotations",
+        "agent_clear_bone_rotations 1 -5;agent_clear_bone_rotations 9",
+        "says",
+    ),
+    (
+        "agent_add_view_rotation",
+        "agent_add_view_rotation 1 100 100;agent_add_view_rotation 9 1 1",
+        "says",
+    ),
+    (
+        "agent_set_stand_animation",
+        "agent_set_stand_animation 1 -1;agent_set_stand_animation 1 2",
+        "says",
+    ),
+    (
+        "agent_set_walk_forward_animation",
+        "agent_set_walk_forward_animation 1 1;agent_set_walk_forward_animation 9 1",
+        "says",
+    ),
+    (
+        "agent_set_animation_progress",
+        "agent_set_animation 1 1;agent_set_animation_progress 1 150;agent_set_animation_progress 1 90 2;agent_get_animation_progress $a 1;agent_set_animation_progress 1 100;agent_get_animation_progress $b 1;agent_set_animation_progress 9 1",
+        "$a=50 $b=0 says",
+    ),
+    (
+        "agent_set_scripted_destination_no_attack",
+        "agent_set_scripted_destination_no_attack 1 128;agent_is_in_special_mode 1",
+        "fails says",
+    ),
+    (
+        "agent_get_attached_scene_prop",
+        "assign $a 7;agent_get_attached_scene_prop $a 1 4;agent_get_attached_scene_prop $a 9;agent_get_attached_scene_prop $b 1 3",
+        "$a=7 $b=-1 says",
+    ),
+    (
+        "agent_set_attached_scene_prop",
+        "agent_set_attached_scene_prop 1 5;agent_get_attached_scene_prop $a 1;agent_set_attached_scene_prop 1 -1 9",
+        "$a=-1 says",
+    ),
+    (
+        "agent_set_attached_scene_prop_x",
+        "agent_set_attached_scene_prop_x 1 5 4;agent_set_attached_scene_prop_x 9 5",
+        "says",
+    ),
+    (
+        "agent_set_attached_scene_prop_y",
+        "agent_set_attached_scene_prop_y 1 5 -1;agent_set_attached_scene_prop_y 9 5",
+        "says",
+    ),
+    (
+        "agent_set_attached_scene_prop_z",
+        "agent_set_attached_scene_prop_z 1 5;agent_set_attached_scene_prop_z 9 5",
+        "says",
+    ),
+    (
+        "agent_get_ammo_for_slot",
+        "assign $a 7;agent_get_ammo_for_slot $a 1 10;agent_get_ammo_for_slot $b 1 1;agent_get_ammo_for_slot $c 1 9;agent_get_ammo_for_slot $a 9 1",
+        "$a=7 $b=30 $c=0 says",
+    ),
+    (
+        "agent_get_item_cur_ammo",
+        "assign $a 7;agent_get_item_cur_ammo $a 1 -1;agent_get_item_cur_ammo $b 1 2",
+        "$a=7 $b=30",
+    ),
+    (
+        "agent_get_damage_modifier",
+        "assign $a 7;agent_get_damage_modifier $a 9;agent_set_damage_modifier 1 79;agent_get_damage_modifier $b 1",
+        "$a=7 $b=79 says",
+    ),
+    (
+        "agent_get_accuracy_modifier",
+        "agent_set_accuracy_modifier 1 10;agent_get_accuracy_modifier $a 1",
+        "$a=10",
+    ),
+    (
+        "agent_get_speed_modifier",
+        "agent_set_speed_modifier 1 9;agent_get_speed_modifier $a 1",
+        "$a=9",
+    ),
+    (
+        "agent_get_reload_speed_modifier",
+        "agent_set_reload_speed_modifier 1 58;agent_get_reload_speed_modifier $a 1",
+        "$a=58",
+    ),
+    (
+        "agent_get_use_speed_modifier",
+        "agent_set_use_speed_modifier 1 29;agent_get_use_speed_modifier $a 1",
+        "$a=29",
+    ),
+    (
+        "agent_ai_get_behavior_target",
+        "assign $a 7;agent_ai_get_behavior_target $a 9;agent_ai_get_behavior_target $b 1",
+        "$a=7 $b=-1 says",
+    ),
+    ("mission_cam_set_target_agent", "mission_cam_set_target_agent 9 1", "says"),
+    ("mission_cam_clear_target_agent", "mission_cam_clear_target_agent", ""),
+    ("mission_cam_set_animation", "mission_cam_set_animation 99", "says"),
+];
+
+#[test]
+fn people_in_a_mission() {
+    check(PEOPLE, |row| {
+        let mut ready: Ready = Module::default().script("go", &lines(row.1)).machine();
+        ready.machine.mission = Some(Box::new(crate::agents::field(crate::agents::rules())));
+        ready.machine.state.slots_mut(Kind::Agent).room(5);
+        ready.machine.state.slots_mut(Kind::Team).room(8);
+        let holds = ready.run("go");
         wrong(row, &ready.machine, holds, |name| ready.global(name))
     });
 }

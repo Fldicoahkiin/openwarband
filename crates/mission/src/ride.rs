@@ -10,6 +10,7 @@ use crate::{
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
+use std::f32::consts::PI;
 
 pub static RIDING: [Parameter; 13] = [
     Parameter::number("horse.speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
@@ -166,9 +167,23 @@ const AGAIN: f64 = 0.5;
 /// Metres from the middle of a horse to its breast, and around that whom it runs into.
 const BREAST: f32 = 0.8;
 const WIDE: f32 = 0.7;
-/// Radians to each side that a rider can turn his upper body for a strike or a shot. That there are different
-/// limits for each kind of them is known from `amf_rider_rot_`, and which is not.
-const TWIST: f32 = 1.9;
+/// Radians that a rider can turn his upper body to the right and to the left, for each kind of movement in the order
+/// of `amf_rider_rot_`. The first one is for those without any.
+pub const TWIST: [[f32; 2]; crate::TURNS] = [
+    [0.0, 0.0],
+    [0.5, PI],
+    [1.3, 2.8],
+    [1.5, 2.5],
+    [3.0, 1.0],
+    [2.0, 2.0],
+    [1.5, 2.4],
+    [2.0, 2.0],
+    [2.0, 2.0],
+    [0.65, 0.75],
+    [1.3, 3.0],
+    [2.0, 2.0],
+];
+/// Radians a second in which he does so.
 const TWISTS: f32 = 8.0;
 
 /// The pace of a horse at a speed: `hws_` counts walk, trot, canter and gallop.
@@ -347,9 +362,13 @@ impl Mission {
                 continue;
             };
             let off = wrap(self.agents.bodies[id].look.x - self.agents.bodies[horse].yaw);
+            let action = self.agents.doing[id].channels[1].action();
+            let action = action.and_then(|action| self.rules.actions.get(action));
+            let kind = action.map_or(0, |action| action.master.rider_turn() as usize);
+            let own = self.agents.extras(id).and_then(|own| own.twists.as_deref());
+            let [right, left] = own.unwrap_or(&TWIST)[kind].map(|most| most.max(0.0));
+            let wanted = off.clamp(-right, left);
             let doing = &mut self.agents.doing[id];
-            let acts = doing.channels[1].action().is_some();
-            let wanted = if acts { off.clamp(-TWIST, TWIST) } else { 0.0 };
             let most = TWISTS * seconds;
             doing.twist += (wanted - doing.twist).clamp(-most, most);
         }

@@ -603,6 +603,8 @@ pub struct Data {
     pub presentations: Vec<Opened>,
     /// The mesh of each icon of the map.
     pub icons: Vec<String>,
+    /// The names of the sounds of `sounds.txt`.
+    pub sounds: Vec<String>,
     pub missions: Vec<crate::battle::Template>,
     /// Where each troop lives: a scene, and from the 17th bit on an entry point there.
     pub sites: Vec<i64>,
@@ -906,6 +908,10 @@ impl Campaign {
             },
             icons: match folder.has("map_icons.txt") {
                 true => names("map_icons.txt", "icons", "mesh")?,
+                false => vec![],
+            },
+            sounds: match folder.has("sounds.txt") {
+                true => names("sounds.txt", "sounds", "id")?,
                 false => vec![],
             },
             settings: {

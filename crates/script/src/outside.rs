@@ -356,8 +356,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 
 /// These change nothing that a script can see. They are told to whoever shows the game, with their values.
 pub(crate) const ASKED: &[&str] = &[
-    "ai_mesh_face_group_show_hide",
-    "ai_mesh_face_group_translate",
     "auto_save",
     "change_screen_buy_mercenaries",
     "change_screen_controls",

@@ -12,8 +12,8 @@ const MOST_FACES: usize = 1 << 16;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WalkMesh {
     pub corners: Vec<[f32; 3]>,
-    /// Three or four corners each, by their numbers, in turn around the face.
-    pub faces: Vec<Vec<u32>>,
+    /// Three or four corners each, by their numbers, in turn around the face, and the group that it is in.
+    pub faces: Vec<(Vec<u32>, Option<i32>)>,
 }
 
 impl WalkMesh {
@@ -45,11 +45,8 @@ impl WalkMesh {
             for _ in 0..sides {
                 r.word()?;
             }
-            // A group, if it is in one.
-            if r.word()? != 0 {
-                r.word()?;
-            }
-            faces.push(face);
+            let group = if r.word()? != 0 { Some(r.word()? as i32) } else { None };
+            faces.push((face, group));
         }
         if !r.0.is_empty() {
             return format(format!("{} unknown bytes behind the walkable mesh", r.0.len()));
@@ -86,7 +83,7 @@ mod tests {
     #[test]
     fn faces_and_corners_are_read() {
         let mesh = WalkMesh::parse(&bytes(&words())).unwrap();
-        assert_eq!(mesh.faces, [vec![0, 1, 2, 3], vec![1, 4, 2]]);
+        assert_eq!(mesh.faces, [(vec![0, 1, 2, 3], Some(7)), (vec![1, 4, 2], None)]);
         assert_eq!((mesh.corners.len(), mesh.corners[4]), (5, [16.0, 0.0, 1.0]));
         // Most rooms have none at all.
         assert_eq!(WalkMesh::parse(&[0; 12]).unwrap(), WalkMesh::default());

@@ -33,12 +33,12 @@ mod things;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
 pub use agents::{
-    Able, Act, AgentId, Agents, Arrival, Attack, Body, Carried, Defence, Doing, Factors, Frame,
-    Gear, ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
+    Able, Act, AgentId, Agents, Arrival, Attack, Body, CARRIES, Carried, Defence, Doing, Factors,
+    Frame, Gear, ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
-pub use extras::{Extras, MOST_CHANGED, MOST_CHANGED_OF_ALL, Turn};
+pub use extras::{Extras, MESHES, MOST_CHANGED, MOST_CHANGED_OF_ALL, Meshed, TURNS, Turn};
 pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soaked};
 pub use hands::{Carry, Draws, Handled, PutsAway};
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
@@ -51,6 +51,7 @@ pub use mission::{
 pub use mount::Mounts;
 pub use moves::{Going, Moves};
 pub use paths::Paths;
+pub use ride::TWIST;
 pub use ride::{Horses, RIDING};
 pub use rules::{About, Question, RULES, Rule, Value};
 pub use shape::{Capsule, capsules};

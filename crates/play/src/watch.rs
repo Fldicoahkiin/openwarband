@@ -188,6 +188,8 @@ pub(crate) struct Wants {
     pub nearer: f64,
     /// He looks at himself, and does not turn meanwhile.
     pub himself: bool,
+    /// Radians to the left and up that a script turns it by.
+    pub turned: DVec2,
 }
 
 /// How far up and down it can look.
@@ -280,6 +282,8 @@ impl Watch {
             _ => (),
         }
         self.turn(rules, wants.mouse, followed.aims, seconds);
+        self.yaw = wrap(self.yaw + wants.turned.x);
+        self.pitch = (self.pitch + wants.turned.y).clamp(LOWEST, HIGHEST);
         let [first, least, most] = rules.distance;
         let distance = self.distance.unwrap_or(first) - wants.nearer * rules.moves * seconds;
         let distance = distance.clamp(least.min(most), most);

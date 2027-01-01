@@ -90,13 +90,11 @@ impl Shown {
                     let (number, color) = (hanging.number, hanging.color);
                     added.push(Added { number, system, place, color, flow });
                 }
-                Hung::Lamp { flicker, seconds } => {
+                Hung::Lamp { flicker, seconds, range } => {
                     let light = PropLight { color: hanging.color, offset: hanging.offset, flicker };
-                    lamps.push(lamp(
-                        &holder,
-                        &light,
-                        flickers(hanging.number, flicker, seconds, time),
-                    ));
+                    let bright = flickers(hanging.number, flicker, seconds, time);
+                    let light = lamp(&holder, &light, bright);
+                    lamps.push(Light { range: range.unwrap_or(light.range), ..light });
                 }
             }
         }

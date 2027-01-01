@@ -7,8 +7,9 @@ use crate::{
     support::{Module, Ready},
 };
 use glam::Vec3;
-use openwarband_mission::{Blow, Carry, Defence, Hurts, Item, Level, Way};
+use openwarband_mission::{Blow, Carry, Defence, Frame, Hurts, Item, Level, Way};
 use openwarband_script::{Machine, Pressed};
+use std::f32::consts::FRAC_PI_2;
 
 fn ready(script: &str) -> Ready {
     let mut ready = Module::default().script("go", script).machine();
@@ -198,7 +199,7 @@ fn what_scripts_change_about_one_person_is_told_again() {
          neg|agent_has_multihit 0
          agent_set_can_piercing 1 1
          agent_has_piercing 1
-         agent_set_crush_through 1 7
+         agent_set_crush_through 1 2
          agent_get_crush_through reg1 1
          agent_set_action_speed_modifier 1 150
          agent_get_action_speed_modifier reg2 1
@@ -208,7 +209,7 @@ fn what_scripts_change_about_one_person_is_told_again() {
          agent_get_time_speed_multiplier reg4 1
          agent_set_personal_animation 1 0 1
          agent_get_personal_animation reg5 1 0
-         agent_get_personal_animation reg6 1 7
+         agent_get_personal_animation reg6 1 1
          agent_set_personal_animation 1 0 99
          agent_set_default_animations 1
          agent_get_personal_animation reg7 1 0
@@ -223,10 +224,56 @@ fn what_scripts_change_about_one_person_is_told_again() {
          agent_ai_get_move_target_position pos2 2",
     );
     assert!(ready.run("go"));
-    assert_eq!(registers(&ready.machine), [2, 150, 100, 50, 1, 7, 0, 250, -1]);
+    assert_eq!(registers(&ready.machine), [2, 150, 100, 50, 1, 1, 0, 250, -1]);
     let mission = ready.machine.mission.as_ref().unwrap();
     let own = mission.agents.extras(1).unwrap();
     assert_eq!((own.strikes, own.pierces), (3, u32::MAX));
+}
+
+#[test]
+fn whoever_is_pushed_goes_on_for_a_while_before_his_own_steps_count() {
+    let push = |seconds: i64| {
+        let script = format!(
+            "set_fixed_point_multiplier 100\nposition_set_x pos1 300\nagent_accelerate 1 pos1 {seconds}\nagent_get_current_vertical_speed $ahead 1"
+        );
+        let mut ready = Module::default().script("go", &script).machine();
+        let mut mission = field(rules());
+        mission.agents.minds[1].steered = true;
+        ready.machine.mission = Some(Box::new(mission));
+        assert!(ready.run("go"));
+        // Three metres a second to his right, and none ahead.
+        assert_eq!(ready.global("$ahead"), 0);
+        (0..60).for_each(|_| assert!(ready.machine.go_on(&Level)));
+        ready.machine.mission.as_ref().unwrap().agents.bodies[1].at.x - 1.0
+    };
+    let (short, long) = (push(0), push(100));
+    assert!((long - 3.0).abs() < 0.1 && short < 1.5, "{short} and {long}");
+}
+
+#[test]
+fn a_prop_goes_with_whoever_carries_it() {
+    let module = Module::default().script(
+        "go",
+        "agent_set_attached_scene_prop 0 1 3\nagent_set_attached_scene_prop_y 0 200 3\nagent_set_attached_scene_prop_z 0 50 3\nagent_get_attached_scene_prop $other 0\nagent_get_attached_scene_prop $own 0 3",
+    );
+    let (mut machine, global) = crate::props::begin("carried", module, &[], &[]);
+    let soldier = crate::agents::soldier(0, 0, Vec3::new(5.0, 5.0, 0.0), &[]);
+    machine.mission.as_mut().unwrap().arrive(soldier).unwrap();
+    let go = machine.program().named("go").unwrap();
+    assert!(machine.run(go, &[]));
+    assert_eq!((global(&machine, "$other"), global(&machine, "$own")), (-1, 1));
+    let place = |machine: &mut Machine, yaw: f32| {
+        let mission = machine.mission.as_mut().unwrap();
+        mission.agents.put(0, Frame::upright(Vec3::new(5.0, 5.0, 0.0), yaw));
+        mission.agents.controls[0].look.x = yaw;
+        assert!(machine.go_on(&Level));
+        machine.mission.as_ref().unwrap().things.get(1).unwrap().at
+    };
+    let at = place(&mut machine, 0.0).at;
+    assert!(at.distance(Vec3::new(5.0, 7.0, 0.5)) < 1e-3, "{at}");
+    let turned = place(&mut machine, FRAC_PI_2);
+    assert!(turned.at.distance(Vec3::new(3.0, 5.0, 0.5)) < 1e-3, "{turned:?}");
+    assert!((turned.yaw() - FRAC_PI_2).abs() < 1e-3);
 }
 
 #[test]

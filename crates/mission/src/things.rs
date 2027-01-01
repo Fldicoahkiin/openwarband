@@ -811,6 +811,37 @@ impl Mission {
     }
 
     /// Moves what is on its way, together with whoever stands on it.
+    /// Brings the props along that people carry.
+    pub(crate) fn carry_things(&mut self) {
+        let rules = self.rules.clone();
+        for id in 0..self.agents.len() {
+            if self.agents.carried[id].iter().all(Option::is_none) || !self.agents.there[id] {
+                continue;
+            }
+            let frame = self.agents.frame(id);
+            let bones = rules.body(self.agents.kinds[id]).map(|figure| self.bones(figure, id));
+            let bones = bones.unwrap_or_default();
+            for carried in self.agents.carried[id].into_iter().flatten() {
+                let bone = bones.get(carried.bone).or(bones.first());
+                let (from, turned) = match bone {
+                    Some(bone) => (bone.translation.into(), Mat3::from(bone.matrix3)),
+                    None => (frame.at, frame.axes),
+                };
+                let axis = |n: usize| turned.col(n).normalize_or(frame.axes.col(n));
+                let axes = match carried.turns {
+                    true => Mat3::from_cols(axis(0), axis(1), axis(2)),
+                    false => frame.axes,
+                };
+                let at = in_world(Frame { at: from + axes * carried.offset, axes });
+                if let Some(prop) = usize::try_from(carried.prop).ok()
+                    && self.things.get(prop).is_some_and(|thing| thing.there && thing.at != at)
+                {
+                    self.things.change(prop, |thing| (thing.at, thing.moves) = (at, None));
+                }
+            }
+        }
+    }
+
     pub(crate) fn move_things(&mut self, ground: &dyn Ground) {
         if self.things.busy.is_empty() {
             return;
