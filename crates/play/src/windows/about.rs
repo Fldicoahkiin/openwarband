@@ -99,13 +99,11 @@ impl Lines<'_> {
     }
 
     /// What a weapon does, how well it hits, and how fast it is.
-    fn strength(&mut self, item: &Item, own: &Numbers, is_turned: bool) {
+    fn strength(&mut self, item: &Item, own: &Numbers) {
         self.harm(("ui_swing", "Swing: %d%s"), own.swing);
         let words = match item.kind() {
             kind::ONE_HANDED..=kind::POLEARM => ("ui_thrust", "Thrust: %d%s"),
-            // Something else stands below it for when it is not thrown.
-            kind::THROWN if is_turned => ("ui_ranged_damage", "Ranged: %d%s"),
-            _ => ("ui_damage", "Damage: %d%s"),
+            _ => shot(item),
         };
         self.harm(words, own.thrust);
         let aims = matches!(
@@ -125,6 +123,15 @@ impl Lines<'_> {
 /// Whether an item has this of [`itp`].
 fn has(item: &Item, property: u64) -> bool {
     item.flags as u64 & property != 0
+}
+
+/// The words for the damage of what shoots or is shot. They are others if it can be turned into something to fight with,
+/// whose damage stands below.
+fn shot(item: &Item) -> (&'static str, &'static str) {
+    match has(item, itp::NEXT_ITEM_AS_MELEE) {
+        true => ("ui_ranged_damage", "Ranged: %d%s"),
+        false => ("ui_damage", "Damage: %d%s"),
+    }
 }
 
 fn is_weapon(item: &Item) -> bool {
@@ -207,28 +214,27 @@ pub(super) fn lines(module: &mut Module, thing: Thing, trades: Option<bool>) -> 
         }
     }
     if is_weapon(item) {
-        lines.strength(item, &own, next.is_some());
+        lines.strength(item, &own);
         if let Some((other, numbers)) = &next {
             lines.type_of(other, None);
-            lines.strength(other, numbers, false);
+            lines.strength(other, numbers);
         }
         if (kind::ONE_HANDED..=kind::POLEARM).contains(&kind) {
             lines.count(("ui_weapon_reach", "Weapon reach: %d"), own.length, WHITE);
         }
     }
-    if is_ammo && own.thrust[0] > 0 {
-        let more = ["+".to_owned(), own.thrust[0].to_string()];
-        lines.say(("ui_value_to_damage", "%c%d to damage"), &more, DAMAGE);
+    if is_ammo {
+        lines.harm(shot(item), own.thrust);
     }
     if kind == kind::SHIELD {
         lines.count(("ui_resistance", "Resistance: %d"), own.body_armor, WHITE);
         // The height of a shield stands where others have the speed of what they shoot.
         let (wide, high) = (own.length, own.missile_speed);
         if high > wide {
-            let sizes = [wide, high].map(|own| own.to_string());
+            let sizes = [wide * 2, wide + high].map(|own| own.to_string());
             lines.say(("ui_shield_size2", "Size: %dx%d"), &sizes, WHITE);
         } else {
-            lines.count(("ui_size", "Size: %d"), wide, WHITE);
+            lines.count(("ui_size", "Size: %d"), wide * 2, WHITE);
         }
         lines.count(("ui_speed_rating", "Speed rating: %d"), own.speed, WHITE);
     }

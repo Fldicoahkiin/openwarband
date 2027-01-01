@@ -909,8 +909,10 @@ fn wares() -> String {
             3.0,
             [0, 0, 120, 0, 0, 43, 68, 90, 1, 49 + PIERCES, 0],
         ),
-        item("Bolts", 6, 2.25, [0, 0, 0, 0, 0, 0, 0, 63, 29, 2, 0]),
+        item("Bolts", 6, 2.25, [0, 0, 0, 0, 0, 0, 0, 63, 29, 2 + PIERCES, 0]),
         item("Cap", 12, 1.0, [8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+        item("Musket", 17 | NEXT_IS_MELEE, 0.0, [0, 0, 80, 0, 0, 40, 200, 90, 1, 60 + PIERCES, 0]),
+        item("Bayonet", 4, 0.0, [0, 0, 0, 0, 0, 85, 0, 150, 0, 30 + PIERCES, 0]),
     ];
     format!("itemsfile version 3\n{}\n{}", all.len(), all.concat())
 }
@@ -1002,12 +1004,12 @@ fn a_thing_under_the_pointer_is_told_about_line_by_line_as_in_the_original() {
     assert_eq!(
         rest(about(3, 120)),
         format!(
-            "(120 / 290), {price}, Weight: 4.5 0.022 FFFFFF, Resistance: 18, Size: 43x80, Speed rating: 86, Cannot be used on horseback 0.024 FF6600"
+            "(120 / 290), {price}, Weight: 4.5 0.022 FFFFFF, Resistance: 18, Size: 86x123, Speed rating: 86, Cannot be used on horseback 0.024 FF6600"
         )
     );
     assert_eq!(
         rest(about(4, 0)),
-        format!("(200 / 200), {price}, Resistance: 12, Size: 60, Speed rating: 90")
+        format!("(200 / 200), {price}, Resistance: 12, Size: 120, Speed rating: 90")
     );
     assert_eq!(
         rest(about(5, 7)),
@@ -1027,7 +1029,14 @@ fn a_thing_under_the_pointer_is_told_about_line_by_line_as_in_the_original() {
     );
     assert_eq!(
         rest(about(8, 0)),
-        format!("(29 / 29), {price}, Weight: 2.2 0.022 FFFFFF, +2 to damage 0.024 FFB0A0")
+        format!("(29 / 29), {price}, Weight: 2.2 0.022 FFFFFF, Damage: 2p 0.024 FFB0A0")
+    );
+    // A gun with a blade at its end.
+    assert_eq!(
+        rest(about(10, 0)),
+        format!(
+            "{price}, Ranged: 60p 0.024 FFB0A0, Accuracy: 80 0.024 EEBBFE, Speed rating: 40, Polearm 0.021 C0B0E0, Thrust: 30p 0.024 FFB0A0, Speed rating: 85"
+        )
     );
     // A script has a line of its own for it, in blue.
     assert_eq!(
