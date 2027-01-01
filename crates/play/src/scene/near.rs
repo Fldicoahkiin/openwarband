@@ -9,7 +9,7 @@ use glam::DVec3;
 use std::{cell::Cell, ops::Range, sync::atomic::Ordering};
 
 /// The triangles in a box of a scene. It gives the same answers as the whole scene: whoever asks about something
-/// outside the box is answered by the scene itself.
+/// outside the box is answered by the scene itself, and so is everybody if there are too many in it.
 pub(super) struct Near<'s> {
     scene: &'s Scene,
     low: DVec3,
@@ -22,18 +22,25 @@ pub(super) struct Near<'s> {
 
 /// Metres around the box within which triangles are known as well, so that nothing is lost in the numbers.
 const SLACK: f64 = 0.02;
+/// So many triangles are gone through one by one. Among more, the tree of the scene is faster, and a box may be as
+/// large as a plugin likes.
+const MOST: usize = 96;
 
 impl<'s> Near<'s> {
     pub fn new(scene: &'s Scene, low: DVec3, high: DVec3) -> Self {
         let (mut faces, mut shapes, seen) = (vec![], vec![], Cell::new(0));
-        let (from, to) = (low - SLACK, high + SLACK);
-        scene.tree().gather(from, to, &seen, |id| {
+        let wide = [low - SLACK, high + SLACK];
+        scene.tree().gather(wide, &seen, |id| {
             let (shape, first) = (&scene.shapes[&ShapeId(id)], faces.len());
-            shape.gather(from, to, &seen, &mut faces);
+            shape.gather(wide, MOST, &seen, &mut faces);
             if faces.len() > first {
                 shapes.push((shape, first..faces.len()));
             }
+            faces.len() <= MOST
         });
+        // Nothing is in a box whose corners are the wrong way around.
+        let (low, high) =
+            if faces.len() > MOST { (DVec3::INFINITY, DVec3::NEG_INFINITY) } else { (low, high) };
         Self { scene, low, high, faces, shapes, seen }
     }
 
@@ -150,5 +157,15 @@ mod tests {
             assert_eq!(near.ground(foot, 2.0), scene.ground(foot, 2.0));
         }
         assert!(hits > 1000 && inside > 300, "{hits} hits, {inside} from inside");
+    }
+
+    #[test]
+    fn it_does_not_take_in_more_than_it_can_go_through() {
+        let scene = scene(&mut Draw(7));
+        let all = Near::new(&scene, DVec3::splat(-1e6), DVec3::splat(1e6));
+        assert!(all.faces.len() <= MOST + 1);
+        let foot = DVec3::new(3.0, 3.0, 5.0);
+        assert_eq!(all.ground(foot, 9.0), scene.ground(foot, 9.0));
+        assert!(all.ground(foot, 9.0).is_some());
     }
 }

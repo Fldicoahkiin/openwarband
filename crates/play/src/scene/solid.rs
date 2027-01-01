@@ -187,6 +187,9 @@ impl Solid {
     }
 }
 
+/// What `visit` answers in [`walk`] if nothing else is wanted: everything is farther away than this.
+const ENOUGH: f64 = -1.0;
+
 /// Calls `visit` for what is in a tree near a path, roughly from near to far, with the share after
 /// which the path gets near it and the one beyond which nothing matters any more. It answers
 /// with the latter as it is then. `seen` counts the nodes and what is in them.
@@ -379,12 +382,18 @@ impl Shape {
         Face { bounds: Bounds::of(&self.solid.corners[i]), corners, triangle, material, part }
     }
 
-    /// Finds the triangles in a box and a little around it.
-    pub fn gather(&self, low: DVec3, high: DVec3, seen: &Cell<u64>, faces: &mut Vec<Face>) {
+    /// Finds the triangles in a box and a little around it. It gives up as soon as `faces` has more than `most`.
+    pub fn gather(
+        &self,
+        [low, high]: [DVec3; 2],
+        most: usize,
+        seen: &Cell<u64>,
+        faces: &mut Vec<Face>,
+    ) {
         let path = self.path((low + high) * 0.5, DVec3::ZERO, [(high - low) * 0.5; 2]);
         self.walk(&path, 1.0, seen, |i, _, limit| {
             faces.extend((!self.is_hidden(i)).then(|| self.face(i)));
-            limit
+            if faces.len() > most { ENOUGH } else { limit }
         });
     }
 
@@ -593,13 +602,17 @@ impl Tree {
         self.walk(&Path::new(start, way, [DVec3::ZERO; 2]), seen, look)
     }
 
-    /// The shapes in a box.
-    pub fn gather(&self, low: DVec3, high: DVec3, seen: &Cell<u64>, mut found: impl FnMut(u32)) {
+    /// Calls `found` for the shapes in a box as long as it wants more.
+    pub fn gather(
+        &self,
+        [low, high]: [DVec3; 2],
+        seen: &Cell<u64>,
+        mut found: impl FnMut(u32) -> bool,
+    ) {
         let path = Path::new((low + high) * 0.5, DVec3::ZERO, [(high - low) * 0.5; 2]);
         let bounds = |i: usize| self.shapes[i].1;
         walk(&self.nodes, bounds, &path, 1.0, seen, |i, _, limit| {
-            found(self.shapes[i].0);
-            limit
+            if found(self.shapes[i].0) { limit } else { ENOUGH }
         });
     }
 

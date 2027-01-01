@@ -98,6 +98,14 @@ impl Walker {
         middle.map(|ground| (ground, true))
     }
 
+    /// Whether there is ground right under a foot.
+    fn stands(&self, scene: &Near, foot: DVec3) -> bool {
+        // Mostly it is under its middle, which is found out sooner than all of [`Walker::below`].
+        let middle = scene.ground(foot + DVec3::Z * self.step, self.step + TOUCHING);
+        middle.is_some_and(|ground| ground.height >= foot.z - TOUCHING)
+            || self.below(scene, foot, TOUCHING).is_some()
+    }
+
     /// The last place on the way from a foot where its head still has room when it has come up to the
     /// ground there. Something hangs too low above `to`.
     fn under(&self, scene: &Near, foot: DVec3, to: DVec3) -> DVec3 {
@@ -187,7 +195,7 @@ impl Scene {
         if let Some(out) = walker.sweep(near, foot, DVec3::ZERO).and_then(|hit| hit.out) {
             foot += out.with_z(0.0);
         }
-        let stands = way.z <= 0.0 && walker.below(near, foot, TOUCHING).is_some();
+        let stands = way.z <= 0.0 && walker.stands(near, foot);
         if way.z > 0.0 {
             let head = near.sweep(foot, walker.side(), walker.height, DVec3::Z * way.z);
             foot.z += way.z * head.map_or(1.0, |hit| hit.share);
