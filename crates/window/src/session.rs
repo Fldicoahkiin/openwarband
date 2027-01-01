@@ -531,6 +531,8 @@ impl<'a> Session<'a> {
         self.follow_map();
         let step = self.play.clock().steps();
         self.drawer.draw(&self.play.plugins.world(), step, part)?;
+        let [eye, _] = self.drawer.eye();
+        self.play.plugins.world_mut().seen_from(eye);
         self.run_errands();
         Ok(())
     }

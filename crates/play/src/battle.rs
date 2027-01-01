@@ -56,6 +56,41 @@ pub struct Stand {
     pub bones: Vec<Affine3A>,
 }
 
+/// Somebody between two steps.
+#[derive(Debug)]
+struct Shown {
+    /// In the step before, and now.
+    places: [Affine3A; 2],
+    /// His bones in the pose before, and in the last one.
+    bones: [Vec<Affine3A>; 2],
+    /// The step of the last pose, and how many steps he takes from the one before to it.
+    posed: u64,
+    takes: u64,
+}
+
+impl Shown {
+    /// The same one in a new pose, which he gets to in the steps from this one on.
+    fn pose(&mut self, bones: Vec<Affine3A>, step: u64, takes: u64) {
+        self.bones.swap(0, 1);
+        self.bones[1] = bones;
+        (self.posed, self.takes) = (step, takes);
+    }
+
+    /// How he stands `part` of the way from the step before to this one.
+    fn stand(&self, step: u64, part: f32) -> Stand {
+        let ([before, now], [from, to]) = (&self.places, &self.bones);
+        let posed = ((step - self.posed) as f32 + part) / self.takes as f32;
+        Stand {
+            place: between(before, now, part),
+            bones: from.iter().zip(to).map(|(a, b)| between(a, b, posed)).collect(),
+        }
+    }
+}
+
+/// Metres from the eye after which a pose lasts for one more step, and how many steps it lasts at most. Nobody
+/// sees from there that the bones move less often than the body.
+const POSE_LASTS: (f32, u64) = (40.0, 4);
+
 /// What somebody looks like.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Soldier {
@@ -105,8 +140,12 @@ pub struct Battle {
     /// Where soldiers can walk in it.
     pub paths: Arc<Paths>,
     furniture: Furniture,
-    /// Everybody in the step before, and now. Whoever is not there has none.
-    stands: Vec<(Pose, Option<[Stand; 2]>)>,
+    /// Everybody as he is shown. Whoever is not there is not.
+    shown: Vec<(Pose, Option<Shown>)>,
+    /// How many steps have been shown.
+    steps: u64,
+    /// Where the last picture was seen from.
+    eye: Option<Vec3>,
     /// How the mouse has moved lately, to the right and down.
     swipe: Vec2,
     way: Option<Way>,
@@ -391,36 +430,48 @@ impl Battle {
     /// Notes where everybody is after a step.
     pub(crate) fn show(&mut self, mission: &Mission) {
         let agents = &mission.agents;
-        self.stands.resize_with(agents.len(), Default::default);
-        each_mut(&mut self.stands, |id, (pose, stands)| {
+        self.steps += 1;
+        let (steps, eye) = (self.steps, self.eye);
+        self.shown.resize_with(agents.len(), Default::default);
+        each_mut(&mut self.shown, |id, (pose, shown)| {
             let figure = mission.rules.body(agents.kinds[id]).filter(|_| agents.there[id]);
             let Some(figure) = figure else {
-                *stands = None;
+                *shown = None;
                 return;
             };
+            let Frame { at, axes } = agents.frame(id);
+            let place = Affine3A::from_mat3_translation(axes * mission.size(id), at);
+            // Whoever is put elsewhere does not fly there.
+            shown.take_if(|own| own.places[1].translation.distance(place.translation) >= 1.0);
+            if let Some(own) = shown {
+                own.places = [own.places[1], place];
+                if steps - own.posed < own.takes {
+                    return;
+                }
+            }
             let doing = &agents.doing[id];
             let look = Vec2::new(doing.twist, agents.bodies[id].look.y);
             let actions = &mission.rules.actions;
             figure.skeleton.pose(actions, &figure.clips, &doing.channels, look, pose);
-            let Frame { at, axes } = agents.frame(id);
-            let size = mission.size(id);
             let mut bones = figure.skeleton.places(pose);
             mission.turn_bones(&figure.skeleton, id, &mut bones);
-            let now = Stand { place: Affine3A::from_mat3_translation(axes * size, at), bones };
-            let before = match stands.take() {
-                // Whoever is put elsewhere does not fly there.
-                Some([_, was]) if was.place.translation.distance(now.place.translation) < 1.0 => {
-                    was
+            let far = eye.map_or(0.0, |eye| eye.distance(at));
+            let takes = (1 + (far / POSE_LASTS.0) as u64).min(POSE_LASTS.1);
+            match shown {
+                Some(own) => own.pose(bones, steps, takes),
+                // Not all who have come in the same step take their poses in the same ones.
+                None => {
+                    let posed = steps - (id as u64 % takes).min(steps);
+                    let bones = [bones.clone(), bones];
+                    *shown = Some(Shown { places: [place; 2], bones, posed, takes });
                 }
-                _ => now.clone(),
-            };
-            *stands = Some([before, now]);
+            }
         });
     }
 
     pub(crate) fn end(&mut self, scene: &mut Scene) {
         self.furniture.clear(scene);
-        self.stands.clear();
+        self.shown.clear();
         self.way = None;
     }
 }
@@ -560,15 +611,15 @@ impl World {
 
     /// Where somebody of the mission is, `part` of the way from the step before to this one.
     pub fn stand(&self, agent: AgentId, part: f64) -> Option<Stand> {
-        let [before, now] = self.battle.stands.get(agent)?.1.as_ref()?;
+        let own = self.battle.shown.get(agent)?.1.as_ref()?;
         let is_seen = |mission: &Mission| mission.agents.is_seen(agent, mission.time);
         self.mission().filter(|mission| is_seen(mission))?;
-        let part = part as f32;
-        let bones = before.bones.iter().zip(&now.bones);
-        Some(Stand {
-            place: between(&before.place, &now.place, part),
-            bones: bones.map(|(a, b)| between(a, b, part)).collect(),
-        })
+        Some(own.stand(self.battle.steps, part as f32))
+    }
+
+    /// Says where the last picture was seen from, so that whoever is far away is shown with less work.
+    pub fn seen_from(&mut self, eye: Vec3) {
+        self.battle.eye = Some(eye);
     }
 
     /// How many are left of what somebody of the mission has at this place, if it is shot or thrown.
@@ -789,6 +840,24 @@ mod tests {
         let mut furniture = Furniture { shape: Some(shape), ..Furniture::default() };
         furniture.know(bodies);
         (scene, mission, furniture)
+    }
+
+    #[test]
+    fn whoever_is_far_away_goes_evenly_from_pose_to_pose() {
+        let bones = |step: u64| vec![Affine3A::from_translation(Vec3::X * step as f32)];
+        let places = [Affine3A::IDENTITY; 2];
+        let mut own = Shown { places, bones: [bones(6), bones(10)], posed: 10, takes: 4 };
+        let mut was = 6.0;
+        for step in 10..30 {
+            if step - own.posed == 4 {
+                own.pose(bones(step), step, 4);
+            }
+            for part in [0.25, 0.5, 0.75, 1.0] {
+                let now = own.stand(step, part).bones[0].translation.x;
+                assert!((now - was - 0.25).abs() < 1e-4, "{was} {now}");
+                was = now;
+            }
+        }
     }
 
     #[test]
