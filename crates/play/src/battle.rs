@@ -456,7 +456,7 @@ impl Battle {
             let mut bones = figure.skeleton.places(pose);
             mission.turn_bones(&figure.skeleton, id, &mut bones);
             let far = eye.map_or(0.0, |eye| eye.distance(at));
-            let takes = (1 + (far / POSE_LASTS.0) as u64).min(POSE_LASTS.1);
+            let takes = 1 + ((far / POSE_LASTS.0) as u64).min(POSE_LASTS.1 - 1);
             match shown {
                 Some(own) => own.pose(bones, steps, takes),
                 // Not all who have come in the same step take their poses in the same ones.
