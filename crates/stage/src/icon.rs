@@ -4,7 +4,7 @@
 use crate::{resources::surface_of, tableau::Layer};
 use anyhow::{Context, Result};
 use glam::{Mat3, Vec2, Vec3};
-use openwarband_assets::Library;
+use openwarband_assets::{Attachment, Library};
 use openwarband_render::{Alpha, Image};
 
 /// The share of the picture that the longer side of an item fills.
@@ -43,19 +43,24 @@ mod kinds {
     pub const HEAD: u64 = 12;
     pub const BODY: u64 = 13;
     pub const FOOT: u64 = 14;
-    pub const ANIMAL: u64 = 19;
+    pub const BOOK: u64 = 20;
 }
 
 /// Where the side, the front and the top of the mesh of an item point to in its picture, which are its axes X, Y and Z.
-/// There, X goes to the right, Y upwards, and Z towards whoever looks.
-fn lies(kind: u64) -> Mat3 {
+/// There, X goes to the right, Y upwards, and Z towards whoever looks. `is_upright` is for what has the mesh that people
+/// wear, moved by all of their bones: it stands in the axes of a body and not of a head.
+fn lies(kind: u64, is_upright: bool) -> Mat3 {
     let axes = |side: [f32; 3], front: [f32; 3], top: [f32; 3]| {
         Mat3::from_cols(side.into(), front.into(), top.into())
     };
     let about_side = |degrees: f32| Mat3::from_rotation_x(degrees.to_radians());
+    let about_front = |degrees: f32| Mat3::from_rotation_y(degrees.to_radians());
     let about_top = |degrees: f32| Mat3::from_rotation_z(degrees.to_radians());
     match kind {
         kinds::BODY => axes([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        kinds::HEAD if is_upright => {
+            lies(kinds::HEAD, false) * about_front(180.0) * about_side(-90.0)
+        }
         kinds::HEAD => axes([0.891, 0.0, 0.454], [-0.267, 0.809, 0.524], [-0.367, -0.588, 0.721]),
         kinds::FOOT => axes([-0.891, 0.0, -0.454], [-0.432, -0.309, 0.847], [-0.14, 0.951, 0.275]),
         kinds::HORSE => axes([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -67,8 +72,8 @@ fn lies(kind: u64) -> Mat3 {
             axes([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]) * about_side(-135.0)
         }
         kinds::GOODS => about_side(-72.0) * about_top(45.0),
-        kinds::ANIMAL => about_side(-36.0) * about_top(-27.0),
-        // Gloves, guns, and whatever has no rule of its own.
+        kinds::BOOK => about_side(-36.0) * about_top(-27.0),
+        // Gloves, guns, animals, and whatever has no rule of its own.
         _ => Mat3::IDENTITY,
     }
 }
@@ -162,7 +167,8 @@ pub(crate) fn draw(
 ) -> Result<Layer> {
     let item = library.item(shown.item)?;
     let kind = item.flags & 0xff;
-    let (edge, axes) = (edge * FINER, lies(kind));
+    let is_upright = item.attachment == Attachment::Armature && !item.has_own_in_window();
+    let (edge, axes) = (edge * FINER, lies(kind, is_upright));
     let own = library.meshes(item.in_window(shown.modifier))?;
     let own = own.into_iter().enumerate().map(|(at, part)| (part, Some(at), None));
     // What a script adds and nobody has is left out.
@@ -311,7 +317,7 @@ mod tests {
 
     /// The numbers of the table, with three digits behind the point.
     fn points(kind: u64) -> [[i32; 3]; 3] {
-        lies(kind).to_cols_array_2d().map(|own| own.map(|n| (n * 1000.0).round() as i32))
+        lies(kind, false).to_cols_array_2d().map(|own| own.map(|n| (n * 1000.0).round() as i32))
     }
 
     #[test]
@@ -325,20 +331,25 @@ mod tests {
             (8, [[-707, 707, 0], [-707, -707, 0], [0, 0, 1000]]),
             (9, [[0, 0, -1000], [-707, -707, 0], [-707, 707, 0]]),
             (16, [[1000, 0, 0], [0, 1000, 0], [0, 0, 1000]]),
+            (19, [[1000, 0, 0], [0, 1000, 0], [0, 0, 1000]]),
         ];
         for (kind, wanted) in own {
             assert_eq!(points(kind), wanted, "kind {kind}");
         }
         // No picture shows anything from inside or squeezed.
-        for kind in 0..=20 {
-            let axes = lies(kind);
+        for (kind, is_upright) in (0..=20).flat_map(|kind| [(kind, false), (kind, true)]) {
+            let axes = lies(kind, is_upright);
             assert!((axes * axes.transpose()).abs_diff_eq(Mat3::IDENTITY, 2e-3), "kind {kind}");
             assert!((axes.determinant() - 1.0).abs() < 2e-3, "kind {kind}");
         }
-        // Goods and animals stand on their feet and are seen from above.
-        assert!(
-            [11, 19].iter().all(|kind| lies(*kind).z_axis.y > 0.5 && lies(*kind).z_axis.z > 0.3)
-        );
+        // Goods stand on their feet and are seen from above.
+        let goods = lies(11, false);
+        assert!(goods.z_axis.y > 0.5 && goods.z_axis.z > 0.3);
+        // A book is turned by 27 degrees to the right, and then its upper edge goes back by 36.
+        assert_eq!(points(20), [[891, -367, 267], [454, 721, -524], [0, 588, 809]]);
+        // The top of a turban is at the top, and its front looks out of the picture.
+        let turban = lies(12, true);
+        assert!(turban.z_axis.y > 0.8 && turban.y_axis.z > 0.7, "{turban}");
     }
 
     #[test]

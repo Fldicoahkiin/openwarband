@@ -161,6 +161,11 @@ impl Item {
             .or_else(|| of(|own, bit| own >> 60 == 0 && own & bit != 0))
             .unwrap_or(&self.mesh)
     }
+
+    /// Whether it has a mesh only for the window of the inventory.
+    pub fn has_own_in_window(&self) -> bool {
+        self.meshes.iter().any(|(_, own)| own >> 60 == INVENTORY)
+    }
 }
 
 /// `ixmesh_` in `header_items.py`, which are the top bits.
