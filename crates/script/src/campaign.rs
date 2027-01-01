@@ -3,6 +3,7 @@
 
 use crate::{
     armies::Override,
+    dressing::Astray,
     faces::Face,
     map::Map,
     shown::Shown,
@@ -514,6 +515,7 @@ pub struct Campaign {
     pub log: Log,
     /// What the player has in front of him.
     pub shown: Shown,
+    pub(crate) astray: Astray,
 }
 
 /// A kind of item.

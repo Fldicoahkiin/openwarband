@@ -9,6 +9,7 @@ use crate::{
     troops::HORSE,
 };
 use openwarband_mission::{AgentId, Gear, Item, ItemKind, ItemType, Kind, WEAPON_SLOTS};
+use serde::{Deserialize, Serialize};
 
 /// `mtf_arena_fight` and `mtf_synch_inventory` in `header_mission_templates.py`.
 const ARENA_FIGHT: i64 = 1;
@@ -19,7 +20,8 @@ const USED_UP: [i64; 5] = [5, 6, 7, 10, 18];
 
 /// What a scene has done to the things of the player. It is undone when the scene is over: he has his arrows again, and
 /// what he had put down.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Astray {
     /// Something was written into his places.
     is_used: bool,
@@ -117,10 +119,10 @@ impl Machine {
         }
         let (gear, rules) = (mission.agents.gear[id], mission.rules.clone());
         let leaves = self.record_of(id).map_or(0, |record| record.leaves);
-        let player = self.state.campaign.player_troop;
-        let Some(troop) = self.state.campaign.troop_mut(player) else { return };
+        let campaign = &mut self.state.campaign;
+        let (player, astray) = (usize::try_from(campaign.player_troop), &mut campaign.astray);
+        let Some(troop) = player.ok().and_then(|at| campaign.troops.get_mut(at)) else { return };
         troop.things.resize(troop.things.len().max(AT_HAND), None);
-        let astray = &mut self.scene.astray;
         astray.is_used = true;
         for (at, item) in gear.items.iter().enumerate().take(HORSE) {
             if leaves >> at & 1 != 0 {
@@ -136,7 +138,7 @@ impl Machine {
 
     /// Gives the player back what a scene has done to his things.
     pub(crate) fn undo_scene(&mut self) {
-        let Astray { is_used, lost, found } = std::mem::take(&mut self.scene.astray);
+        let Astray { is_used, lost, found } = std::mem::take(&mut self.state.campaign.astray);
         let player = self.state.campaign.player_troop;
         let (data, rules) = (self.data.clone(), self.rules);
         let Some(troop) = self.state.campaign.troop_mut(player).filter(|_| is_used) else { return };
@@ -145,8 +147,8 @@ impl Machine {
             troop.things.iter_mut().find(is_it).into_iter().for_each(|place| *place = None);
         }
         for (at, thing) in lost {
-            if troop.things[at].is_none() {
-                troop.things[at] = Some(thing);
+            if let Some(place @ None) = troop.things.get_mut(at) {
+                *place = Some(thing);
             } else if !troop.pack(thing, &rules) {
                 troop.things.push(Some(thing));
             }

@@ -271,6 +271,23 @@ fn what_he_has_dropped_and_picked_up_is_in_his_places_until_the_scene_is_over() 
 }
 
 #[test]
+fn a_game_that_was_saved_in_a_scene_goes_on_with_everything_that_he_had() {
+    let at_hand = [(0, SWORD), (2, ARROWS)];
+    let mut machine = in_scene("dress-saved", BATTLE | SYNCH, "0 16 1 0", &at_hand);
+    *on_him_mut(&mut machine, 0) = None;
+    on_him_mut(&mut machine, 2).as_mut().unwrap().ammo = 7;
+    machine.open_goods(GoodsKind::Own, 0).unwrap();
+    machine.close_dealing(false).unwrap();
+    assert_eq!(places(&machine), [(2, ARROWS)]);
+    let file = machine.save();
+    machine.mission = None;
+    machine.load(&file).unwrap();
+    assert_eq!(places(&machine), [(0, SWORD), (2, ARROWS)]);
+    let arrows = machine.state.campaign.troops[0].things[2].unwrap();
+    assert_eq!(machine.numbers(arrows).left, 30);
+}
+
+#[test]
 fn what_the_mission_has_chosen_for_him_stays() {
     // It leaves out what is on his head, and has a helmet for that.
     let mut machine = in_scene("dress-chosen", SYNCH, "16 16 1 1 2", &[(0, SWORD), (HEAD, CAP)]);

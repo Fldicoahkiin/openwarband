@@ -226,6 +226,8 @@ impl Machine {
         found.state.campaign.shown.take_made(&mut self.state.campaign.shown);
         self.state = found.state;
         self.forget_windows();
+        // It may have been saved in a scene, and goes on without that.
+        self.undo_scene();
         for number in 0..self.state.campaign.troops.len() {
             if !self.state.campaign.troops[number].is_hero() {
                 self.equip(number as i64);
