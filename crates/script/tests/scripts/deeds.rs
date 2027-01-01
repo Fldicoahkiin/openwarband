@@ -137,7 +137,7 @@ fn a_script_dresses_those_who_come_by_a_record_until_the_mission_is_chosen_again
     let module = Module::default()
         .script(
             "dress",
-            "mission_tpl_entry_set_override_flags 0 0 1
+            "mission_tpl_entry_set_override_flags 0 0 17
              mission_tpl_entry_add_override_item 0 0 itm_5
              mission_tpl_entry_add_override_item 0 0 itm_7
              mission_tpl_entry_add_override_item 0 9 itm_7",

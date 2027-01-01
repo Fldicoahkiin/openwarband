@@ -87,10 +87,8 @@ fn item_of(thing: Thing, kinds: &[ItemKind]) -> Option<Item> {
 impl Record {
     /// Changes what somebody brings who comes in by it.
     pub(crate) fn dress(&self, gear: &mut Gear, kinds: &[ItemKind]) {
-        gear.leave(self.leaves);
-        for kind in self.items.iter().filter_map(|item| u32::try_from(*item).ok()) {
-            gear.put_on(kinds, Item::new(kinds, kind, 0));
-        }
+        let items = self.items.iter().filter_map(|item| u32::try_from(*item).ok());
+        gear.replace(kinds, self.leaves, &items.collect::<Vec<_>>());
     }
 }
 

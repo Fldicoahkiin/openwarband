@@ -72,6 +72,8 @@ pub mod itp {
     /// For clothes, those for the town. For weapons, the next kind is another way to use this one.
     pub const CIVILIAN: u64 = 0x2000_0000;
     pub const NEXT_ITEM_AS_MELEE: u64 = 0x2000_0000;
+    /// For clothes, those that leave nothing to be seen of a head. For weapons, those that a rider can hold under his arm.
+    pub const COVERS_HEAD: u64 = 0x8000_0000;
     pub const COUCHABLE: u64 = 0x8000_0000;
     pub const CRUSH_THROUGH: u64 = 0x1_0000_0000;
     pub const REMOVE_ON_USE: u64 = 0x4_0000_0000;
