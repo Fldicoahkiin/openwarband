@@ -323,8 +323,7 @@ impl Mission {
             for id in due {
                 let before = targets(self, id);
                 before.and_then(|target| taken.get_mut(target)).into_iter().for_each(|n| *n -= 1);
-                let lane = lanes.get(&id).copied();
-                self.decide(id, &field, &taken, places.get(&id).copied(), lane);
+                self.decide(id, &field, &taken, places.get(&id).copied(), lanes[id]);
                 let after = targets(self, id);
                 after.and_then(|target| taken.get_mut(target)).into_iter().for_each(|n| *n += 1);
             }
@@ -481,7 +480,7 @@ impl Mission {
     }
 
     /// How everybody goes who charges, so that a division comes side by side. Those who are nearest to the enemy are the first row, and nobody crosses the way of another one.
-    fn lanes(&self) -> HashMap<AgentId, Lane> {
+    fn lanes(&self) -> Vec<Option<Lane>> {
         let mut divisions: BTreeMap<(i32, i32), Vec<AgentId>> = BTreeMap::new();
         let mut sums = [(Vec3::ZERO, 0.0f32); TEAMS];
         for id in self.agents.iter().filter(|id| self.agents.is_alive(*id)) {
@@ -497,8 +496,8 @@ impl Mission {
                 divisions.entry((side.team, side.division)).or_default().push(id);
             }
         }
-        let mut out = HashMap::new();
-        for ((team, division), mut all) in divisions {
+        let mut out = vec![None; self.agents.len()];
+        for ((team, division), all) in divisions {
             let Some(own) = usize::try_from(team).ok().and_then(|team| self.teams.get(team)) else {
                 continue;
             };
@@ -514,20 +513,22 @@ impl Mission {
             let ahead = (sum / count - middle).with_z(0.0).normalize_or(Vec3::Y);
             let right = Vec3::new(ahead.y, -ahead.x, 0.0);
             let (row, apart) = self.rows(team, division, orders, all.len());
-            let along = |way: Vec3| {
-                move |a: &AgentId, b: &AgentId| {
-                    way.dot(at(a)).total_cmp(&way.dot(at(b))).then(a.cmp(b))
-                }
+            // Everybody with how far he is along a way.
+            let mut all: Vec<(f32, AgentId)> =
+                all.iter().map(|id| ((-ahead).dot(at(id)), *id)).collect();
+            let sort = |all: &mut [(f32, AgentId)]| {
+                all.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             };
-            all.sort_by(along(-ahead));
+            sort(&mut all);
             for row in all.chunks_mut(row) {
-                row.sort_by(along(right));
+                row.iter_mut().for_each(|(along, id)| *along = right.dot(at(id)));
+                sort(row);
                 let half = (row.len() - 1) as f32 / 2.0;
-                for (n, id) in row.iter().enumerate() {
+                for (n, (_, id)) in row.iter().enumerate() {
                     let beside = right * (n as f32 - half) * apart;
                     let along = ahead.dot(at(id) - middle) + SPREADS;
                     let next = (middle + beside + ahead * along).with_z(at(id).z);
-                    out.insert(*id, Lane { beside, next });
+                    out[*id] = Some(Lane { beside, next });
                 }
             }
         }

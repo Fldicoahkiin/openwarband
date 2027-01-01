@@ -372,16 +372,38 @@ fn towards(from: Vec2, to: Vec2, most: f32) -> Vec2 {
 /// Everybody by the square of the ground that he is in.
 pub(crate) struct Squares {
     wide: f32,
-    /// In the order of the squares. Those in the same one are in the order in which they came.
+    /// By the slots of their squares, and in each slot in the order in which they came.
     all: Vec<([i32; 2], AgentId)>,
+    /// Where each slot begins in that, and where the last one ends. There is a power of two of them.
+    slots: Vec<u32>,
 }
 
 impl Squares {
     pub fn new(places: impl Iterator<Item = (AgentId, Vec3)>, wide: f32) -> Self {
-        let mut out = Self { wide: wide.max(0.1), all: vec![] };
-        out.all = places.map(|(id, at)| (out.square(at), id)).collect();
-        out.all.sort_by_key(|(square, _)| *square);
+        let mut out = Self { wide: wide.max(0.1), all: vec![], slots: vec![] };
+        let came: Vec<_> = places.map(|(id, at)| (out.square(at), id)).collect();
+        out.slots = vec![0; (came.len() * 2).next_power_of_two() + 1];
+        for (square, _) in &came {
+            let slot = out.slot(*square);
+            out.slots[slot + 1] += 1;
+        }
+        for slot in 1..out.slots.len() {
+            out.slots[slot] += out.slots[slot - 1];
+        }
+        let mut next = out.slots.clone();
+        out.all = vec![([0; 2], 0); came.len()];
+        for (square, id) in came {
+            let next = &mut next[out.slot(square)];
+            out.all[*next as usize] = (square, id);
+            *next += 1;
+        }
         out
+    }
+
+    /// Several squares may have the same one.
+    fn slot(&self, [x, y]: [i32; 2]) -> usize {
+        let mixed = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
+        (mixed ^ (mixed >> 15)) as usize & (self.slots.len() - 2)
     }
 
     fn square(&self, at: Vec3) -> [i32; 2] {
@@ -391,12 +413,12 @@ impl Squares {
     /// Those in the squares around, always in the same order. Nobody within `wide` is left out.
     pub fn near(&self, at: Vec3) -> impl Iterator<Item = AgentId> {
         let [x, y] = self.square(at);
-        let (below, above) = (y.saturating_sub(1), y.saturating_add(1));
-        (x.saturating_sub(1)..=x.saturating_add(1)).flat_map(move |x| {
-            let from = self.all.partition_point(|(square, _)| *square < [x, below]);
-            let beside =
-                self.all[from..].iter().take_while(move |(square, _)| *square <= [x, above]);
-            beside.map(|(_, id)| *id)
+        let around = (-1..=1).flat_map(move |i| (-1..=1).map(move |j| [i, j]));
+        around.flat_map(move |[i, j]| {
+            let square = [x.saturating_add(i), y.saturating_add(j)];
+            let slot = self.slot(square);
+            let own = &self.all[self.slots[slot] as usize..self.slots[slot + 1] as usize];
+            own.iter().filter(move |(other, _)| *other == square).map(|(_, id)| *id)
         })
     }
 }

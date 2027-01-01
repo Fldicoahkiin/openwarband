@@ -8,7 +8,7 @@ use crate::{
     ItemKind, ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch, itp, ride,
     shape,
     shoot::{self, Shot},
-    step::{STEP, Squares},
+    step::{STEP, Squares, each},
 };
 use glam::{Affine3A, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -773,8 +773,8 @@ impl Mission {
         // Whoever is seen late may have gone some metres since.
         let late = if self.has_late() { LATE } else { 0.0 };
         let squares = Squares::new(places, longest + ARMS + late);
-        for (by, length, left) in all {
-            let Some((way, _)) = self.agents.doing[by].strikes else { continue };
+        // Where the weapon of each one is, and whom it meets there.
+        let met = each(&all, |&(by, length, left)| {
             let weapon = self.held(by);
             let bones = self.bones(figure, by);
             // Without a weapon, either hand may be the one that strikes.
@@ -794,7 +794,6 @@ impl Mission {
             let now = std::array::from_fn(|n| {
                 blades.get(n).map(|blade| blade.map(|end| back * (end - frame.at)))
             });
-            let was = std::mem::replace(&mut self.agents.doing[by].blades, now);
             let good = |to: &AgentId| {
                 *to != by
                     && self.relation(by, *to) < 0
@@ -819,6 +818,13 @@ impl Mission {
                 })?;
                 Some((to, found))
             });
+            (blades, now, touched)
+        });
+        for ((by, ..), (blades, now, touched)) in all.into_iter().zip(met) {
+            let Some((way, _)) = self.agents.doing[by].strikes else { continue };
+            let (weapon, frame) = (self.held(by), self.agents.frame(by));
+            let at = frame.at;
+            let was = std::mem::replace(&mut self.agents.doing[by].blades, now);
             let Some((to, (hand, (capsule, place)))) = touched else {
                 self.strike_prop(ground, by, way, &blades);
                 continue;
