@@ -261,7 +261,7 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 <a id="soldiers"></a>
 ## 士兵
 
-场景里的 `army`，或者 `--soldiers`，在场景里放上模组的士兵。每个人从 `troops.txt` 里随机取一种有盔甲、靴子和武器的兵，身体的每个部位穿表里允许的一件，动作和武器相配。每次的随机结果都一样。没有人站在物件的包围盒里，也没有人站在超过 40 度的坡上。
+场景里的 `army`，或者 `--soldiers`，在场景里放上模组的士兵。每个人从 `troops.txt` 里随机取一种有盔甲、靴子和武器的兵，按自己的编号[挑装备](script.md#gear)，动作和第一件武器相配。每次的随机结果都一样。没有人站在物件的包围盒里，也没有人站在超过 40 度的坡上。
 
 <a id="loading"></a>
 ## 加载

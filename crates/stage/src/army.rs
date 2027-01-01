@@ -86,50 +86,34 @@ impl Dice {
     }
 }
 
-/// A kind of soldier and what each of them may wear and hold.
-struct Kind<'a> {
-    troop: &'a Troop,
-    clothes: Vec<Vec<&'a Item>>,
-    weapons: Vec<&'a Item>,
-    shields: Vec<&'a Item>,
+/// Kinds of soldiers that have a body armour, boots and something to fight with.
+fn kinds(library: &Library) -> Vec<&Troop> {
+    let has = |troop: &Troop, kind: ItemKind| {
+        troop.items.iter().any(|item| library.items.get(*item).is_some_and(|own| own.kind == kind))
+    };
+    let wanted = [ItemKind::Body, ItemKind::Foot, ItemKind::Melee];
+    let troops = library.troops.iter().filter(|troop| !troop.hero());
+    troops.filter(|troop| wanted.iter().all(|kind| has(troop, *kind))).collect()
 }
 
-/// Kinds of soldiers with a body armour, boots and a weapon.
-fn kinds(library: &Library) -> Vec<Kind<'_>> {
-    let mut kinds = vec![];
-    for troop in library.troops.iter().filter(|troop| !troop.hero()) {
-        let items: Vec<&Item> = troop.items.iter().filter_map(|&i| library.items.get(i)).collect();
-        let of = |kinds: &[ItemKind]| -> Vec<&Item> {
-            items.iter().copied().filter(|item| kinds.contains(&item.kind)).collect()
-        };
-        let clothes = [ItemKind::Body, ItemKind::Foot, ItemKind::Head, ItemKind::Hand];
-        let kind = Kind {
-            troop,
-            clothes: clothes.map(|kind| of(&[kind])).into(),
-            weapons: of(&[ItemKind::Melee, ItemKind::Bow, ItemKind::Crossbow]),
-            shields: of(&[ItemKind::Shield]),
-        };
-        if !(kind.clothes[0].is_empty() || kind.clothes[1].is_empty() || kind.weapons.is_empty()) {
-            kinds.push(kind);
-        }
-    }
-    kinds
-}
-
-fn soldier(library: &Library, kinds: &[Kind], number: i32, position: Vec3) -> Option<Person> {
+/// One of them with what he takes along: he wears his clothes, and has his first weapon in his hand.
+fn soldier(library: &Library, kinds: &[&Troop], number: i32, position: Vec3) -> Option<Person> {
     let mut dice = Dice { soldier: number, throws: 0 };
-    let kind = dice.pick(kinds)?;
-    let weapon = *dice.pick(&kind.weapons)?;
+    let troop = dice.pick(kinds)?;
+    let gear = library.gear(troop, number);
+    let fights = |kind| matches!(kind, ItemKind::Melee | ItemKind::Bow | ItemKind::Crossbow);
+    let weapon = *gear.iter().find(|item| fights(item.kind))?;
     let one_handed = weapon.kind == ItemKind::Melee && weapon.flags & 255 == 2;
-    let shield = dice.pick(&kind.shields).filter(|_| one_handed);
-    let worn = kind.clothes.iter().filter_map(|choice| dice.pick(choice));
+    let shield = gear.iter().find(|item| one_handed && item.kind == ItemKind::Shield);
+    let clothes = [ItemKind::Body, ItemKind::Foot, ItemKind::Head, ItemKind::Hand];
+    let worn = gear.iter().filter(|item| clothes.contains(&item.kind));
     let items: Vec<_> = worn.chain(shield).map(|item| item.id.clone()).collect();
     let known = |action: &&&str| library.action(action).is_ok();
     let actions: Vec<_> = actions(weapon, shield.is_some()).iter().filter(known).collect();
     let action = dice.pick(&actions)?;
     let variants = library.action(action).map_or(1, |action| action.sequences.len());
     Some(Person {
-        skin: library.skins.get(kind.troop.skin())?.name.clone(),
+        skin: library.skins.get(troop.skin())?.name.clone(),
         horse: false,
         face: None,
         items: items.into_iter().chain([weapon.id.clone()]).collect(),

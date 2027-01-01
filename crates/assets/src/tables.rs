@@ -4,7 +4,7 @@
 //! (`header_items.py`, `header_skins.py`, `header_animations.py`). The readers are adapted from
 //! OpenBRF Studio (MIT), see THIRD_PARTY.md.
 
-use crate::{Error, Result, format};
+use crate::{Chooser, Error, Result, format};
 use std::str::{FromStr, SplitWhitespace};
 
 pub(crate) struct Words<'a> {
@@ -139,6 +139,7 @@ pub struct Item {
     pub carries: u8,
     /// The sheath stays there while the item is in his hand.
     pub keeps_sheath: bool,
+    pub value: i64,
     /// Metres that it is long, for weapons.
     pub length: f32,
     /// Arrows, bolts and bullets.
@@ -187,8 +188,9 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
         let flying = flying.map_or_else(|| mesh.clone(), |m| m.0.clone());
         let sheath = meshes.iter().find(|m| m.1 >> 60 == CARRIED).map(|m| m.0.clone());
         let capabilities: u64 = row.number().unwrap_or(0);
-        // Its price and what it does come before.
-        let length = row.skip(11).and_then(|()| row.number::<f32>()).unwrap_or(0.0);
+        let value = row.number().unwrap_or(0);
+        // What it does comes before.
+        let length = row.skip(10).and_then(|()| row.number::<f32>()).unwrap_or(0.0);
         items.push(Item {
             id,
             kind: match flags & 0xff {
@@ -217,6 +219,7 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
             sheath,
             carries: (capabilities >> 28 & 0x7f) as u8,
             keeps_sheath: capabilities & KEEPS_SHEATH != 0,
+            value,
             length: length.clamp(0.0, 1000.0) / 100.0,
             is_ammo: matches!(flags & 0xff, 5 | 6 | 18),
             meshes,
@@ -243,6 +246,11 @@ impl Troop {
     /// There is only one of them.
     pub fn hero(&self) -> bool {
         self.flags & 0x10 != 0
+    }
+
+    /// How one of its soldiers chooses what he takes along, by his number.
+    pub(crate) fn chooser(&self, seed: i32) -> Chooser {
+        Chooser { is_hero: self.hero(), flags: self.flags.into(), seed, leaves: 0 }
     }
 }
 

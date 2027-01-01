@@ -1,8 +1,9 @@
 //! The resources of one module, found by name the way the module declares them.
 
 use crate::{
-    Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PictureEffect,
-    PlantKind, PropKind, Result, Scene, SceneDocument, SceneFile, Skeleton, Sky, WalkMesh, decoded,
+    AT_HAND, Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, Offer, ParticleSystem,
+    PictureEffect, PlantKind, PropKind, Result, Scene, SceneDocument, SceneFile, Skeleton, Sky,
+    WalkMesh, decoded,
     models::{LEVELS, Models},
     particles, read,
     tables::{self, Action, Item, Skin, Troop},
@@ -359,6 +360,19 @@ impl Library {
 
     pub fn item(&self, id: &str) -> Result<&Item> {
         named("item", id, self.items.iter(), |i| &i.id)
+    }
+
+    /// What one of the soldiers of a troop wears and has at hand, by his number.
+    pub fn gear(&self, troop: &Troop, seed: i32) -> Vec<&Item> {
+        let bag = troop.items.iter().map(|item| Some(*item));
+        let mut things: Vec<_> = std::iter::repeat_n(None, AT_HAND).chain(bag).collect();
+        troop.chooser(seed).choose(&mut things, |at| {
+            let item = self.items.get(*at)?;
+            let flags = item.flags as i64;
+            Some(Offer { item: *at as i64, flags, value: item.value, is_usable: true })
+        });
+        let at_hand = things.into_iter().take(AT_HAND).flatten();
+        at_hand.filter_map(|at| self.items.get(at)).collect()
     }
 
     pub fn skin(&self, name: &str) -> Result<&Skin> {

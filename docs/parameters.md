@@ -400,6 +400,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `troop.attributes_by_level` | 1 | 0, 1000 | `attribute_points_per_level` in `module.ini` of the original | Points for attributes that a hero gets with each level. |
 | `troop.baggage` | 30 | 0, 1000 | set after measurements of the original | Places for baggage without any skill. |
 | `troop.baggage_by_skill` | 6 | 0, 100 | `skl_inventory_management` in `skills.txt` of the original | What each level of inventory management adds to it. |
+| `troop.baggage_of_soldiers` | 90 | 0, 1000 | fixed in the program of the original | Places for baggage of a troop that is no hero. |
 | `troop.experience` | 100 | 1, 1000000 | chosen for this engine | Hundredths of the experience that levels need, for all of them at once. |
 | `troop.first_attributes` | 4 | 0, 1000 | set after measurements of the original | Points for attributes that a new character has. For skills he has as many as his intelligence. |
 | `troop.first_proficiencies` | 10 | 0, 1000 | set after measurements of the original | Weapon points that a new character has. |

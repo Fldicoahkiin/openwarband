@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 38] = [
+pub static PARAMETERS: [Parameter; 39] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -22,6 +22,9 @@ pub static PARAMETERS: [Parameter; 38] = [
     ),
     Parameter::whole("troop.baggage", 30.0, [0.0, 1000.0], Origin::Measured, || {
         say!("Places for baggage without any skill.", "没有技能时随身能放多少格物品。")
+    }),
+    Parameter::whole("troop.baggage_of_soldiers", 90.0, [0.0, 1000.0], Origin::Program, || {
+        say!("Places for baggage of a troop that is no hero.", "不是英雄的兵种随身能放多少格物品。")
     }),
     Parameter::whole(
         "troop.baggage_by_skill",
@@ -532,6 +535,7 @@ pub struct Rules {
     pub health_strength: i64,
     pub health_by_ironflesh: i64,
     pub baggage: i64,
+    pub baggage_of_soldiers: i64,
     pub baggage_by_skill: i64,
     pub proficiency: i64,
     pub proficiency_by_skill: i64,
@@ -635,6 +639,7 @@ impl Rules {
             health_strength: whole("troop.health_strength"),
             health_by_ironflesh: whole("troop.health_by_ironflesh"),
             baggage: whole("troop.baggage"),
+            baggage_of_soldiers: whole("troop.baggage_of_soldiers"),
             baggage_by_skill: whole("troop.baggage_by_skill"),
             proficiency: whole("troop.proficiency"),
             proficiency_by_skill: whole("troop.proficiency_by_skill"),

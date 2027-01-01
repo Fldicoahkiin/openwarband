@@ -400,6 +400,7 @@
 | `troop.attributes_by_level` | 1 | 0, 1000 | 原版 `module.ini` 里的 `attribute_points_per_level` | 英雄每升一级得几点属性点。 |
 | `troop.baggage` | 30 | 0, 1000 | 照原版量出来的结果定的 | 没有技能时随身能放多少格物品。 |
 | `troop.baggage_by_skill` | 6 | 0, 100 | 原版 `skills.txt` 里的 `skl_inventory_management` | 物品管理每一级加多少格。 |
+| `troop.baggage_of_soldiers` | 90 | 0, 1000 | 原版程序里写死的 | 不是英雄的兵种随身能放多少格物品。 |
 | `troop.experience` | 100 | 1, 1000000 | 引擎自己定的 | 所有等级要的经验一起按百分之多少算。 |
 | `troop.first_attributes` | 4 | 0, 1000 | 照原版量出来的结果定的 | 新人物有几点属性点。技能点和他的智力一样多。 |
 | `troop.first_proficiencies` | 10 | 0, 1000 | 照原版量出来的结果定的 | 新人物有几点武器点。 |

@@ -4,7 +4,7 @@
 use crate::{
     Position,
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
-    campaign::{Troop, open},
+    campaign::{AT_HAND, Troop, open},
     dealing::{GoodsKind, IS_MERCHANT, PeopleKind},
     decide::rule_scripts,
     machine::{Machine, Source},
@@ -810,11 +810,13 @@ impl Machine {
         let has_player = self.mission.as_ref().is_some_and(|mission| mission.player.is_some());
         let is_player =
             who.player.is_none() && number == self.state.campaign.player_troop && !has_player;
+        let dna = who.dna.unwrap_or_else(|| self.state.random_between(0, 1 << 31)) as u32;
         // The player has only what he has put on, and who sells things keeps the best for that.
         let sells = |troop: &Troop| troop.is_hero() && troop.flags & IS_MERCHANT != 0;
         let is_led = is_player || who.player.is_some();
         if !is_led && !self.state.campaign.troop(number).is_some_and(sells) {
-            self.equip(number);
+            let leaves = who.record.map_or(0, |record| record.leaves);
+            self.choose_gear(number, dna as i32, leaves);
         }
         let troops = &self.state.campaign.troops;
         let troop = usize::try_from(number).ok().and_then(|number| troops.get(number)).cloned();
@@ -828,22 +830,14 @@ impl Machine {
         let thing = |thing: &Option<crate::Thing>| {
             thing.and_then(|t| Some((u32::try_from(t.item).ok()?, t.modifier as i32)))
         };
-        let things: Vec<_> = troop.things.iter().map(thing).collect();
-        let state = &mut self.state;
-        let mut gear = match troop.is_hero() {
-            true => Gear::worn(&rules.items, &things),
-            false => {
-                let random = &mut |low, high| state.random_between(low, high);
-                Gear::picked(&rules.items, &things, troop.flags, random)
-            }
-        };
+        let things: Vec<_> = troop.things.iter().take(AT_HAND).map(thing).collect();
+        let mut gear = Gear::worn(&rules.items, &things);
         if let Some(record) = who.record {
             record.dress(&mut gear, &rules.items);
         }
         if let Some(own) = who.player.and_then(|player| self.dress_player(player, &rules.items)) {
             gear = own;
         }
-        let dna = who.dna.unwrap_or_else(|| self.state.random_between(0, 1 << 31)) as u32;
         let class = gear.class(&rules.items);
         let health = troop.most_health(&self.rules) as f32;
         let horse = gear.items[8].take();

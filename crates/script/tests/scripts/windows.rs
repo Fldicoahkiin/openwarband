@@ -32,6 +32,7 @@ const HORSE: i64 = 3;
 const SWORD: i64 = 4;
 const HELMET: i64 = 5;
 const WORTHLESS: i64 = 6;
+const PISTOL: i64 = 7;
 
 fn thing(item: i64) -> Thing {
     Thing { item, modifier: 0, amount: 0 }
@@ -54,6 +55,7 @@ fn module() -> Module {
         item("sword", 2, 100, 9, 0),
         item("helmet", 12, 50, 0, 0),
         item("dust", 11, 0, 0, 0),
+        item("pistol", 16, 300, 1, 0),
     ];
     let troop = |name: &str, flags: i64, upgrade: i64| {
         format!(
@@ -149,6 +151,8 @@ fn only_heroes_are_asked_what_they_can_do_and_modifiers_ask_for_more() {
     let with = |item: i64, modifier: i64| Thing { item, modifier, amount: 0 };
     assert!(why(machine.may_lie(with(SWORD, 17), hand(PLAYER))).starts_with("it needs 13"));
     assert!(machine.may_lie(with(HELMET, 18), Slot { troop: PLAYER, at: 4 }).is_ok());
+    // No strength and no skill is for firearms.
+    assert!(machine.may_lie(thing(PISTOL), hand(PLAYER)).is_err());
     // A timid horse lets somebody ride who could not otherwise.
     machine.state.campaign.troops[0].skills[24] = 1;
     let saddle = Slot { troop: PLAYER, at: 8 };

@@ -51,8 +51,9 @@ const FOOD: usize = 9;
 const IS_FOOD: i64 = 0x8_0000;
 /// Kinds of items that go into the hands.
 const HELD: [i64; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18];
-/// `itp_type_horse`.
+/// `itp_type_horse`, and `itp_type_pistol` and `itp_type_musket`.
 const IS_HORSE: i64 = 1;
+const FIREARMS: [i64; 2] = [16, 17];
 
 /// What a modifier adds to what an item needs of its owner, by `imod_`: of everything but horses, and of horses.
 const NEEDS_MORE: [(i64, i64); 3] = [(17, 4), (18, 1), (19, 2)];
@@ -190,13 +191,14 @@ impl Machine {
     }
 
     /// What a thing needs of whoever uses it, how much of that somebody has, and which skill it is. Without one it is
-    /// strength. Only his own level counts.
+    /// strength. Only his own level counts. Nothing makes anybody able to use a firearm that needs something.
     pub fn demand(&self, troop: i64, thing: Thing) -> (i64, i64, Option<usize>) {
         let Some(item) = self.item(thing.item) else { return (0, 0, None) };
         let skill = SKILLED.iter().find(|(of, _)| *of == item.kind()).map(|(_, skill)| *skill);
         let own = self.state.campaign.troop(troop);
         let able = match skill {
             Some(skill) => own.and_then(|own| own.skills.get(skill)).copied().unwrap_or(0),
+            None if FIREARMS.contains(&item.kind()) => 0,
             None => self.attribute(troop, 0),
         };
         let more = if item.kind() == IS_HORSE { HORSE_NEEDS_MORE } else { NEEDS_MORE };

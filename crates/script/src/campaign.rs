@@ -15,9 +15,8 @@ use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
-/// Places that a troop wears or carries at hand: four weapons, head, body, feet, hands, horse and food.
-/// Behind them comes the baggage.
-pub const AT_HAND: usize = 10;
+/// The places that a troop wears or carries at hand. Behind them comes the baggage.
+pub use openwarband_assets::AT_HAND;
 
 /// An item that somebody has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

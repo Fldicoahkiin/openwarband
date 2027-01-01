@@ -522,6 +522,15 @@ openwarband-window examples/plugins/battle --game <folder of the game> --campaig
 - [ ] `scene_prop_fade_out` and `scene_prop_fade_in` fade: for now things are gone or there when the time is over
 - [ ] `game.pos0`, `game.preg`, `game.const`, `game.addTrigger`, `game.hookOperation` and `game.addScript`
 
+<a id="gear"></a>
+### What people take along
+
+Whoever the computer leads chooses from the baggage of his troop each time he comes into a scene. His `dna` decides, so two soldiers of a troop with the same number take the same things. What he takes stays in the places of the troop, and the window of the party shows the last one.
+
+- A soldier gets what his `tf_guarantee_…` promises, and everything else by chance. Of the things that his draw allows he takes the one with the highest value in `item_kinds1.txt`, whatever its modifier. The more things of a kind a troop has, the fewer of its soldiers get the dearest one. To make all of them look alike, give the troop a single thing of each kind and a guarantee for it.
+- Everybody who has a weapon to fight with takes one. A shield comes only with something that leaves a hand free, so without `itp_two_handed`.
+- Heroes take the dearest things that they can use, and fill every place for a weapon as long as there is one. The player comes with what he has put on.
+
 <a id="rules"></a>
 ## Rules
 

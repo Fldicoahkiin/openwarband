@@ -9,6 +9,7 @@ use crate::{
     shown::or,
     state::Kind,
 };
+use openwarband_assets::{Chooser, Offer};
 use openwarband_mission::Able;
 
 /// `imod_large_bag` in `header_item_modifiers.py`, and how much more is in it.
@@ -19,34 +20,17 @@ const LARGER: f64 = 0.13;
 pub(crate) const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, HORSE)];
 pub(crate) const HORSE: usize = 8;
 
-/// Kinds of items for the hands: what shoots or is thrown, with its ammunition, and what one fights with.
-const THROWN: i64 = 10;
 const SHIELD: i64 = 7;
-const SHOOTING: [i64; 5] = [8, 9, THROWN, 16, 17];
-const POLEARM: [i64; 1] = [4];
-const BLADES: [i64; 2] = [2, 3];
-const HANDS: usize = 4;
+const THROWN: i64 = 10;
 
 /// `itp_unique` in `header_items.py`: it is not taken away to make room.
 const UNIQUE: i64 = 0x1000;
-/// `itp_two_handed` in `header_items.py`: no shield goes with it.
-const TWO_HANDED: i64 = 0x20_0000;
 
 /// Skills that say who can use something, by the kind of item. For all others it is the strength.
 pub(crate) const SKILLED: [(i64, usize); 4] = [(1, 24), (SHIELD, 26), (8, 33), (THROWN, 34)];
 
 /// A chest or something like it. It keeps its things as they are.
 const INACTIVE: i64 = 0x20;
-
-/// The kind of ammunition that belongs to a kind of weapon.
-fn ammunition(kind: i64) -> Option<i64> {
-    match kind {
-        8 => Some(5),
-        9 => Some(6),
-        16 | 17 => Some(18),
-        _ => None,
-    }
-}
 
 /// Horses that a troop always has.
 const GUARANTEED_HORSE: i64 = 0x0100_0000;
@@ -72,7 +56,10 @@ const MOST_DRAWS: usize = 200;
 impl Troop {
     /// How many places it has, those at hand included.
     pub fn places(&self, rules: &Rules) -> usize {
-        let baggage = rules.baggage + rules.baggage_by_skill * self.skill(INVENTORY_MANAGEMENT);
+        let baggage = match self.is_hero() {
+            true => rules.baggage + rules.baggage_by_skill * self.skill(INVENTORY_MANAGEMENT),
+            false => rules.baggage_of_soldiers,
+        };
         let own = AT_HAND + usize::try_from(baggage).unwrap_or(0);
         own.max(self.things.iter().rposition(Option::is_some).map_or(0, |last| last + 1))
     }
@@ -293,56 +280,6 @@ pub(crate) fn counted(count: i64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// Something that a troop could take.
-#[derive(Clone, Copy, Debug)]
-struct Choice {
-    place: usize,
-    kind: i64,
-    value: i64,
-    flags: i64,
-}
-
-/// Takes out the dearest thing of these kinds, and the first one of those that cost the same.
-fn best(left: &mut Vec<Choice>, kinds: &[i64]) -> Option<Choice> {
-    let fits = left.iter().enumerate().filter(|(_, own)| kinds.contains(&own.kind));
-    let (at, _) = fits.min_by_key(|(at, own)| (std::cmp::Reverse(own.value), *at))?;
-    Some(left.remove(at))
-}
-
-/// What goes into the hands, in their order. Each round takes something that shoots with its ammunition, a
-/// polearm, and a sword or an axe. A shield comes with the first of them that leaves a hand free.
-fn in_hands(mut left: Vec<Choice>) -> Vec<Choice> {
-    let mut hands: Vec<Choice> = vec![];
-    let mut take = |hands: &mut Vec<Choice>, kinds: &[i64]| {
-        let own = if hands.len() < HANDS { best(&mut left, kinds) } else { None };
-        hands.extend(own);
-        own
-    };
-    let wants_shield = |hands: &[Choice], with: Option<Choice>| {
-        let has_free_hand = with.is_some_and(|own| own.flags & TWO_HANDED == 0);
-        has_free_hand && hands.iter().all(|own| own.kind != SHIELD)
-    };
-    loop {
-        let before = hands.len();
-        let shoots = take(&mut hands, &SHOOTING);
-        if shoots.is_none_or(|own| own.kind != THROWN) {
-            let kinds: Vec<_> = hands.iter().filter_map(|own| ammunition(own.kind)).collect();
-            take(&mut hands, &kinds);
-        } else if wants_shield(&hands, shoots) {
-            take(&mut hands, &[SHIELD]);
-        }
-        for kinds in [&POLEARM[..], &BLADES] {
-            let fights = take(&mut hands, kinds);
-            if wants_shield(&hands, fights) {
-                take(&mut hands, &[SHIELD]);
-            }
-        }
-        if hands.len() == before {
-            return hands;
-        }
-    }
-}
-
 impl Machine {
     /// How much of a thing there can be, such as arrows in a quiver or bites of bread.
     pub(crate) fn whole(&self, thing: Thing) -> i64 {
@@ -358,48 +295,35 @@ impl Machine {
         item.map_or(0, |item| item.kind())
     }
 
-    /// Lets a troop put on the best that it has, as in WSE2 1.1.5.9: it takes everything off first, into the first
-    /// free places of its baggage, and then chooses by the price. Of things that cost the same, the first one
-    /// counts, and nobody takes what he is too weak or too clumsy for.
+    /// Lets a troop put on the best that it has.
     pub(crate) fn equip(&mut self, number: i64) {
+        self.choose_gear(number, -1, 0);
+    }
+
+    /// Lets a troop choose what to take from its baggage, for somebody with this number who comes into a scene by a
+    /// record that leaves some of it out. What he takes stays in its places.
+    pub fn choose_gear(&mut self, number: i64, seed: i32, leaves: i64) {
+        let rules = self.rules;
         let Some(troop) = self.state.campaign.troop_mut(number) else { return };
         if troop.flags & INACTIVE != 0 {
             return;
         }
+        let places = troop.places(&rules);
         let mut things = std::mem::take(&mut troop.things);
-        let strength = troop.attributes.first().copied().unwrap_or(0);
-        let skills = SKILLED.map(|(kind, skill)| (kind, troop.skill(skill)));
-        things.resize(things.len().max(AT_HAND), None);
-        for at in 0..=HORSE {
-            let Some(thing) = things[at].take() else { continue };
-            match things[AT_HAND..].iter().position(Option::is_none) {
-                Some(empty) => things[AT_HAND + empty] = Some(thing),
-                None => things.push(Some(thing)),
-            }
-        }
-        self.look(things.len());
-        let data = self.data.clone();
-        let mut left: Vec<Choice> = vec![];
-        for (place, thing) in things.iter().enumerate().skip(AT_HAND) {
-            let Some(thing) = thing else { continue };
-            let item = usize::try_from(thing.item).ok().and_then(|at| data.items.get(at));
-            let Some(item) = item else { continue };
-            let kind = item.kind();
-            let able =
-                skills.iter().find(|(of, _)| *of == kind).map_or(strength, |(_, skill)| *skill);
-            if able >= item.difficulty {
-                let value = data.price(*thing) as i64;
-                left.push(Choice { place, kind, value, flags: item.flags });
-            }
-        }
-        let mut taken: Vec<(usize, usize)> = vec![];
-        for (kind, at) in WORN {
-            taken.extend(best(&mut left, &[kind]).map(|own| (own.place, at)));
-        }
-        taken.extend(in_hands(left).iter().enumerate().map(|(at, own)| (own.place, at)));
-        for (from, to) in taken {
-            things.swap(from, to);
-        }
+        let used = things.len();
+        things.resize(used.max(places), None);
+        let chooser = Chooser { is_hero: troop.is_hero(), flags: troop.flags, seed, leaves };
+        self.look(places);
+        chooser.choose(&mut things[..places], |thing| {
+            let item = self.item(thing.item)?;
+            let is_usable = !chooser.is_hero || {
+                let (needed, able, _) = self.demand(number, *thing);
+                able >= needed
+            };
+            Some(Offer { item: thing.item, flags: item.flags, value: item.value, is_usable })
+        });
+        let last = things.iter().rposition(Option::is_some).map_or(0, |last| last + 1);
+        things.truncate(used.max(AT_HAND).max(last));
         if let Some(troop) = self.state.campaign.troop_mut(number) {
             troop.things = things;
         }

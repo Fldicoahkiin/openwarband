@@ -523,6 +523,15 @@ openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign -
 - [ ] `scene_prop_fade_out` 和 `scene_prop_fade_in` 慢慢变淡：现在到时间才消失或出现
 - [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`
 
+<a id="gear"></a>
+### 一个人带什么进场
+
+由电脑带的人，每次进场都从自己兵种的行囊里重新挑一遍。挑到什么由他的 `dna` 决定，同一兵种里 `dna` 相同的两个士兵带的东西也相同。挑中的留在兵种的装备格里，部队窗口显示的就是最后进场的那一个。
+
+- 士兵一定有 `tf_guarantee_…` 保证的那几样，其余看运气。抽签通过的东西里，他拿 `item_kinds1.txt` 里价值最高的一件，不算修饰。同类的东西越多，拿到最贵那件的人越少。想让一种兵穿得一样，每类只给一件，再写上保证。
+- 只要行囊里有能近身打的武器，人人都会带一件。盾要有空手才带，也就是先有一件不带 `itp_two_handed` 的武器。
+- 英雄拿自己用得了的最贵的，武器格能填就填满。玩家只带自己穿戴好的。
+
 <a id="rules"></a>
 ## 规则
 

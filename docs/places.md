@@ -261,7 +261,7 @@ All of it has burned for six seconds when a place is first drawn. The same run a
 <a id="soldiers"></a>
 ## Soldiers
 
-`army` in a scene, or `--soldiers`, puts soldiers of the module around a place. Each is a random kind from `troops.txt` with armour, boots and a weapon, wears one of the pieces that the table allows for each part of the body, and has an action that suits the weapon. The dice are the same every time. Nobody stands inside the box of a prop or on ground steeper than 40 degrees.
+`army` in a scene, or `--soldiers`, puts soldiers of the module around a place. Each is a random kind from `troops.txt` with armour, boots and a weapon, wears [what somebody of his number takes](script.md#gear), and has an action that suits his first weapon. The dice are the same every time. Nobody stands inside the box of a prop or on ground steeper than 40 degrees.
 
 <a id="loading"></a>
 ## Loading

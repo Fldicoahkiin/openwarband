@@ -430,8 +430,6 @@ fn heroes_have_learned_what_their_level_says_when_a_campaign_begins() {
     assert!(troops.iter().all(|troop| troop.things[5].is_some_and(|thing| thing.item == 1)));
 }
 
-/// The rules follow from what 1,324 heroes of Native, Prophesy of Pendor and Viking Conquest wear in WSE2
-/// 1.1.5.9 when a campaign begins.
 #[test]
 fn a_troop_puts_on_the_best_that_it_can_use() {
     const TWO_HANDED: i64 = 0x20_0000;
@@ -444,7 +442,7 @@ fn a_troop_puts_on_the_best_that_it_can_use() {
         ("great_axe", 3 | TWO_HANDED, 900, 0),
         ("shield", 7, 100, 2),
         ("heavy_shield", 7, 400, 5),
-        ("bow", 8, 200, 1),
+        ("bow", 8 | TWO_HANDED, 200, 1),
         ("arrows", 5, 30, 0),
         ("axes", 10, 150, 1),
         ("cap", 12, 10, 0),

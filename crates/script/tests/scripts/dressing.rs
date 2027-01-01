@@ -17,6 +17,8 @@ const SOLDIER: i64 = 3;
 
 const HERO: i64 = 0x10;
 const IS_MERCHANT: i64 = 0x1000;
+/// `tf_guarantee_helmet`.
+const SURE_HELMET: i64 = 0x40_0000;
 
 const SWORD: i64 = 0;
 const CAP: i64 = 1;
@@ -58,7 +60,7 @@ fn module() -> Module {
         troop("player", HERO),
         troop("companion", HERO),
         troop("merchant", HERO | IS_MERCHANT),
-        troop("soldier", 0),
+        troop("soldier", SURE_HELMET),
     ];
     Module::default().file("item_kinds1.txt", |_| items()).file("troops.txt", move |_| {
         format!("troopsfile version 2\n{} \n{}", troops.len(), troops.concat())
@@ -126,14 +128,35 @@ fn whoever_a_computer_leads_dresses_when_he_comes_into_a_scene() {
     machine.mission = Some(Box::new(Mission::new(rules_with(&items()), 0, 0)));
     call(&mut machine, "go");
     let bare = [None; 2];
-    assert_eq!(everybody.map(|troop| at_hand(&machine, troop)), [bare, DRESSED, bare, DRESSED]);
+    let [player, companion, merchant, soldier] = everybody.map(|troop| at_hand(&machine, troop));
+    assert_eq!([player, companion, merchant], [bare, DRESSED, bare]);
+    // The soldier draws one of two helmets.
+    assert!(soldier == DRESSED || soldier == [Some(SWORD), Some(CAP)], "{soldier:?}");
     let agents = &machine.mission.as_ref().unwrap().agents;
     let has = |agent: usize| {
         [0, HEAD].map(|at| agents.gear[agent].items[at].map(|item| i64::from(item.kind)))
     };
-    // The soldier picks one of two things for his head.
-    assert_eq!([0, 1, 2].map(has), [bare, DRESSED, bare]);
-    assert_eq!(has(3)[0], Some(SWORD));
+    assert_eq!([0, 1, 2, 3].map(has), [bare, DRESSED, bare, soldier]);
+}
+
+#[test]
+fn soldiers_with_the_same_number_take_the_same_and_the_last_one_leaves_it_in_his_troop() {
+    // With 9 the helmet draws 0.003. With 4 it draws 0.862, and for one of two things that is too much.
+    let module = module()
+        .script("go", "modify_visitors_at_site 0\nset_visitor 0 trp_3 9\nset_visitor 1 trp_3 9\nset_visitor 2 trp_3 4\nset_jump_mission 0\njump_to_scene 0")
+        .file("mission_templates.txt", |_| {
+            let record = "0 4112 0 0 1 0  \n";
+            format!("missionsfile version 1\n 1\nmst_one one 0  -1\nOne \n\n3 {}0\n\n\n", record.repeat(3))
+        });
+    let (mut machine, _) = open("dress-number", module);
+    pack(&mut machine);
+    call(&mut machine, "go");
+    let stage = Stage { entries: [(0, Frame::default())].into(), ..Stage::default() };
+    machine.begin_mission(rules_with(&items()), &stage).unwrap();
+    let agents = &machine.mission.as_ref().unwrap().agents;
+    let heads = [0, 1, 2].map(|agent| i64::from(agents.gear[agent].items[HEAD].unwrap().kind));
+    assert_eq!(heads, [HELMET, HELMET, CAP]);
+    assert_eq!(at_hand(&machine, SOLDIER), [Some(SWORD), Some(CAP)]);
 }
 
 /// `mtf_arena_fight`, `mtf_battle_mode` and `mtf_synch_inventory`.

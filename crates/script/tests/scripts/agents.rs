@@ -333,7 +333,7 @@ fn a_script_sends_somebody_somewhere_and_lets_him_do_something() {
 /// A module with one mission template: a record for the player, and one for visitors of the other team, who leave
 /// their horses at home. Each of the scripts is a trigger of it.
 pub fn battle(module: Module, triggers: &[(i64, &str)]) -> Module {
-    module.file("mission_templates.txt", |module| {
+    module.file("item_kinds1.txt", |_| ITEMS.to_owned()).file("mission_templates.txt", |module| {
         let line = |(kind, script): &(i64, &str)| {
             let does = module.operations(script);
             format!("{kind}.000000 0.000000 0.000000 0 {does}\n")
