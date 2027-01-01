@@ -725,8 +725,11 @@ impl Loaded {
 
     /// Whether something with this mesh and this material can be drawn as it should be.
     pub(crate) fn has(&self, mesh: MeshId, material: MaterialId) -> bool {
-        let mesh = self.there.get(mesh.0 as usize) == Some(&true);
-        mesh && (material.0 as usize) < self.materials.len()
+        self.has_mesh(mesh) && (material.0 as usize) < self.materials.len()
+    }
+
+    pub(crate) fn has_mesh(&self, mesh: MeshId) -> bool {
+        self.there.get(mesh.0 as usize) == Some(&true)
     }
 
     /// Gets what the catalog has got since the last time. `until` is when the calling thread has to be back; it

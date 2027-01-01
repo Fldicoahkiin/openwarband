@@ -1006,7 +1006,7 @@ fn plain_frame(
         lights: &SUN,
         sky: [0.62, 0.72, 0.92],
         ground: [0.26, 0.23, 0.2],
-        fog: Fog { color: sky, density: 0.0028 },
+        fog: Fog { color: sky, density: 0.0028, ..Fog::default() },
         background: [sky[0], sky[1], sky[2], 1.0],
         time,
         index,

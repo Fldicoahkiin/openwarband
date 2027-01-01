@@ -2,11 +2,17 @@
 //! everything.
 
 use anyhow::Result;
-use glam::{Affine3A, Mat3, Vec3};
+use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use openwarband_assets::{Library, PropLight};
 use openwarband_play::{Holder, Hung, Position, Weather, World};
 use openwarband_render::{Camera, Light, Piece, Renderer, Run, SheetId, SheetKind};
-use openwarband_stage::{Added, Flow, place::lamp, scene::Place, stage::Stage};
+use openwarband_stage::{
+    Added, Flow,
+    air::{Air, LowFog, Waves, Wind},
+    place::lamp,
+    scene::Place,
+    stage::Stage,
+};
 
 /// The particle systems that the original lets fall from the sky.
 const FALLING: [&str; 2] = ["psys_game_rain", "psys_game_snow"];
@@ -30,6 +36,12 @@ pub(crate) fn place(place: &Place, weather: &Weather) -> Place {
         sun_light,
         ambient_light,
         ground_light,
+        air: Air {
+            toward: weather.toward.map_or(0.0, |degrees| (degrees as f32).to_radians()),
+            low_fog: weather.low_fog.map(|[base, depth, more]| LowFog { base, depth, more }),
+            waves: weather.waves.map(|[height, length, speed]| Waves { height, length, speed }),
+            wind: weather.wind.map(|[strength, gust, speed]| Wind { strength, gust, speed }),
+        },
         ..place.clone()
     }
 }
@@ -106,10 +118,18 @@ impl Shown {
                 let Some(system) = system.filter(|_| strength > 0.0) else { continue };
                 let about = &library.particle_systems[system];
                 let above = Vec3::NEG_Z * about.velocity[2] * about.life * ABOVE;
+                // Wind takes along what falls, if a script has said where it blows.
+                let wind = sight.weather.wind.map_or(0.0, |[_, _, speed]| speed);
+                let falls = about.velocity[2].abs().max(1.0);
+                let lean = sight.weather.toward.map_or(Quat::IDENTITY, |degrees| {
+                    let away = Vec2::from_angle((degrees as f32).to_radians()) * (wind / falls);
+                    Quat::from_rotation_arc(Vec3::NEG_Z, away.extend(-1.0).normalize())
+                });
+                let middle = Vec3::from(camera.position) + lean * above;
                 added.push(Added {
                     number: FALLING_NUMBERS[n],
                     system: system as u32,
-                    place: Affine3A::from_translation(Vec3::from(camera.position) + above),
+                    place: Affine3A::from_rotation_translation(lean, middle),
                     color: [2.55; 3],
                     flow: Flow::Usual(strength),
                 });

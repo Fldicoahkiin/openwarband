@@ -6,6 +6,7 @@
 //! are not known, so each plant stands elsewhere.
 
 use crate::{
+    air::Sways,
     ground::{Heights, Surface, chance, waves},
     place::Static,
     resources::{Catalog, MeshContent, MeshSource},
@@ -13,10 +14,12 @@ use crate::{
 use anyhow::Result;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use openwarband_assets::{Climate, PlantKind, Scene};
-use openwarband_render::{Material, MaterialId};
+use openwarband_render::{Material, MaterialId, Vertex};
 
 /// Metres along the edge of a patch, whose tufts are one mesh.
 const PATCH: f32 = 12.0;
+/// How high a patch counts as at least when wind moves it, in metres.
+const LOWEST: f32 = 0.5;
 /// Metres between places where a tuft may stand.
 const STEP: f32 = 0.6;
 /// Plants on a square metre of green ground for each unit of the density in the table: of kinds that the table
@@ -163,14 +166,33 @@ pub fn grow(
                     }
                 }
             }
+            if drawn.is_empty() {
+                continue;
+            }
+            // All of a patch sways above the slope that it stands on.
+            let middle = (Vec2::new(patch_x as f32, patch_y as f32) + 0.5) * PATCH;
+            let middle = middle.min(size);
+            let (foot, up) = (middle.extend(heights.at(middle)), slope(heights, middle));
             for (material, content) in drawn {
+                let above = |vertex: &Vertex| up.dot(Vec3::from(vertex.position) - foot);
+                let highest = content.vertices.iter().map(above).fold(0.0, f32::max);
+                let sways = Some(Sways { foot, up, height: Some(highest.max(LOWEST)) });
                 let mesh = catalog.made("grass", content);
                 let patch = Static::plain(Affine3A::IDENTITY, vec![(mesh, material)]);
-                grass.patches.push(Static { solid: false, ..patch });
+                grass.patches.push(Static { solid: false, sways, ..patch });
             }
         }
     }
     Ok(grass)
+}
+
+/// Which way the ground of a patch around this place faces.
+fn slope(heights: &Heights, middle: Vec2) -> Vec3 {
+    let rise = |way: Vec2| {
+        let ends = [1.0, -1.0].map(|side| heights.at(middle + way * side * PATCH / 2.0));
+        (ends[0] - ends[1]) / PATCH
+    };
+    Vec3::new(-rise(Vec2::X), -rise(Vec2::Y), 1.0).normalize()
 }
 
 /// The share of green ground at a place, counted in squares.

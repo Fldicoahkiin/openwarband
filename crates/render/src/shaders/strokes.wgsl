@@ -16,6 +16,8 @@ struct Settings {
     forward: vec4f,
     // rgb colour, a density per metre
     fog: vec4f,
+    // Fog near the ground, with heights counted from the eye: as in scene.wgsl
+    low_fog: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -86,8 +88,24 @@ fn is_body(pixel: vec2i) -> bool {
     return settings.depth.z != 0.0 && textureLoad(normal_image, pixel, 0).a < 0.5;
 }
 
+// How much thicker than above the fog is on the way from one height to another one.
+fn thickness(low: vec3f, from_height: f32, to_height: f32) -> f32 {
+    let ends = (low.x - vec2f(from_height, to_height)) * low.y;
+    let inside = clamp(ends, vec2f(0.0), vec2f(1.0));
+    // What has come together from the upper edge down to each end
+    let sums = (ends - 0.5 * inside) * inside;
+    let apart = ends.y - ends.x;
+    let middle = clamp(0.5 * (ends.x + ends.y), 0.0, 1.0);
+    let share = select((sums.y - sums.x) / apart, middle, abs(apart) < 1e-3);
+    return 1.0 + low.z * share;
+}
+
 fn clearness(place: vec3f) -> f32 {
-    return exp(-settings.fog.a * length(place));
+    let clear = exp(-settings.fog.a * length(place));
+    if settings.low_fog.z == 0.0 {
+        return clear;
+    }
+    return pow(clear, thickness(settings.low_fog.xyz, 0.0, place.z));
 }
 
 struct Flat {

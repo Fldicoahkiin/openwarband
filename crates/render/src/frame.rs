@@ -426,6 +426,30 @@ pub struct Fog {
     pub color: [f32; 3],
     /// Per metre. The share of light that gets through is `exp(-density * distance)`.
     pub density: f32,
+    pub low: LowFog,
+}
+
+/// Fog that is thicker near the ground.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LowFog {
+    /// The height below which it begins, and how far below that it is as thick as it gets, in metres.
+    pub base: f32,
+    pub depth: f32,
+    /// How much thicker than above it is there: with 1, twice as thick. With 0, it is the same everywhere.
+    pub more: f32,
+}
+
+/// Waves that all run the same way over a level water. The one who draws them moves the water itself; this is for the
+/// light on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Swell {
+    /// Where they run, as long as so many radians of a wave are in a metre.
+    pub runs: [f32; 2],
+    /// Radians by which they have gone on.
+    pub gone: f32,
+    /// How steep they are where they are steepest. With 0, the water is level.
+    pub slope: f32,
 }
 
 /// Steps between the scene and the target. `Rgba16Float` targets skip all of them.
@@ -747,6 +771,7 @@ pub struct Frame<'a> {
     /// Adds its light to `sky` and `ground`.
     pub sky_map: Option<SkyMap>,
     pub fog: Fog,
+    pub swell: Swell,
     pub background: [f32; 4],
     /// Seconds. Nothing in the library reads a clock.
     pub time: f32,
@@ -792,6 +817,7 @@ impl Frame<'_> {
             ground: [0.0; 3],
             sky_map: None,
             fog: Fog::default(),
+            swell: Swell::default(),
             background: [0.0, 0.0, 0.0, 1.0],
             time: 0.0,
             index: 0,

@@ -262,6 +262,16 @@ pub struct Weather {
     pub light: [Option<[f32; 3]>; 3],
     /// Rain and snow, in hundredths.
     pub falls: [i64; 2],
+    /// Fog that is thicker below a height: that height, over how many metres it gets thicker, and by how many times.
+    pub low_fog: Option<[f32; 3]>,
+    /// Waves on the water: how high they are and from one to the next in metres, and how fast compared with those of the
+    /// world.
+    pub waves: Option<[f32; 3]>,
+    /// What moves plants: how far at their tips and from one gust to the next in metres, and how fast a gust goes in
+    /// metres a second.
+    pub wind: Option<[f32; 3]>,
+    /// Where rain, waves and gusts go, in degrees from +X towards +Y.
+    pub toward: Option<i64>,
 }
 
 /// Tells the light of the sun, that from the sky, and that from the ground.
@@ -556,6 +566,26 @@ pub(crate) fn take_from(m: &mut Machine, from: Holder, which: Option<i64>) {
     });
 }
 
+/// Sets something about the air of a mission from three numbers, each within its limits. It ends if the one at `counts`
+/// is 0.
+fn air(
+    m: &mut Machine,
+    v: Given,
+    limits: [[f32; 2]; 3],
+    counts: usize,
+    which: fn(&mut Weather) -> &mut Option<[f32; 3]>,
+) -> bool {
+    let values = std::array::from_fn(|at| {
+        let value = m.values(v).real(at);
+        let [least, most] = limits[at];
+        if value.is_finite() { value.clamp(least, most) } else { least }
+    });
+    if m.mission.is_some() {
+        *which(&mut m.sight.weather) = Some(values).filter(|values| values[counts] > 0.0);
+    }
+    true
+}
+
 /// The prop or the item that the trigger belongs to which runs.
 fn holder(m: &Machine) -> Option<Holder> {
     let happening = &m.happening;
@@ -802,6 +832,22 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if let Some(holder) = holder(m) {
             take_from(m, holder, Some(system).filter(|system| *system != -1));
         }
+        true
+    }),
+    ("scene_set_height_fog", |m, v| {
+        air(m, v, [[-1e5, 1e5], [0.1, 1e5], [0.0, 20.0]], 2, |weather| &mut weather.low_fog)
+    }),
+    ("scene_set_water_waves", |m, v| {
+        air(m, v, [[0.0, 5.0], [1.0, 100.0], [0.0, 10.0]], 0, |weather| &mut weather.waves)
+    }),
+    ("scene_set_flora_wind", |m, v| {
+        air(m, v, [[0.0, 2.0], [1.0, 200.0], [0.0, 50.0]], 0, |weather| &mut weather.wind)
+    }),
+    // The light from the sky is worked out anew for each picture, and nothing of it is kept that could be out of date.
+    ("scene_rebake_sky_cube", |_, _| true),
+    ("scene_set_weather_direction", |m, v| {
+        let degrees = m.get(v, 0);
+        m.sight.weather.toward = (degrees >= 0).then_some(degrees % 360);
         true
     }),
     ("particle_system_burst", burst),

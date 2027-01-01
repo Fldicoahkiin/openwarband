@@ -175,7 +175,7 @@ fn far_from_any_surface_strokes_look_like_transparent_meshes(api: Api) {
     for effects in
         [Effects::NONE, Effects { ambient_occlusion: Some(Default::default()), ..Effects::NONE }]
     {
-        let fog = Fog { color: [0.4, 0.5, 0.6], density: 0.08 };
+        let fog = Fog { color: [0.4, 0.5, 0.6], density: 0.08, ..Fog::default() };
         let (all, only) = ([wall, one, other], [wall]);
         let meshes = bench.picture(&Frame { effects, fog, ..frame(camera, &all) }, &[]);
         let bare = bench.picture(&Frame { effects, fog, ..frame(camera, &only) }, &[]);

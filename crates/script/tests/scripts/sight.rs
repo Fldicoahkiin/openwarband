@@ -1,7 +1,9 @@
 //! What scripts do to the picture of a mission.
 
 use crate::{
-    agents::rules,
+    agents::{field, rules},
+    campaign::open,
+    shown::call,
     support::{Module, Ready},
 };
 use glam::Vec3;
@@ -309,4 +311,27 @@ fn the_player_changes_between_his_own_eyes_and_those_behind_him() {
     assert!(ready.run("go"));
     press(&mut ready);
     assert!(!ready.run("go"));
+}
+
+#[test]
+fn scripts_set_the_air_of_the_present_scene_within_limits() {
+    let sets = "scene_set_height_fog 300 2 9900\nscene_set_water_waves 50000 20 -5\nscene_set_flora_wind 25 99999 800\nscene_set_weather_direction 450";
+    let module = Module::default()
+        .script("go", &format!("set_fixed_point_multiplier 100\n{sets}"))
+        .script("ends", "scene_set_height_fog 300 200 0\nscene_set_water_waves 0 20 100\nscene_set_flora_wind 0 1 1\nscene_set_weather_direction -1");
+    let (mut machine, _) = open("air", module);
+    let air = |machine: &Machine| {
+        let weather = &machine.sight.weather;
+        (weather.low_fog, weather.waves, weather.wind, weather.toward)
+    };
+    // Outside of a mission there is no scene whose air could be meant.
+    call(&mut machine, "go");
+    assert_eq!(air(&machine), (None, None, None, Some(90)));
+    machine.mission = Some(Box::new(field(rules())));
+    call(&mut machine, "go");
+    let wanted =
+        (Some([3.0, 0.1, 20.0]), Some([5.0, 1.0, 0.0]), Some([0.25, 200.0, 8.0]), Some(90));
+    assert_eq!(air(&machine), wanted);
+    call(&mut machine, "ends");
+    assert_eq!(air(&machine), (None, None, None, None));
 }

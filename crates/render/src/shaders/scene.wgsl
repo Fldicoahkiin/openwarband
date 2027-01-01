@@ -43,6 +43,12 @@ struct Frame {
     mirror: mat4x4f,
     // Distance is y / (depth + x)
     depth: vec4f,
+    // Fog near the ground: x the height below which it begins, y one over the metres until it is as thick as it gets,
+    // z how much thicker than above it is there, or 0
+    low_fog: vec4f,
+    // Waves on level water: xy radians of a wave for each metre, z radians that they have gone, w how steep they are,
+    // or 0
+    swell: vec4f,
 }
 
 struct Light {
@@ -439,8 +445,24 @@ fn shade(v: Varying) -> Lit {
     return shade_part(v, 0.0, 1e9);
 }
 
+// How much thicker than above the fog is on the way from one height to another one.
+fn thickness(low: vec3f, from_height: f32, to_height: f32) -> f32 {
+    let ends = (low.x - vec2f(from_height, to_height)) * low.y;
+    let inside = clamp(ends, vec2f(0.0), vec2f(1.0));
+    // What has come together from the upper edge down to each end
+    let sums = (ends - 0.5 * inside) * inside;
+    let apart = ends.y - ends.x;
+    let middle = clamp(0.5 * (ends.x + ends.y), 0.0, 1.0);
+    let share = select((sums.y - sums.x) / apart, middle, abs(apart) < 1e-3);
+    return 1.0 + low.z * share;
+}
+
 fn clearness(world: vec3f) -> f32 {
-    return exp(-frame.fog.a * distance(world, frame.eye.xyz));
+    let clear = exp(-frame.fog.a * distance(world, frame.eye.xyz));
+    if frame.low_fog.z == 0.0 {
+        return clear;
+    }
+    return pow(clear, thickness(frame.low_fog.xyz, frame.eye.z, world.z));
 }
 
 // What the picture holds for a colour: light, or its numbers.

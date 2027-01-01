@@ -4,10 +4,10 @@ use glam::Vec3;
 use openwarband_render::{
     Affine, Alpha, AmbientOcclusion, Api, BodyValues, Camera, Cover, CoverSurface, Develop,
     DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Finish, Fog, Frame, Indices, Job, JointRange,
-    Layer, Light, LightKind, Material, MeshData, MeshId, Metal, Output, Over, Piece, PixelFormat,
-    Previous, Renderer, Run, Shadows, SheetId, SheetKind, SkyMap, SurfaceCode, SurfaceFile,
-    SurfaceId, TargetDesc, TargetFormat, TargetId, Technique, TechniqueCode, TextureId,
-    TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex, one_by_one,
+    Layer, Light, LightKind, LowFog, Material, MeshData, MeshId, Metal, Output, Over, Piece,
+    PixelFormat, Previous, Renderer, Run, Shadows, SheetId, SheetKind, SkyMap, SurfaceCode,
+    SurfaceFile, SurfaceId, TargetDesc, TargetFormat, TargetId, Technique, TechniqueCode,
+    TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex, one_by_one,
 };
 
 const SIZE: u32 = 64;
@@ -234,8 +234,21 @@ fn an_hdr_target_receives_linear_light(api: Api) {
     assert!(close(bench.radiance(&frame), [1.0, 0.5, 2.0]));
 
     // Fog of half a metre's density over ten metres leaves almost only fog.
-    frame.fog = Fog { color: [0.2, 0.3, 0.4], density: 5.0 };
+    frame.fog = Fog { color: [0.2, 0.3, 0.4], density: 5.0, ..Fog::default() };
     assert!(close(bench.radiance(&frame), [0.2, 0.3, 0.4]));
+
+    // Fog that lies low is so many times as thick below its upper part, as usual above it, and in between half way
+    // down.
+    let plain = |density: f32| Fog { color: [0.2, 0.3, 0.4], density, ..Fog::default() };
+    let mut seen = |fog: Fog| {
+        frame.fog = fog;
+        bench.radiance(&frame)
+    };
+    let low = |base: f32, depth: f32| Fog { low: LowFog { base, depth, more: 2.0 }, ..plain(0.05) };
+    assert!(close(seen(low(1000.0, 1.0)), seen(plain(0.15))));
+    assert!(close(seen(low(-1000.0, 1.0)), seen(plain(0.05))));
+    assert!(close(seen(low(5000.0, 10_000.0)), seen(plain(0.1))));
+    assert!(!close(seen(plain(0.05)), seen(plain(0.1))));
 }
 
 fn a_dynamic_mesh_keeps_its_latest_vertices(api: Api) {

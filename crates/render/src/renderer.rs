@@ -22,7 +22,7 @@ use crate::{
     },
     shader::Shader,
     sheet::{Piece, Run, Sheet, SheetId, Sheets},
-    strokes::{Stroke, Strokes},
+    strokes::{Stroke, Strokes, low_fog},
     surface::Job,
     versions::{Version, Versions, compile},
     visuals::{self, Made, Runner, ViewConstants, VisualsEntry},
@@ -117,6 +117,8 @@ struct FrameConstants {
     numbers: [f32; 4],
     mirror: [[f32; 4]; 4],
     depth: [f32; 4],
+    low_fog: [f32; 4],
+    swell: [f32; 4],
 }
 
 #[repr(C)]
@@ -2469,7 +2471,7 @@ fn constants(
     let down = up * ((camera.bottom_edge - camera.top_edge) / near);
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
     let map = frame.sky_map;
-    let Effects { normal_maps, specular, .. } = frame.effects;
+    let (Effects { normal_maps, specular, .. }, swell) = (frame.effects, frame.swell);
     let [view_projection, steady, steady_before, mirror] = views.map(|m| m.to_cols_array_2d());
     let mut constants = FrameConstants {
         view_projection,
@@ -2498,6 +2500,8 @@ fn constants(
         numbers: [frame.time, flag(route.occlusion), 1.0, frame.gloss],
         mirror,
         depth: [near / (camera.far - near), camera.far * near / (camera.far - near), 0.0, 0.0],
+        low_fog: low_fog(&frame.fog, 0.0),
+        swell: [swell.runs[0], swell.runs[1], swell.gone, swell.slope],
     };
     if let Some((index, shadows, cascades)) = shaded {
         for (i, cascade) in cascades.iter().enumerate() {

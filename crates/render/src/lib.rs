@@ -26,10 +26,10 @@ pub use dds::{Image, PixelFormat};
 pub use frame::{
     Adaptation, Affine, Alpha, AmbientOcclusion, Bloom, BodyValues, Camera, Cover, CoverSurface,
     Develop, Draw, EVERY_LIGHT, EffectValues, Effects, Finish, Fog, Frame, Indices, JointRange,
-    LampShadows, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal, Output,
-    Previous, Shadows, SkyMap, SurfaceId, TargetDesc, TargetFormat, TargetId, Technique,
-    TechniqueId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
-    Visuals, VisualsId, from_highlight,
+    LampShadows, Layer, Light, LightKind, LowFog, Material, MaterialId, MeshData, MeshId, Metal,
+    Output, Previous, Shadows, SkyMap, SurfaceId, Swell, TargetDesc, TargetFormat, TargetId,
+    Technique, TechniqueId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder,
+    Vertex, Visuals, VisualsId, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};

@@ -1,6 +1,7 @@
 //! Puts up what a scene file lists: the room or the ground, props, items, plants and lights.
 
 use crate::{
+    air::Sways,
     flames::Source,
     grass,
     ground::{self, Heights, Soils, Surface},
@@ -23,6 +24,8 @@ pub struct Static {
     pub solid: bool,
     /// Its place in the file of the scene, if it is from there.
     pub thing: Option<usize>,
+    /// Wind moves it, if there is some.
+    pub sways: Option<Sways>,
 }
 
 /// Meshes and materials for each level of detail that something has.
@@ -31,7 +34,7 @@ pub type Levels = Vec<(usize, Vec<(MeshId, MaterialId)>)>;
 impl Static {
     /// Something that looks the same from everywhere.
     pub fn plain(place: Affine3A, parts: Vec<(MeshId, MaterialId)>) -> Self {
-        Self { place, levels: vec![(0, parts)], solid: true, thing: None }
+        Self { place, levels: vec![(0, parts)], solid: true, thing: None, sways: None }
     }
 }
 
@@ -117,7 +120,7 @@ const WATER_PLANE: &str = "water_plane";
 const WATER: &str = "water_river";
 const MUDDY_WATER: &str = "river_mud";
 /// Metres on which the waves repeat, as on `water_plane`.
-const WAVES: f32 = 20.0;
+pub(crate) const WAVES: f32 = 20.0;
 
 /// How far a lamp reaches for each whole of red, green and blue, in metres.
 const REACH: f32 = 10.0;
@@ -207,7 +210,8 @@ impl Site<'_, '_> {
     fn mesh(&mut self, name: &str, place: Affine3A) -> Result<bool> {
         let turned = place.matrix3.determinant() < 0.0;
         let Some(levels) = levels(self.catalog, name, turned)? else { return Ok(false) };
-        self.out.statics.push(Static { place, levels, solid: true, thing: self.thing });
+        let thing = self.thing;
+        self.out.statics.push(Static { place, levels, solid: true, thing, sways: None });
         Ok(true)
     }
 
@@ -257,7 +261,12 @@ impl Site<'_, '_> {
                     && let Some(last) = kind.meshes.len().checked_sub(1)
                 {
                     let mesh = &kind.meshes[(object.entry as usize).min(last)];
-                    self.out.report.plants += u32::from(self.mesh(mesh, place)?);
+                    let is_there = self.mesh(mesh, place)?;
+                    self.out.report.plants += u32::from(is_there);
+                    if let Some(plant) = self.out.statics.last_mut().filter(|_| is_there) {
+                        let foot = place.translation.into();
+                        plant.sways = Some(Sways { foot, up: Vec3::Z, height: None });
+                    }
                 }
             }
             ObjectKind::Entry => self.out.entries.push(Entry {
@@ -299,6 +308,7 @@ impl Site<'_, '_> {
             levels,
             solid: false,
             thing: None,
+            sways: None,
         });
         self.out.water = Some(level);
         Ok(())

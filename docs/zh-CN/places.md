@@ -185,6 +185,17 @@ library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
 
 `clouds` 和 `haze` 从 0 到 100，和 `set_global_cloud_amount`、`set_global_haze_amount` 相同。`fog_distance` 是 `set_fog_distance` 的距离，在那个距离上光剩一半。雾、玻璃、烟和火焰和原版一样，按画面上的数值混合，不按光混合。
 
+`air` 是 WSE2 的波浪、风和低处的雾那几个操作设的内容。不写时，场景和游戏里一样：
+
+```json
+{"place": {"air": {"toward": 0.5,
+                   "waves": {"height": 1, "length": 16, "speed": 1},
+                   "wind": {"strength": 0.3, "gust": 20, "speed": 4},
+                   "low_fog": {"base": 12, "depth": 8, "more": 3}}}}
+```
+
+`toward` 是波浪和阵风去的方向，从 +X 向 +Y 转，单位弧度。`waves` 对应 `scene_set_water_waves`：波谷到波峰、波峰到波峰各多少米，速度是同样长度的真实波浪的几倍。`wind` 对应 `scene_set_flora_wind`：植物顶端最多移动多少米，两阵风相隔多少米，阵风每秒走多少米。`low_fog` 对应 `scene_set_height_fog`：高度 `base` 以下的雾在 `depth` 米里逐渐变浓，最后是上方的 1 + `more` 倍。
+
 `sky` 是 `skyboxes.txt` 里的第几行，和 `set_skybox` 相同，写了就不按时刻选天空。`sun_light`、`ambient_light` 和 `ground_light` 是 `set_startup_sun_light` 那几个操作的光，各写三个数。
 
 - [ ] 云的第三级。

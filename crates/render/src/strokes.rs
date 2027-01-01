@@ -92,6 +92,13 @@ struct Settings {
     up: [f32; 4],
     forward: [f32; 4],
     fog: [f32; 4],
+    low_fog: [f32; 4],
+}
+
+/// Where fog lies low, as shaders have it. Heights are counted from `from`.
+pub(crate) fn low_fog(fog: &Fog, from: f32) -> [f32; 4] {
+    let low = fog.low;
+    [low.base - from, 1.0 / low.depth.max(0.1), low.more, 0.0]
 }
 
 /// Corners of the room around a triangle.
@@ -261,5 +268,6 @@ fn settings(camera: &Camera, fog: &Fog, size: [u32; 2], shift: [f32; 2]) -> Resu
         up: wide(camera.up),
         forward: wide(camera.forward),
         fog: [fog.color[0], fog.color[1], fog.color[2], fog.density],
+        low_fog: low_fog(fog, camera.position[2]),
     })
 }

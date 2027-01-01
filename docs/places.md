@@ -185,6 +185,17 @@ The factors of `postfx.txt` for ambient light, sun and highlights come on top.
 
 `clouds` and `haze` go from 0 to 100, as `set_global_cloud_amount` and `set_global_haze_amount` have them. `fog_distance` is that of `set_fog_distance`, and half of the light is left at that distance. Fog, glass, smoke and flames are mixed as numbers of the picture and not as light, as in the original.
 
+`air` has what the operations of WSE2 for waves, wind and low fog set. Without it, the scene is as in the game:
+
+```json
+{"place": {"air": {"toward": 0.5,
+                   "waves": {"height": 1, "length": 16, "speed": 1},
+                   "wind": {"strength": 0.3, "gust": 20, "speed": 4},
+                   "low_fog": {"base": 12, "depth": 8, "more": 3}}}}
+```
+
+`toward` is where waves and gusts go, in radians from +X towards +Y. `waves` are those of `scene_set_water_waves`: metres from trough to crest and from crest to crest, and the speed compared with waves of that length in the world. `wind` is that of `scene_set_flora_wind`: metres by which the tip of a plant moves, metres from one gust to the next, and metres that a gust goes in a second. `low_fog` is that of `scene_set_height_fog`: below the height `base` the fog gets thicker over `depth` metres, until it is 1 + `more` times as thick as above.
+
 `sky` is a row of `skyboxes.txt`, as `set_skybox` has it, and takes the place of the sky of the hour. `sun_light`, `ambient_light` and `ground_light` are the lights of `set_startup_sun_light` and its like, each as three numbers.
 
 - [ ] The third degree of clouds.

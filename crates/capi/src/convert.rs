@@ -4,7 +4,7 @@ use super::{versions::Versions, *};
 use openwarband_render::{
     Adaptation, Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Bloom, Camera, Cover,
     CoverSurface, DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind,
-    Material, Metal, Output, PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc,
+    Material, Metal, Output, PixelFormat, Previous, Report, Shadows, SkyMap, Swell, TargetDesc,
     TargetFormat, TextureUse, ToneCurve, TransparentOrder, Vertex,
 };
 
@@ -564,7 +564,8 @@ pub(crate) unsafe fn frame<'a>(
             turn: frame.sky_map.turn,
             visible: frame.sky_map.visible != 0,
         }),
-        fog: Fog { color: frame.fog_color, density: frame.fog_density },
+        fog: Fog { color: frame.fog_color, density: frame.fog_density, ..Fog::default() },
+        swell: Swell::default(),
         background: frame.background,
         time: frame.time,
         index: frame.index,

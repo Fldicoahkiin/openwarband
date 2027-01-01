@@ -2,6 +2,7 @@
 //! people. The command line and the window both draw with it.
 
 mod account;
+pub mod air;
 mod army;
 pub mod day;
 mod flames;

@@ -1,28 +1,30 @@
 //! Turns a scene into resources and draws for the renderer.
 
 use crate::{
+    air::{Air, Waves},
     army, day,
     flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
-    place::{self, Levels, Placed, Static},
+    place::{self, Levels, Placed, Static, WAVES},
     remade::FromPacks,
-    resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
+    resources::{self, Catalog, LoadReport, Loaded, MeshContent, Pace, Sphere, vertex},
     scene::{Person, Place, Prop, Scene},
     sky, techniques,
     things::{Model, Things},
     visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
-use glam::{Affine3A, Quat, Vec3};
+use glam::{Affine3A, Quat, Vec2, Vec3};
 use openwarband_assets::{Clip, FaceCode, Library, Outfit, Part, Skeleton, When};
 use openwarband_remaster::Packs;
 use openwarband_render::{
-    Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, Over,
-    PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
+    self as render, Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId,
+    MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource,
+    TextureUse,
 };
 use openwarband_table::Parameters;
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque, hash_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
     num::NonZero,
     sync::Arc,
     time::{Duration, Instant},
@@ -295,6 +297,18 @@ pub struct Content<'a> {
     lamps: Vec<u32>,
     flames: Flames,
     pub place: Option<Placed>,
+    air: Air,
+    swell: Swell,
+}
+
+/// Meshes that water is made of while it has waves, and those that are on the renderer.
+#[derive(Default)]
+struct Swell {
+    /// A strip for each width, as a power of two metres.
+    strips: BTreeMap<i32, MeshId>,
+    /// What goes on beyond them.
+    rest: Option<MeshId>,
+    ready: HashSet<MeshId>,
 }
 
 /// What is drawn at one moment from one place.
@@ -361,6 +375,19 @@ fn linear(color: u32) -> [f32; 4] {
     [channel(16), channel(8), channel(0), 1.0]
 }
 
+/// How far the water goes to each side of the middle of a scene, as wide as the hills around it.
+fn reach(size: Vec2) -> f32 {
+    3.0 * size.length()
+}
+
+impl Swell {
+    /// Notes which of its meshes are on the renderer by now.
+    fn look(&mut self, loaded: &Loaded) {
+        let all = self.strips.values().chain(&self.rest);
+        self.ready.extend(all.filter(|mesh| loaded.has_mesh(**mesh)));
+    }
+}
+
 impl<'a> Content<'a> {
     pub fn new(library: &'a Library, scene: &Scene) -> Result<Self> {
         Self::with(library, Packs::default(), scene)
@@ -380,6 +407,8 @@ impl<'a> Content<'a> {
             lamps: vec![],
             flames: Flames::default(),
             place: None,
+            air: Air::default(),
+            swell: Swell::default(),
         };
         if scene.floor > 0.0 && scene.place.is_none() {
             content.statics.push(place::floor(&mut content.catalog, scene.floor));
@@ -392,6 +421,7 @@ impl<'a> Content<'a> {
             placed.report.particles_drawn = burn as u32;
             content.flames = flames;
             content.place = Some(placed);
+            content.blow(wanted.air);
         }
         for prop in &scene.props {
             content.prop(prop)?;
@@ -585,6 +615,8 @@ impl<'a> Content<'a> {
         let waves = self.place.as_ref().map_or(&[][..], |place| &place.waves);
         let wave = (time.max(0.0) * WAVES_A_SECOND) as usize % waves.len().max(1);
         let wave = waves.get(wave).copied().unwrap_or(MaterialId(0));
+        let water = self.strips(wave, view.map(|(eye, _)| eye.position), time, before);
+        let mut moving = vec![];
         let all = std::iter::repeat(&EVERY_LIGHT);
         for (object, &lamp) in self.statics.iter().zip(self.lamps.iter().chain(all)) {
             if object.thing.is_some_and(|thing| self.things.hidden.contains(&thing)) {
@@ -594,10 +626,29 @@ impl<'a> Content<'a> {
             let Some(parts) = level(&object.levels, view, sphere) else { continue };
             let transform = object.place.into();
             for &(mesh, material) in parts {
-                let material = if waves.first() == Some(&material) { wave } else { material };
-                moment.draws.push(Draw { transform, ..plain(mesh, material) });
+                let is_water = waves.first() == Some(&material);
+                if is_water && water.is_some() {
+                    continue;
+                }
+                let material = if is_water { wave } else { material };
                 let one = self.catalog.one_lamp.contains(&material);
-                moment.only_light.push(if one { lamp } else { EVERY_LIGHT });
+                let light = if one { lamp } else { EVERY_LIGHT };
+                if let Some((wind, sways)) = self.air.wind.zip(object.sways.as_ref()) {
+                    let height = view.map_or(1.0, |(_, spheres)| {
+                        let sphere = spheres[mesh.0 as usize];
+                        let top = object.place.transform_point3(sphere.center);
+                        top.z + sphere.radius * object.place.matrix3.z_axis.length() - sways.foot.z
+                    });
+                    let at = |time: f32| {
+                        let push = wind.push(sways, self.air.toward, time, height);
+                        Affine::from(push * object.place)
+                    };
+                    let draw = Draw { transform: at(time), ..plain(mesh, material) };
+                    moving.push((draw, light, before.map(at)));
+                    continue;
+                }
+                moment.draws.push(Draw { transform, ..plain(mesh, material) });
+                moment.only_light.push(light);
             }
         }
         moment.still = moment.draws.len();
@@ -611,6 +662,12 @@ impl<'a> Content<'a> {
         }
         if before.is_some() {
             moment.transforms_before = moment.draws.iter().map(|draw| draw.transform).collect();
+        }
+        moving.extend(water.into_iter().flatten().map(|(draw, was)| (draw, EVERY_LIGHT, was)));
+        for (draw, light, was) in moving {
+            moment.draws.push(draw);
+            moment.only_light.push(light);
+            moment.transforms_before.extend(was);
         }
         let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
         let share = self.people.len().div_ceil(threads).max(SQUAD);
@@ -642,6 +699,66 @@ impl<'a> Content<'a> {
             }
         }
         moment
+    }
+
+    /// The pieces that water with waves is made of around an eye, each with where it was before. Nothing for
+    /// level water, and until the renderer has the meshes.
+    fn strips(
+        &self,
+        material: MaterialId,
+        eye: Option<Vec3>,
+        time: f32,
+        before: Option<f32>,
+    ) -> Option<Vec<(Draw, Option<Affine>)>> {
+        let (eye, (waves, [strip, rest])) = (eye?, self.waves()?);
+        let place = self.place.as_ref()?;
+        let (level, size) = (place.water?, place.heights.as_ref()?.size());
+        let at = |time: f32| {
+            let lies = (level, size / 2.0, reach(size));
+            waves.strips(lies, (eye, self.air.toward), time, WAVES)
+        };
+        let was = before.map(at);
+        let all = at(time).into_iter().enumerate().map(|(n, own)| {
+            let was = was.as_ref().and_then(|was| was.get(n)).map(|was| was.place.into());
+            let mesh = if own.is_rest { rest } else { strip };
+            let (transform, uv_offset) = (own.place.into(), own.uv_offset);
+            (Draw { transform, uv_offset, ..plain(mesh, material) }, was)
+        });
+        Some(all.collect())
+    }
+
+    /// The light on the waves at a moment.
+    fn swell_at(&self, time: f32) -> render::Swell {
+        let waves = self.waves();
+        waves.map_or_else(Default::default, |(waves, _)| waves.swell(self.air.toward, time))
+    }
+
+    /// The waves of the water, with the meshes of a strip and of what goes on beyond them, once they are on the
+    /// renderer.
+    fn waves(&self) -> Option<(Waves, [MeshId; 2])> {
+        let waves = self.air.waves.filter(|waves| waves.height > 0.0)?;
+        let Swell { strips, rest, ready } = &self.swell;
+        let meshes = [*strips.get(&waves.width())?, (*rest)?];
+        meshes.iter().all(|mesh| ready.contains(mesh)).then_some((waves, meshes))
+    }
+
+    /// Takes on the air of a place, and makes what its waves need.
+    fn blow(&mut self, air: Air) {
+        self.air = air;
+        let size = self.place.as_ref().and_then(|place| Some(place.heights.as_ref()?.size()));
+        let (Some(waves), Some(size)) = (air.waves, size) else { return };
+        let far = reach(size);
+        let catalog = &mut self.catalog;
+        let mut make = |width: f32| {
+            let corner =
+                |x: f32, y: f32| vertex(Vec3::new(x, y, 0.0), Vec3::Z, [x / WAVES, y / WAVES]);
+            let vertices =
+                vec![corner(0.0, -far), corner(width, -far), corner(width, far), corner(0.0, far)];
+            catalog.made("waves", MeshContent { vertices, indices: vec![0, 1, 2, 0, 2, 3] })
+        };
+        self.swell.rest.get_or_insert_with(|| make(far));
+        let power = waves.width();
+        self.swell.strips.entry(power).or_insert_with(|| make((power as f32).exp2()));
     }
 
     /// Makes all particles of the module ready, for scripts that may ask for any of them.
@@ -816,6 +933,7 @@ impl<'a> Stage<'a> {
         let finest = touched.filter_map(|object| object.levels.first());
         let wanted = finest.flat_map(|(_, parts)| parts.iter().map(|part| part.0)).collect();
         let loaded = resources::load(renderer, &mut content.catalog, &wanted, pace, frame)?;
+        content.swell.look(&loaded);
         let sky_map = match &scene.sky_map {
             None => None,
             Some(map) => {
@@ -999,6 +1117,7 @@ impl<'a> Stage<'a> {
                 self.loaded.forget(renderer, &mut self.content.catalog, mesh)?;
             }
         }
+        self.content.swell.look(&self.loaded);
         for own in std::mem::take(&mut self.waiting) {
             if !own.is_there(&self.loaded) {
                 self.waiting.push(own);
@@ -1053,6 +1172,7 @@ impl<'a> Stage<'a> {
             return Ok(false);
         }
         self.scene.place = Some(place.clone());
+        self.content.blow(place.air);
         day::light(&mut self.scene, self.content.catalog.library)?;
         let sky = self.scene.lights();
         self.own = self.own - self.of_sky + sky.len();
@@ -1171,6 +1291,7 @@ impl<'a> Stage<'a> {
             ground: scene.ground,
             sky_map: self.sky_map,
             fog: scene.fog(),
+            swell: self.content.swell_at(time),
             background: scene.background,
             time,
             index,

@@ -1,8 +1,11 @@
 //! The JSON description of a picture.
 
+use crate::air::Air;
 use glam::Vec3;
 use openwarband_assets::{Library, PictureEffect, Scene as Site, SceneChange};
-use openwarband_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
+use openwarband_render::{
+    self as render, Camera, Fog, LightKind, LowFog, Output, TransparentOrder,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,6 +99,8 @@ pub struct Place {
     pub grass: f32,
     /// How bright the lights of props are, compared with the game. 0 puts them out.
     pub lamps: f32,
+    /// Waves, wind and low fog, as `scene_set_water_waves` and its like of WSE2 set them.
+    pub air: Air,
     /// What scripts have changed about the scene, as `scene_set_water_level` and its like do.
     pub change: SceneChange,
 }
@@ -308,6 +313,7 @@ impl Default for Place {
             ground_light: None,
             grass: 1.0,
             lamps: 1.0,
+            air: Air::default(),
             change: SceneChange::default(),
         }
     }
@@ -480,7 +486,9 @@ impl Scene {
     }
 
     pub fn fog(&self) -> Fog {
-        Fog { color: self.fog_color, density: self.fog_density }
+        let low = self.place.as_ref().and_then(|place| place.air.low_fog);
+        let low = low.map(|low| LowFog { base: low.base, depth: low.depth, more: low.more });
+        Fog { color: self.fog_color, density: self.fog_density, low: low.unwrap_or_default() }
     }
 
     pub fn output(&self) -> Output {

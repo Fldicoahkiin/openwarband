@@ -14,6 +14,11 @@ fn technique(v: Varying) -> Lit {
         let slope = textureSample(normal_map, surface_sampler, v.uv).ag * 2.0 - 1.0;
         normal = vec3f(slope, sqrt(max(1.0 - dot(slope, slope), 0.0)));
     }
+    if LEVEL && frame.swell.w != 0.0 {
+        let runs = frame.swell.xy;
+        let steep = frame.swell.w * cos(dot(runs, v.world.xy) - frame.swell.z);
+        normal = normalize(normal - vec3f(normalize(runs) * steep, 0.0));
+    }
     let facing = saturate(dot(eye, normal));
     var around: vec3f;
     if LEVEL {

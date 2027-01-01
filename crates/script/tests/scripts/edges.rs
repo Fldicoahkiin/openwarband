@@ -1528,6 +1528,19 @@ fn troops_items_and_parties() {
 /// A scene with two doors, the props 1 and 4, a wall, which is 3, and a sword that lies there, 5. The agents are those
 /// of [`PEOPLE`]. See `props::begin`.
 const SCENE: &[Row] = &[
+    (
+        "scene_set_height_fog",
+        "scene_set_height_fog 300 1000 99900;scene_set_height_fog 300 1000 0",
+        "",
+    ),
+    ("scene_set_water_waves", "scene_set_water_waves 200 3000 100", ""),
+    ("scene_set_flora_wind", "scene_set_flora_wind 30 1000 400", ""),
+    ("scene_rebake_sky_cube", "scene_rebake_sky_cube", ""),
+    (
+        "scene_set_weather_direction",
+        "scene_set_weather_direction 90;scene_set_weather_direction -1",
+        "",
+    ),
     ("scene_prop_slot_gt", "scene_prop_set_slot 1 2 5;scene_prop_slot_gt 1 2 4", ""),
     ("scene_prop_slot_gt", "scene_prop_slot_gt 99 2 -1", "fails says"),
     ("store_cur_mission_template_no", "store_cur_mission_template_no $a", "$a=0"),
