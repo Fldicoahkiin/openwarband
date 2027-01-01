@@ -1,6 +1,7 @@
 //! An agent plays a campaign through the windows of things and of the party: it buys something in a town and wears it,
 //! hires, sends people up in rank, fights, takes along whom and what is left behind, dresses a companion, sells its
-//! prisoners, and finds all of that again in a saved game.
+//! prisoners, and finds all of that again in a saved game. It changes its clothes in a scene, and talks to those who are
+//! for hire and who want soldiers.
 //!
 //! Needs `OPENWARBAND_GAME`, a graphics card, and `cargo build -p openwarband-mcp`. `OPENWARBAND_OUT` names a folder
 //! for the pictures.
@@ -86,16 +87,15 @@ const BAGGAGE: i64 = 10;
 const IS_GLOVE: i64 = 15;
 const TOWN: &str = "p_town_6";
 
-/// Goes to a town and opens its menu.
-async fn go_to_town(game: &Game) {
+/// Goes somewhere, whatever stops him on his way, until this menu opens.
+async fn go_until(game: &Game, place: &str, menu: &str) {
     for _ in 0..20 {
         to_the_map(game, Takes::Last).await;
-        let went = module(game, json!({ "go": TOWN })).await;
-        if went["menu"]["id"] == "menu_town" {
+        if module(game, json!({ "go": place })).await["menu"]["id"] == menu {
             return;
         }
     }
-    panic!("the town is too far away");
+    panic!("{place} is too far away: {}", module(game, json!({})).await);
 }
 
 /// Buys gloves from the merchant for armour, and puts them on at once.
@@ -159,9 +159,13 @@ async fn hire_volunteers(game: &Game) {
     panic!("nobody volunteers");
 }
 
-/// How many members there are of a troop.
+/// How many members there are of a troop in the party of the player, or in another one.
 async fn count(game: &Game, troop: i64) -> i64 {
-    stored(game, "party_count_members_of_type", &[0, PARTY, troop]).await
+    count_in(game, PARTY, troop).await
+}
+
+async fn count_in(game: &Game, party: i64, troop: i64) -> i64 {
+    stored(game, "party_count_members_of_type", &[0, party, troop]).await
 }
 
 /// Lets the second row, which are the volunteers, become something better, and puts another one before them.
@@ -346,7 +350,7 @@ async fn a_campaign_goes_on_through_the_windows_of_things_and_of_the_party() {
     to_the_map(&game, Takes::First).await;
     // He has saved something.
     call(&game, "troop_add_gold", &[PLAYER, 5000]).await;
-    go_to_town(&game).await;
+    go_until(&game, TOWN, "menu_town").await;
     let gloves = buy_gloves(&game).await;
     hire_volunteers(&game).await;
     to_the_map(&game, Takes::Last).await;
@@ -401,6 +405,12 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
     let campaigns = all.iter().find(kinds).expect("there are four kinds of campaigns");
     module(&game, json!({ "press": campaigns["beside"], "value": 2 })).await;
     to_the_map(&game, Takes::First).await;
+    // He has put on what he got while his character was made.
+    assert!(stored(&game, "troop_get_inventory_slot", &[0, PLAYER, BODY]).await >= 0);
+    for item in ["itm_gaelshoes_1", "itm_barbed_arrows"] {
+        let item = number(MODULE, "item_kinds1.txt", item);
+        call(&game, "troop_add_item", &[PLAYER, item, 0]).await;
+    }
     assert_eq!(window(&key(&game, "i").await), "inventory");
     picture(&game, "viking-1-inventory").await;
     press(&game, "done", 1).await;
@@ -460,6 +470,41 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
     std::fs::remove_dir_all(setups).unwrap();
 }
 
+/// Waits until the player stands in a scene, and gives his number there.
+async fn arrives(game: &Game) -> i64 {
+    for _ in 0..30 {
+        game.call("wait", json!({ "seconds": 1 })).await;
+        let player = stored(game, "get_player_agent_no", &[0]).await;
+        if player >= 0 {
+            return player;
+        }
+    }
+    panic!("no scene begins: {}", module(game, json!({})).await);
+}
+
+/// `ek_head` and `ek_body` in `header_items.py`.
+const HEAD: i64 = 4;
+const BODY: i64 = 5;
+
+/// What the player has on him in a scene, in one of his places.
+async fn on_him(game: &Game, player: i64, place: i64) -> i64 {
+    stored(game, "agent_get_item_slot", &[0, player, place]).await
+}
+
+/// Puts something on that lies in the baggage, in the window that is open.
+async fn puts_on(game: &Game, item: i64, place: i64) {
+    let told = module(game, json!({})).await;
+    let name = item_name(game, item).await;
+    let bag = buttons(&told, "bag");
+    let at = bag.iter().position(|button| button["text"] == name.as_str());
+    press(game, "bag", at.unwrap_or_else(|| panic!("no {name} in {told}")) as u64 + 1).await;
+    press(game, &format!("own_{place}"), 1).await;
+    // What he had on comes to the pointer, and goes into the baggage.
+    let told = module(game, json!({})).await;
+    let free = buttons(&told, "bag").iter().position(|button| button["text"].is_null());
+    press(game, "bag", free.unwrap() as u64 + 1).await;
+}
+
 /// The player walks through a town: both windows open there, nobody moves meanwhile, and a chest shows what is in it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
@@ -474,15 +519,7 @@ async fn in_a_town_the_keys_and_a_chest_open_them() {
     call(&game, "set_jump_mission", &[mission]).await;
     call(&game, "jump_to_scene", &[scene, 0]).await;
     call(&game, "change_screen_mission", &[]).await;
-    let mut player = -1;
-    for _ in 0..30 {
-        game.call("wait", json!({ "seconds": 1 })).await;
-        player = stored(&game, "get_player_agent_no", &[0]).await;
-        if player >= 0 {
-            break;
-        }
-    }
-    assert!(player >= 0, "he is not in the town");
+    let player = arrives(&game).await;
     for (name, wanted) in [("i", "inventory"), ("p", "party")] {
         let told = key(&game, name).await;
         assert_eq!(window(&told), wanted, "{told}");
@@ -514,5 +551,192 @@ async fn in_a_town_the_keys_and_a_chest_open_them() {
         "{told}"
     );
     press(&game, "done", 1).await;
+    game.end().await;
+}
+
+/// Goes on in a talk, with the first answer unless this one can be given, up to the moment at which a window opens or
+/// the talk is over.
+async fn talk_until(game: &Game, wanted: &str) -> Value {
+    for _ in 0..12 {
+        let told = module(game, json!({})).await;
+        if !told["talk"].is_object() || !window(&told).is_empty() && window(&told) != "talk" {
+            return told;
+        }
+        match can_choose(&told, wanted) {
+            true => choose(game, wanted).await,
+            false => module(game, json!({ "choose": 1 })).await,
+        };
+        game.call("wait", json!({ "steps": 3 })).await;
+    }
+    panic!("the talk comes to no end: {}", module(game, json!({})).await);
+}
+
+/// Hires those who wait for somebody in the tavern of a town, by walking up to them and talking.
+async fn hire_in_tavern(game: &Game) {
+    // `slot_center_mercenary_troop_type` and `slot_center_mercenary_troop_amount` of Native.
+    const WHO: i64 = 90;
+    const HOW_MANY: i64 = 91;
+    let town = number("Native", "parties.txt", TOWN);
+    if stored(game, "party_get_slot", &[0, town, HOW_MANY]).await <= 0 {
+        let guard = number("Native", "troops.txt", "trp_caravan_guard");
+        call(game, "party_set_slot", &[town, WHO, guard]).await;
+        call(game, "party_set_slot", &[town, HOW_MANY, 4]).await;
+    }
+    let who = stored(game, "party_get_slot", &[0, town, WHO]).await;
+    let how_many = stored(game, "party_get_slot", &[0, town, HOW_MANY]).await;
+    choose(game, "mno_town_tavern").await;
+    let player = arrives(game).await;
+    let mut waits = None;
+    for agent in 0..60 {
+        if stored(game, "agent_get_troop_id", &[0, agent]).await == who {
+            waits = Some(agent);
+            break;
+        }
+    }
+    let agent = waits.expect("they wait in the tavern");
+    call(game, "agent_get_position", &[1, agent]).await;
+    call(game, "set_fixed_point_multiplier", &[100]).await;
+    let mut place = [0.0; 3];
+    for (own, axis) in place.iter_mut().zip(["x", "y", "z"]) {
+        *own = stored(game, &format!("position_get_{axis}"), &[0, 1]).await as f64 / 100.0;
+    }
+    // A step before him, whatever tables stand on the way.
+    call(game, "position_move_y", &[1, 150, 0]).await;
+    call(game, "agent_set_position", &[player, 1]).await;
+    game.call("wait", json!({ "seconds": 1 })).await;
+    let [x, y, z] = place;
+    game.call("turn", json!({ "at": [x, y, z + 1.3] })).await;
+    let told = key(game, "f").await;
+    let with = told["talk"]["with"].as_str().unwrap_or_else(|| panic!("nobody talks: {told}"));
+    assert_eq!(number("Native", "troops.txt", with), who);
+    picture(game, "real-1-tavern").await;
+    let gold = stored(game, "store_troop_gold", &[0, PLAYER]).await;
+    talk_until(game, "dlga_mercenary_tavern_talk:mercenary_tavern_talk_hire").await;
+    assert_eq!(count(game, who).await, how_many);
+    assert!(stored(game, "store_troop_gold", &[0, PLAYER]).await < gold);
+    call(game, "finish_mission", &[0]).await;
+}
+
+/// Puts soldiers into a castle of his own, and takes others along, in the window that the menu of the castle opens.
+async fn change_garrison(game: &Game) {
+    let near = module(game, json!({ "near": 200 })).await;
+    let parties = near["map"]["parties"].as_array().unwrap();
+    let mut names = parties.iter().filter_map(|party| party["party"].as_str());
+    let castle = names.find(|name| name.starts_with("p_castle_")).expect("a castle is near");
+    let place = number("Native", "parties.txt", castle);
+    call(game, "script_give_center_to_lord", &[place, PLAYER, 0]).await;
+    let [spearman, archer] = ["trp_rhodok_spearman", "trp_vaegir_archer"]
+        .map(|name| number("Native", "troops.txt", name));
+    call(game, "party_add_members", &[PARTY, spearman, 3]).await;
+    call(game, "party_add_members", &[place, archer, 3]).await;
+    let counts = async || {
+        let mut all = vec![];
+        for (party, troop) in
+            [(PARTY, spearman), (place, spearman), (PARTY, archer), (place, archer)]
+        {
+            all.push(stored(game, "party_count_members_of_type", &[0, party, troop]).await);
+        }
+        all
+    };
+    let before = counts().await;
+    go_until(game, castle, "menu_enter_your_own_castle").await;
+    module(game, json!({ "choose": 1 })).await;
+    let told = choose(game, "mno_castle_station_troops").await;
+    assert_eq!(window(&told), "party", "{told}");
+    picture(game, "real-2-garrison").await;
+    for troop in [spearman, archer] {
+        let told = module(game, json!({})).await;
+        module(game, json!({ "press": row(&told, &stored_name(game, troop).await) })).await;
+        press(game, "go_over", 1).await;
+    }
+    let told = press(game, "done", 1).await;
+    assert_eq!(told["menu"]["id"], "menu_town", "{told}");
+    let changed = [-1, 1, 1, -1].iter().zip(before).map(|(by, count)| count + by);
+    assert_eq!(counts().await, changed.collect::<Vec<_>>());
+}
+
+/// Gives a soldier to a lord who follows the player, in the window that a talk with him opens.
+async fn give_to_lord(game: &Game) {
+    // `slot_troop_leading_party` of Native.
+    const LEADS: i64 = 10;
+    let lord = number("Native", "troops.txt", "trp_knight_1_1");
+    let party = stored(game, "troop_get_slot", &[0, lord, LEADS]).await;
+    assert_eq!(stored(game, "party_stack_get_troop_id", &[0, party, 0]).await, lord);
+    // He has chosen the player's side, and has left the town where he was.
+    let side = number("Native", "factions.txt", "fac_player_supporters_faction");
+    call(game, "troop_set_faction", &[lord, side]).await;
+    call(game, "party_set_faction", &[party, side]).await;
+    call(game, "party_detach", &[party]).await;
+    call(game, "party_relocate_near_party", &[party, PARTY, 2]).await;
+    let spearman = number("Native", "troops.txt", "trp_rhodok_spearman");
+    let before = [count(game, spearman).await, count_in(game, party, spearman).await];
+    let mut told = module(game, json!({ "go": party.to_string() })).await;
+    for _ in 0..10 {
+        if told["talk"].is_object() {
+            break;
+        }
+        game.call("wait", json!({ "steps": 3 })).await;
+        told = module(game, json!({})).await;
+    }
+    assert_eq!(told["talk"]["with"], "trp_knight_1_1", "{told}");
+    let told = talk_until(game, "dlga_lord_talk:lord_give_troops").await;
+    assert_eq!(window(&told), "party", "{told}");
+    picture(game, "real-3-lord").await;
+    module(game, json!({ "press": row(&told, &stored_name(game, spearman).await) })).await;
+    press(game, "go_over", 1).await;
+    let told = press(game, "done", 1).await;
+    assert_eq!(told["talk"]["with"], "trp_knight_1_1", "{told}");
+    let now = [count(game, spearman).await, count_in(game, party, spearman).await];
+    assert_eq!(now, [before[0] - 1, before[1] + 1]);
+}
+
+/// In Native, those who are for hire in a tavern come along in a talk without any window, a menu of the player's castle
+/// opens the one for its garrison, and a talk with a lord the one to give him soldiers.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
+async fn soldiers_come_from_a_tavern_and_go_to_a_garrison_and_to_a_lord() {
+    let options = ["--campaign", "--module", "Native", "--agent", "test", "--texts", "en"];
+    let game = Game::run(&named("OPENWARBAND_GAME"), None, &options, |_| ()).await;
+    to_the_map(&game, Takes::First).await;
+    call(&game, "troop_add_gold", &[PLAYER, 5000]).await;
+    let leads = number("Native", "skills.txt", "skl_leadership");
+    call(&game, "troop_raise_skill", &[PLAYER, leads, 5]).await;
+    go_until(&game, TOWN, "menu_town").await;
+    hire_in_tavern(&game).await;
+    to_the_map(&game, Takes::Last).await;
+    change_garrison(&game).await;
+    to_the_map(&game, Takes::Last).await;
+    give_to_lord(&game).await;
+    game.end().await;
+}
+
+/// In the streets of a town, the player puts on a helmet and armour that he has with him, and has them on him as soon as
+/// the window closes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
+async fn what_the_player_puts_on_in_the_streets_is_on_him_at_once() {
+    let options = ["--campaign", "--module", "Native", "--agent", "test", "--texts", "en"];
+    let game = Game::run(&named("OPENWARBAND_GAME"), None, &options, |_| ()).await;
+    to_the_map(&game, Takes::First).await;
+    let [helmet, armor] = ["itm_great_helmet", "itm_plate_armor"]
+        .map(|name| number("Native", "item_kinds1.txt", name));
+    call(&game, "troop_raise_attribute", &[PLAYER, 0, 20]).await;
+    for item in [helmet, armor] {
+        call(&game, "troop_add_item", &[PLAYER, item, 0]).await;
+    }
+    go_until(&game, TOWN, "menu_town").await;
+    choose(&game, "mno_town_center").await;
+    let player = arrives(&game).await;
+    picture(&game, "street-1-before").await;
+    let told = key(&game, "i").await;
+    assert_eq!(window(&told), "inventory", "{told}");
+    puts_on(&game, helmet, HEAD).await;
+    puts_on(&game, armor, BODY).await;
+    assert_ne!(on_him(&game, player, HEAD).await, helmet);
+    picture(&game, "street-2-window").await;
+    press(&game, "done", 1).await;
+    let worn = [on_him(&game, player, HEAD).await, on_him(&game, player, BODY).await];
+    assert_eq!(worn, [helmet, armor]);
+    picture(&game, "street-3-after").await;
     game.end().await;
 }
