@@ -354,6 +354,34 @@ fn files_of_plugins_come_with_the_module() {
 }
 
 #[test]
+fn a_folder_with_nothing_but_translations_or_textures_is_a_plugin() {
+    let small = Small::new("plain");
+    small.write("plugins/chinese/languages/cns/item_kinds.csv", "itm_sword|长剑\n");
+    small.write("plugins/wood/Textures/wood.dds", "");
+    small.write("plugins/wood/module.ini", "load_mod_resource = wood\n");
+    let laid = small.lay();
+    assert!(laid.refused.is_empty(), "{:?}", laid.refused);
+    assert_eq!(laid.order, ["chinese", "wood"]);
+    assert_eq!(Translation::open(&laid.folder, "cns").text("itm_sword"), Some("长剑"));
+    let names: Vec<_> = laid.folder.over().map(|(name, _)| name).collect();
+    assert_eq!(names, ["textures/wood.dds"]);
+    let [(who, what)] = &laid.notes[..] else { panic!("{:?}", laid.notes) };
+    assert!(who == "wood" && what.contains("module.ini"), "{who}: {what}");
+}
+
+#[test]
+fn whole_tables_and_whole_modules_are_no_plugins_and_say_so() {
+    let small = Small::new("whole");
+    small.write("plugins/patch/troops.txt", "troopsfile version 2\n0\n");
+    small.write("plugins/other/troops.txt", "troopsfile version 2\n0\n");
+    small.write("plugins/other/module.ini", "module_name = Other\n");
+    let laid = small.lay();
+    assert!(laid.order.is_empty());
+    assert!(laid.refused["patch"].to_string().contains("troops.txt"));
+    assert!(laid.refused["other"].to_string().contains("Modules"));
+}
+
+#[test]
 fn a_whole_map_of_one_plugin_is_what_the_next_one_changes() {
     let small = Small::new("map");
     let map = |z: f64| format!("2\n0.0 0.0 0.0\n1.0 1.0 {z:.1}\n0\n");

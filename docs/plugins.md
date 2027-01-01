@@ -235,6 +235,8 @@ moon_guard/
 
 A file with the name of one in the module counts instead of it, and so does a mesh in an archive. Names of files have no spaces.
 
+A folder that has nothing but these, such as a translation or a set of textures, is a plugin without another line. Whole tables such as `troops.txt` do not work in a plugin, and neither does a `module.ini`; `list` says so.
+
 - [ ] The engine does not play the `Sounds` and `Music` of modules yet. Those of plugins are heard as soon as it does.
 
 <a id="order"></a>

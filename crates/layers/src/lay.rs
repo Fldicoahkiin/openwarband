@@ -74,15 +74,46 @@ pub struct Laid {
 pub const REMASTER: &str = "remaster";
 /// The folder for changes that are too many for one file.
 const PARTS: &str = "module";
+const SETTINGS: &str = "module.ini";
 /// The folders with screens of the engine, and with changes to them.
 const SCREENS: [&str; 2] = ["screens", "changes"];
 
 /// Whether a folder has a plugin in it.
 pub fn is_plugin(folder: &Path) -> bool {
+    speaks(folder) || changes_something(folder) || whole_table(folder).is_some()
+}
+
+/// Whether a folder has something that only plugins have.
+fn speaks(folder: &Path) -> bool {
     ["plugin.lua", "main.lua", "changes.lua"].iter().any(|name| folder.join(name).is_file())
         || folder.join(PARTS).is_dir()
         || folder.join("changes").is_dir()
         || has_pictures(folder)
+}
+
+/// A table of a module that lies in a folder. Those who share one mean it to be copied over that of a module.
+fn whole_table(folder: &Path) -> Option<&'static str> {
+    KINDS.iter().map(|kind| kind.file).find(|file| folder.join(file).is_file())
+}
+
+/// Why a folder without a word of its own cannot be used, if it has tables.
+fn no_plugin(folder: &Path) -> Option<Problem> {
+    let table = whole_table(folder).filter(|_| !speaks(folder))?;
+    Some(if folder.join(SETTINGS).is_file() {
+        let what = say!("it is a whole module and no plugin", "它是一整个剧本，不是插件");
+        let hint = say!("It belongs in the folder Modules.", "要放进 Modules 文件夹。");
+        Problem::new(0, what).hint(hint)
+    } else {
+        let what = say!(
+            "it has the whole table {table}, which would undo what everyone else changes in it",
+            "它带着整份 {table}，会盖掉别人在里面的全部改动"
+        );
+        let hint = say!(
+            "A plugin says in changes.lua only what it changes.",
+            "插件只在 changes.lua 里写改了什么。"
+        );
+        Problem::new(0, what).hint(hint)
+    })
 }
 
 /// Whether a plugin has models and textures in place of those of the game.
@@ -145,7 +176,10 @@ pub fn manifest(id: &str, folder: &Path) -> Result<Option<Manifest>, Problem> {
     Manifest::check_id(id).map_err(|why| Problem::new(0, why).in_file(id))?;
     let path = folder.join("plugin.lua");
     if std::fs::symlink_metadata(&path).is_err() {
-        return Ok(Some(Manifest::bare(id)));
+        return match no_plugin(folder) {
+            Some(problem) => Err(problem.in_file(id)),
+            None => Ok(Some(Manifest::bare(id))),
+        };
     }
     let file = format!("{id}/plugin.lua");
     let text = text_of(&path).map_err(|why| Problem::new(0, why).in_file(&*file))?;
@@ -437,7 +471,14 @@ fn lay_one(
             settings.insert(&LOADS, "load_mod_resource", name);
         }
     }
-    let crate::change::Done { changes, notes, adds, texts } = done;
+    let crate::change::Done { changes, mut notes, adds, texts } = done;
+    if folder.join(SETTINGS).is_file() {
+        let what = say!(
+            "its module.ini does not count; settings go into changes.lua, as `[\"module.ini\"] = {{ … }}`",
+            "它的 module.ini 不起作用；设置写进 changes.lua：`[\"module.ini\"] = {{ … }}`"
+        );
+        notes.push(what.to_string());
+    }
     Ok(One { changes, notes, adds, texts, files, more })
 }
 
