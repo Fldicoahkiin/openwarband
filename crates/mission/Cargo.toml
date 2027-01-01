@@ -12,3 +12,4 @@ glam.workspace = true
 openwarband-assets.workspace = true
 openwarband-module.workspace = true
 openwarband-table = { path = "../table" }
+rayon = "1"

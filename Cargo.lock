@@ -2856,6 +2856,7 @@ dependencies = [
  "openwarband-assets",
  "openwarband-module",
  "openwarband-table",
+ "rayon",
 ]
 
 [[package]]

@@ -13,7 +13,8 @@ use crate::{
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
-use std::{collections::HashMap, f32::consts::PI};
+use rayon::prelude::*;
+use std::f32::consts::PI;
 
 /// Seconds between two steps.
 pub const STEP: f32 = 1.0 / 60.0;
@@ -41,11 +42,24 @@ pub struct Control {
     pub carries: Option<Carry>,
 }
 
+/// Something upright that is moved along a way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walk {
+    pub foot: Vec3,
+    pub radius: f32,
+    pub way: Vec3,
+}
+
 /// The ground and the walls of a scene.
 pub trait Ground {
     /// Moves something upright with this radius along a way, up steps and along walls. The answer is where
     /// its foot is then.
     fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3;
+
+    /// The same for many, none of whom is in the way of another.
+    fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
+        walks.iter().map(|walk| self.walk(walk.foot, walk.radius, walk.way)).collect()
+    }
 
     /// The first surface between two places.
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch>;
@@ -331,6 +345,25 @@ pub(crate) fn wrap(angle: f32) -> f32 {
     (angle + PI).rem_euclid(2.0 * PI) - PI
 }
 
+/// As many as one core gets at least. Fewer are done sooner than another one is woken up.
+const SHARE: usize = 64;
+
+/// What `find` says of each of many, in their order. A crowd is divided among the cores.
+pub fn each<T: Sync, R: Send>(all: &[T], find: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if all.len() < 4 * SHARE {
+        return all.iter().map(find).collect();
+    }
+    all.par_iter().with_min_len(SHARE).map(&find).collect()
+}
+
+/// Does something to each of many, with the number that it has. A crowd is divided among the cores.
+pub fn each_mut<T: Send>(all: &mut [T], does: impl Fn(usize, &mut T) + Sync) {
+    if all.len() < 4 * SHARE {
+        return all.iter_mut().enumerate().for_each(|(n, one)| does(n, one));
+    }
+    all.par_iter_mut().with_min_len(SHARE).enumerate().for_each(|(n, one)| does(n, one));
+}
+
 /// Goes from one number to another by no more than so much.
 fn towards(from: Vec2, to: Vec2, most: f32) -> Vec2 {
     from + (to - from).clamp_length_max(most)
@@ -339,15 +372,15 @@ fn towards(from: Vec2, to: Vec2, most: f32) -> Vec2 {
 /// Everybody by the square of the ground that he is in.
 pub(crate) struct Squares {
     wide: f32,
-    all: HashMap<[i32; 2], Vec<AgentId>>,
+    /// In the order of the squares. Those in the same one are in the order in which they came.
+    all: Vec<([i32; 2], AgentId)>,
 }
 
 impl Squares {
     pub fn new(places: impl Iterator<Item = (AgentId, Vec3)>, wide: f32) -> Self {
-        let mut out = Self { wide: wide.max(0.1), all: HashMap::new() };
-        for (id, at) in places {
-            out.all.entry(out.square(at)).or_default().push(id);
-        }
+        let mut out = Self { wide: wide.max(0.1), all: vec![] };
+        out.all = places.map(|(id, at)| (out.square(at), id)).collect();
+        out.all.sort_by_key(|(square, _)| *square);
         out
     }
 
@@ -358,10 +391,12 @@ impl Squares {
     /// Those in the squares around, always in the same order. Nobody within `wide` is left out.
     pub fn near(&self, at: Vec3) -> impl Iterator<Item = AgentId> {
         let [x, y] = self.square(at);
-        let around = (-1..=1).flat_map(move |i| (-1..=1).map(move |j| [i, j]));
-        around.flat_map(move |[i, j]| {
-            let square = [x.saturating_add(i), y.saturating_add(j)];
-            self.all.get(&square).into_iter().flatten().copied()
+        let (below, above) = (y.saturating_sub(1), y.saturating_add(1));
+        (x.saturating_sub(1)..=x.saturating_add(1)).flat_map(move |x| {
+            let from = self.all.partition_point(|(square, _)| *square < [x, below]);
+            let beside =
+                self.all[from..].iter().take_while(move |(square, _)| *square <= [x, above]);
+            beside.map(|(_, id)| *id)
         })
     }
 }
@@ -431,6 +466,9 @@ impl Mission {
     fn go(&mut self, who: &[AgentId], ground: &dyn Ground, seconds: f32) {
         let speed = self.rules.laws.speed.run.clone();
         let whole = seconds;
+        // Who walks, for how long, and how fast and how far around in that time.
+        let mut going: Vec<(AgentId, f32, Vec2, f32)> = vec![];
+        let mut walks: Vec<Walk> = vec![];
         for &id in who {
             let seconds = whole * self.agents.pace(id);
             // A dead man falls to the ground as well.
@@ -493,7 +531,11 @@ impl Mission {
             let change = reins.map_or(change, |(.., change)| change);
             let now = towards(now, wanted, change);
             let way = Vec2::from_angle(body.yaw).rotate(now) * seconds;
-            let to = ground.walk(body.at, walking.radius, way.extend(0.0));
+            walks.push(Walk { foot: body.at, radius: walking.radius, way: way.extend(0.0) });
+            going.push((id, seconds, now, turned));
+        }
+        for ((id, seconds, now, turned), to) in going.into_iter().zip(ground.walk_all(&walks)) {
+            let body = &mut self.agents.bodies[id];
             body.speed = now.extend((to.z - body.at.z) / seconds.max(1e-6));
             body.at = to;
             let doing = &mut self.agents.doing[id];
@@ -516,34 +558,41 @@ impl Mission {
         let there: Vec<AgentId> = (0..self.agents.len()).filter(counts).collect();
         let bodies = &self.agents.bodies;
         let squares = Squares::new(there.iter().map(|id| (*id, bodies[*id].at)), wide);
-        let moved: Vec<(AgentId, Vec2)> = (who.iter())
-            .filter(|id| counts(id) && !bodies[**id].fixed && bodies[**id].lifts.is_none())
-            .filter_map(|&id| {
-                let at = bodies[id].at;
-                let mut away = Vec2::ZERO;
-                for other in squares.near(at).filter(|other| *other != id) {
-                    // A horse at a gallop pushes nobody aside, see [`Mission::ride_down`].
-                    let on_foot = |id: AgentId| self.agents.kinds[id] == Kind::Human;
-                    let runs = |id: AgentId| self.runs_down(id);
-                    if on_foot(id) && runs(other) || on_foot(other) && runs(id) {
-                        continue;
-                    }
-                    let apart = at - bodies[other].at;
-                    let left = self.radius(id) + self.radius(other) - apart.xy().length();
-                    if left <= 0.0 || apart.z.abs() > 1.8 {
-                        continue;
-                    }
-                    // Two in the very same place go apart along X.
-                    let aside = if id < other { Vec2::NEG_X } else { Vec2::X };
-                    let share = if bodies[other].fixed { 1.0 } else { 0.5 };
-                    away += apart.xy().try_normalize().unwrap_or(aside) * left * share;
+        let moved = each(who, |&id| {
+            if !counts(&id) || bodies[id].fixed || bodies[id].lifts.is_some() {
+                return None;
+            }
+            let at = bodies[id].at;
+            let mut away = Vec2::ZERO;
+            for other in squares.near(at).filter(|other| *other != id) {
+                // A horse at a gallop pushes nobody aside, see [`Mission::ride_down`].
+                let on_foot = |id: AgentId| self.agents.kinds[id] == Kind::Human;
+                let runs = |id: AgentId| self.runs_down(id);
+                if on_foot(id) && runs(other) || on_foot(other) && runs(id) {
+                    continue;
                 }
-                (away != Vec2::ZERO).then_some((id, away.clamp_length_max(wide * 0.5)))
-            })
-            .collect();
-        for (id, away) in moved {
-            let body = &mut self.agents.bodies[id];
-            body.at = ground.walk(body.at, self.walking.radius, away.extend(0.0));
+                let apart = at - bodies[other].at;
+                let left = self.radius(id) + self.radius(other) - apart.xy().length();
+                if left <= 0.0 || apart.z.abs() > 1.8 {
+                    continue;
+                }
+                // Two in the very same place go apart along X.
+                let aside = if id < other { Vec2::NEG_X } else { Vec2::X };
+                let share = if bodies[other].fixed { 1.0 } else { 0.5 };
+                away += apart.xy().try_normalize().unwrap_or(aside) * left * share;
+            }
+            (away != Vec2::ZERO).then_some((id, away.clamp_length_max(wide * 0.5)))
+        });
+        let moved: Vec<(AgentId, Vec2)> = moved.into_iter().flatten().collect();
+        let radius = self.walking.radius;
+        let walk = |(id, away): &(AgentId, Vec2)| Walk {
+            foot: self.agents.bodies[*id].at,
+            radius,
+            way: away.extend(0.0),
+        };
+        let walks: Vec<Walk> = moved.iter().map(walk).collect();
+        for ((id, _), to) in moved.iter().zip(ground.walk_all(&walks)) {
+            self.agents.bodies[*id].at = to;
         }
         // Whoever rides is where his horse is.
         for &id in who {

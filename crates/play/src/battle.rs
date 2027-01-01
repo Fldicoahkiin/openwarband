@@ -8,7 +8,7 @@ use crate::{
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rulebook,
-    STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Way,
+    STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_mut,
 };
 use openwarband_script::{Keys, Machine, Pressed, Stage};
 use openwarband_words::{Words, say};
@@ -106,8 +106,7 @@ pub struct Battle {
     pub paths: Arc<Paths>,
     furniture: Furniture,
     /// Everybody in the step before, and now. Whoever is not there has none.
-    stands: Vec<Option<[Stand; 2]>>,
-    poses: Vec<Pose>,
+    stands: Vec<(Pose, Option<[Stand; 2]>)>,
     /// How the mouse has moved lately, to the right and down.
     swipe: Vec2,
     way: Option<Way>,
@@ -302,6 +301,10 @@ impl openwarband_mission::Ground for Walkable<'_> {
         self.0.walk(foot.as_dvec3(), &walker, way).foot.as_vec3()
     }
 
+    fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
+        each(walks, |walk| self.walk(walk.foot, walk.radius, walk.way))
+    }
+
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
         let hit = self.0.ray(from.as_dvec3(), (to - from).as_dvec3())?;
         let thing = hit.part.checked_sub(GROUND_PART + 1).map(|thing| thing as ThingId);
@@ -388,13 +391,12 @@ impl Battle {
     /// Notes where everybody is after a step.
     pub(crate) fn show(&mut self, mission: &Mission) {
         let agents = &mission.agents;
-        self.poses.resize_with(agents.len(), Pose::default);
-        self.stands.resize_with(agents.len(), || None);
-        for (id, pose) in self.poses.iter_mut().enumerate() {
+        self.stands.resize_with(agents.len(), Default::default);
+        each_mut(&mut self.stands, |id, (pose, stands)| {
             let figure = mission.rules.body(agents.kinds[id]).filter(|_| agents.there[id]);
             let Some(figure) = figure else {
-                self.stands[id] = None;
-                continue;
+                *stands = None;
+                return;
             };
             let doing = &agents.doing[id];
             let look = Vec2::new(doing.twist, agents.bodies[id].look.y);
@@ -405,21 +407,20 @@ impl Battle {
             let mut bones = figure.skeleton.places(pose);
             mission.turn_bones(&figure.skeleton, id, &mut bones);
             let now = Stand { place: Affine3A::from_mat3_translation(axes * size, at), bones };
-            let before = match self.stands[id].take() {
+            let before = match stands.take() {
                 // Whoever is put elsewhere does not fly there.
                 Some([_, was]) if was.place.translation.distance(now.place.translation) < 1.0 => {
                     was
                 }
                 _ => now.clone(),
             };
-            self.stands[id] = Some([before, now]);
-        }
+            *stands = Some([before, now]);
+        });
     }
 
     pub(crate) fn end(&mut self, scene: &mut Scene) {
         self.furniture.clear(scene);
         self.stands.clear();
-        self.poses.clear();
         self.way = None;
     }
 }
@@ -559,7 +560,7 @@ impl World {
 
     /// Where somebody of the mission is, `part` of the way from the step before to this one.
     pub fn stand(&self, agent: AgentId, part: f64) -> Option<Stand> {
-        let [before, now] = self.battle.stands.get(agent)?.as_ref()?;
+        let [before, now] = self.battle.stands.get(agent)?.1.as_ref()?;
         let is_seen = |mission: &Mission| mission.agents.is_seen(agent, mission.time);
         self.mission().filter(|mission| is_seen(mission))?;
         let part = part as f32;
@@ -725,6 +726,13 @@ pub(crate) struct Around(pub Rc<RefCell<Shared>>);
 impl openwarband_mission::Ground for Around {
     fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
         self.0.try_borrow().map_or(foot, |own| Walkable(&own.world.scene).walk(foot, radius, way))
+    }
+
+    fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
+        match self.0.try_borrow() {
+            Ok(own) => Walkable(&own.world.scene).walk_all(walks),
+            Err(_) => walks.iter().map(|walk| walk.foot).collect(),
+        }
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

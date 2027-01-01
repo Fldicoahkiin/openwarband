@@ -339,9 +339,18 @@ impl Mission {
         if let Some(value) = self.relations.get(&(one, other)) {
             return *value;
         }
-        let relations = self.team(own_team.into()).map(|own| own.relations);
-        let to = usize::try_from(team).ok();
+        self.relation_of_teams(own_team, team)
+    }
+
+    pub(crate) fn relation_of_teams(&self, one: i32, other: i32) -> i32 {
+        let relations = self.team(one.into()).map(|own| own.relations);
+        let to = usize::try_from(other).ok();
         relations.zip(to).and_then(|(own, to)| own.get(to).copied()).unwrap_or(0)
+    }
+
+    /// Whether single people are something else to each other than their teams are.
+    pub(crate) fn has_relations(&self) -> bool {
+        !self.relations.is_empty()
     }
 
     /// Says what somebody is to one single other one. The error says why there is no room for it.

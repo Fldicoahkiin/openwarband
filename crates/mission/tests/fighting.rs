@@ -508,6 +508,22 @@ fn a_division_charges_side_by_side_and_shares_the_enemies() {
 }
 
 #[test]
+fn a_battle_goes_the_same_way_on_one_core_and_on_many() {
+    let fought = |cores| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(cores).build().unwrap();
+        pool.install(|| {
+            let mut mission = armies(150, 150, 8.0);
+            go(&mut mission, 3.0);
+            let people = mission.agents.bodies.iter().zip(&mission.agents.lives);
+            people.map(|(body, life)| (body.at, body.yaw, life.health)).collect::<Vec<_>>()
+        })
+    };
+    let one = fought(1);
+    assert!(one.iter().any(|(.., health)| *health < 50.0), "nobody has been hit");
+    assert_eq!(fought(4), one);
+}
+
+#[test]
 fn orders_say_how_a_division_stands() {
     let wide = |orders: &[i64]| {
         let mut mission = armies(12, 1, 200.0);
