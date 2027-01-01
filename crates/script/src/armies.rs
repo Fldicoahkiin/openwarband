@@ -40,6 +40,9 @@ const NO_HORSES: i64 = 0x800;
 /// The party of the player.
 const OWN: i64 = 0;
 
+/// Metres that an entry point may be in the ground and still be meant to be on it.
+const SUNK: f32 = 0.5;
+
 /// Scripts can put any number into a stack. More than so many count as this many.
 const MOST_IN_STACK: i64 = 1_000_000;
 
@@ -506,10 +509,16 @@ impl Machine {
     }
 
     /// Where the one with this number stands who comes in at an entry point: the first one on it, and the others
-    /// beside and behind him.
-    pub(crate) fn entry_place(&self, entry: i64, n: i64) -> Option<Frame> {
-        let entry = self.mission.as_ref()?.entry(entry)?;
-        Some(in_group(entry.frame, n))
+    /// beside and behind him. Where a slope rises there, he stands on it, unless the entry point is below the ground itself.
+    pub(crate) fn entry_place(&mut self, entry: i64, n: i64) -> Option<Frame> {
+        let first = self.mission.as_ref()?.entry(entry)?.frame;
+        let mut place = in_group(first, n);
+        if let (Some(below), Some(ground)) = (self.terrain(first.at), self.terrain(place.at))
+            && first.at.z > below - SUNK
+        {
+            place.at.z = place.at.z.max(ground);
+        }
+        Some(place)
     }
 }
 

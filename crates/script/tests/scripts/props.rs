@@ -346,7 +346,7 @@ fn axes_of_a_place_do_not_change_the_size_of_a_prop() {
 
 /// Ground that rises to the right by half a metre for each metre, and the second door as a roof two metres
 /// above it.
-struct Slope;
+pub struct Slope;
 
 impl Ground for Slope {
     fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {

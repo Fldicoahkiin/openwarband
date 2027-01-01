@@ -10,7 +10,7 @@ use openwarband_mission::{
     Side, Status,
 };
 use openwarband_script::{Machine, Stage, Thing, Troop};
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 /// A sword that can also be held the other way, a shield, a bow with arrows, a helmet, a horse, and a
 /// two-handed axe.
@@ -452,6 +452,32 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
     assert!((59..=62).contains(&more), "{more}");
     assert!(machine.mission.is_none() && machine.state.campaign.mission_result == 1);
     assert!(!machine.go_on(&Level));
+}
+
+#[test]
+fn whoever_comes_beside_the_first_one_stands_on_the_slope_there() {
+    let heights = |high: f32| {
+        let module = Module::default().script(
+            "go",
+            "modify_visitors_at_site 4\nset_visitor 0 trp_0\nset_visitors 1 trp_1 3\nset_jump_mission 0\njump_to_scene 4",
+        );
+        let (mut machine, _) = open("slope", battle(module, &[]));
+        machine.state.campaign.troops = troops();
+        machine.ground = Some(Rc::new(crate::props::Slope));
+        let go = machine.program().named("go").unwrap();
+        assert!(machine.run(go, &[]));
+        let entries = [(0, Vec3::ZERO), (5, Vec3::new(0.0, 50.0, high))];
+        let entries = entries.map(|(n, at)| (n, Frame::upright(at, 0.0)));
+        let bounds = [Vec2::splat(-100.0), Vec2::splat(100.0)];
+        let stage = Stage { entries: entries.into(), bounds, ..Stage::default() };
+        machine.begin_mission(rules(), &stage).unwrap();
+        let bodies = &machine.mission.as_ref().unwrap().agents.bodies;
+        [1, 2, 3].map(|agent| (bodies[agent].at.z * 10.0).round() as i32)
+    };
+    // Each of them is 1.2 metres farther to the right, where the ground is 0.6 metres higher.
+    assert_eq!(heights(0.0), [0, 6, 12]);
+    // From a wall they stand on the same height, and in a cellar as well.
+    assert_eq!((heights(5.0), heights(-5.0)), ([50; 3], [-50; 3]));
 }
 
 #[test]

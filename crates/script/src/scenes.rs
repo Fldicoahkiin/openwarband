@@ -68,9 +68,7 @@ impl Machine {
                 continue;
             };
             for (number, troop) in (0..).zip(residents.clone()) {
-                let entry = self.mission.as_ref().and_then(|mission| mission.entry(record.entry));
-                let Some(entry) = entry else { break };
-                let at = in_group(entry.frame, number);
+                let Some(at) = self.entry_place(record.entry, number) else { break };
                 let (team, record) = (record.team(), Some(record));
                 let who = Comes {
                     troop,
