@@ -50,7 +50,7 @@ impl Machine {
     }
 
     /// The height of the bare ground at a place.
-    fn terrain(&mut self, at: Vec3) -> Option<f32> {
+    pub(crate) fn terrain(&mut self, at: Vec3) -> Option<f32> {
         self.ask_ground(|ground| ground.terrain(at.xy()))
     }
 }

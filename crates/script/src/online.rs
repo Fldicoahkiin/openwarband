@@ -16,7 +16,7 @@ use crate::{
     text::{MOST_TEXT, within},
     triggers::Place,
 };
-use openwarband_mission::{Gear, Item, ItemKind, Kind as Being, TEAMS, Thing};
+use openwarband_mission::{Gear, Item, ItemKind, TEAMS};
 use openwarband_words::say;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -46,9 +46,6 @@ const MOST_ROTATION: usize = 1024;
 const MOST_VALUES: usize = 64;
 const LONGEST_NAME: usize = 256;
 
-/// Entry points of each of the two teams.
-const ENTRIES: i64 = 32;
-
 /// `multi_team_unassigned` in `header_common.py`.
 const NO_TEAM: i64 = 3;
 
@@ -69,9 +66,8 @@ fn limits_of(option: i64) -> [i64; 2] {
 
 /// Places for things: four at hand, four for clothes, the horse, and food.
 const PLACES: usize = 10;
-/// Props that count for where players come in, and the metres around them in which they keep others away.
-const EFFECTORS: usize = 20;
-const KEEPS_AWAY: f32 = 130.0;
+/// Props that count for where players come in.
+pub(crate) const EFFECTORS: usize = 20;
 
 /// What this copy of the game is in a game that several people play.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -371,7 +367,7 @@ pub struct Online {
     remembered: Option<[String; 2]>,
     players: Vec<Option<Player>>,
     /// Props that count for where players come in. They stay from one mission to the next.
-    effectors: [Option<i64>; EFFECTORS],
+    pub(crate) effectors: [Option<i64>; EFFECTORS],
     /// The module knows that the player at the server itself is there.
     has_joined: bool,
     /// The ticket of whoever came last.
@@ -732,64 +728,6 @@ impl Machine {
         }
     }
 
-    /// Where somebody of a team comes in: at the entry point that is farthest from the next enemy, and at any of
-    /// them while there is none. This is a guess: how the original chooses is not known.
-    fn spawn_point(&mut self, team: i64, all: bool) -> i64 {
-        let side = team.clamp(0, 1);
-        let range = if all { 0..ENTRIES * 2 } else { side * ENTRIES..(side + 1) * ENTRIES };
-        let first = range.start;
-        let Some(mission) = &self.mission else { return first };
-        let real = |number: i64| {
-            let entry = mission.entry(number).filter(|entry| !entry.generated)?;
-            Some((number, entry.frame.at))
-        };
-        let mut entries: Vec<_> = range.filter_map(real).collect();
-        if entries.is_empty() {
-            return first;
-        }
-        // Those of the chosen props that are of the kind of a team draw its players to them, and the others keep them
-        // away. Without a kind for either of the first two teams, none of them counts.
-        let kind = |team: i64| *mission.draws.get(usize::try_from(team).ok()?)?;
-        let counts = kind(0).is_some() || kind(1).is_some();
-        let chosen = self.online.effectors.iter().flatten().filter(|_| counts);
-        let chosen = chosen.filter_map(|prop| mission.things.get(mission.things.find(*prop)?));
-        let (draws, others): (Vec<_>, Vec<_>) =
-            chosen.partition(|thing| Some(thing.kind) == kind(team));
-        let places =
-            |things: Vec<&Thing>| things.iter().map(|own| own.frame().at).collect::<Vec<_>>();
-        let (draws, others) = (places(draws), places(others));
-        let is_far = |at: glam::Vec3| others.iter().all(|other| other.distance(at) > KEEPS_AWAY);
-        if entries.iter().any(|(_, at)| is_far(*at)) {
-            entries.retain(|(_, at)| is_far(*at));
-        }
-        if !draws.is_empty() {
-            let far = |at: glam::Vec3| {
-                draws.iter().map(|draw| draw.distance(at)).min_by(f32::total_cmp).unwrap_or(0.0)
-            };
-            let nearest = entries.iter().min_by(|(_, a), (_, b)| far(*a).total_cmp(&far(*b)));
-            let nearest = nearest.map_or(first, |(number, _)| *number);
-            self.look(entries.len() * draws.len());
-            return nearest;
-        }
-        let is_enemy = |id: &usize| {
-            let agents = &mission.agents;
-            let fights = agents.kinds[*id] == Being::Human && agents.is_alive(*id);
-            fights && (all || i64::from(agents.sides[*id].team) != team)
-        };
-        let enemies = mission.agents.iter().filter(is_enemy);
-        let enemies: Vec<_> = enemies.map(|id| mission.agents.frame(id).at).collect();
-        self.look(entries.len() * enemies.len());
-        if enemies.is_empty() {
-            let drawn = self.state.random_between(0, entries.len() as i64);
-            return entries.get(drawn as usize).map_or(first, |(number, _)| *number);
-        }
-        let far = |at: glam::Vec3| {
-            enemies.iter().map(|enemy| enemy.distance(at)).min_by(f32::total_cmp).unwrap_or(0.0)
-        };
-        let best = entries.iter().max_by(|(_, a), (_, b)| far(*a).total_cmp(&far(*b)));
-        best.map_or(first, |(number, _)| *number)
-    }
-
     fn spawn_player(&mut self, number: i64, entry: i64) -> bool {
         let Some(player) = self.online.player(number) else { return true };
         let (troop, team) = (player.troop, i32::try_from(player.team).unwrap_or(-1));
@@ -966,7 +904,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("multiplayer_find_spawn_point", |m, v| {
         look_at_all(m);
-        let entry = m.spawn_point(m.get(v, 1), m.get(v, 2) != 0);
+        let (team, flags) = (m.get(v, 1), or(m, v, 2, 0));
+        if !(0..TEAMS as i64).contains(&team) {
+            m.wrong(say!("there is no team {team}", "没有编号是 {team} 的队"));
+            return true;
+        }
+        let entry = m.spawn_point(team, flags);
         m.put(v, 0, entry);
         true
     }),

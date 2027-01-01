@@ -153,59 +153,82 @@ fn a_player_spawns_with_what_he_has_chosen() {
     assert_eq!(machine.mission.as_ref().unwrap().agents.iter().count(), 0);
 }
 
+/// How often each entry point is the answer in so many calls of a script.
+fn points(machine: &mut Machine, script: &str, answer: impl Fn(&Machine) -> i64) -> [usize; 64] {
+    let mut all = [0; 64];
+    for _ in 0..400 {
+        call(machine, script);
+        if let Ok(number) = usize::try_from(answer(machine)) {
+            all[number] += 1;
+        }
+    }
+    all
+}
+
 #[test]
-fn somebody_comes_in_as_far_from_enemies_as_he_can() {
-    let module = Module::default().script("asks", "multiplayer_find_spawn_point $own 0 0 0\nmultiplayer_find_spawn_point $other 1 0 0\nmultiplayer_find_spawn_point $any 0 1 0");
+fn players_seldom_come_in_where_an_enemy_stands() {
+    let module = Module::default()
+        .script("asks", "multiplayer_find_spawn_point $own 0 0 0")
+        .script("other", "multiplayer_find_spawn_point $own 1 0 0")
+        .script("any", "multiplayer_find_spawn_point $own 1 1 0")
+        .script("nobody", "assign $own 7\nmultiplayer_find_spawn_point $own 9 0 0");
     let (mut machine, global) = open("points", battle(module, &[]));
     machine.state.campaign.troops = troops();
     let mut mission = Mission::new(rules(), 0, 0);
-    for (number, x) in [(3, 0.0), (9, 50.0), (40, 20.0), (41, 90.0)] {
+    for (number, x) in [(3, 0.0), (9, 50.0), (40, 90.0), (64, 30.0)] {
         let frame = Frame::upright(Vec3::X * x, 0.0);
         mission.set_entry(number, Entry { frame, generated: false });
     }
     machine.mission = Some(Box::new(mission));
-    for _ in 0..20 {
-        call(&mut machine, "asks");
-        assert!([3, 9].contains(&global(&machine, "$own")));
-        assert!([40, 41].contains(&global(&machine, "$other")));
-    }
-    // One of the other team stands at the beginning of the row.
-    let at = Frame::upright(Vec3::ZERO, 0.0);
-    machine.mission.as_mut().unwrap().spawns_at = at;
-    let who = [Handed::Number(1)];
-    machine.call("spawn_agent", &who).unwrap();
-    let mission = machine.mission.as_mut().unwrap();
-    let agent = mission.agents.find(0).unwrap();
-    mission.set_team(agent, 1);
-    call(&mut machine, "asks");
-    assert_eq!(answers(&machine, &global, ["$own", "$any"]), [9, 41]);
+    machine.mission.as_mut().unwrap().spawns_at = Frame::upright(Vec3::ZERO, 0.0);
+    machine.call("spawn_agent", &[Handed::Number(1)]).unwrap();
+    machine.mission.as_mut().unwrap().set_team(0, 1);
+    let mut found = |script: &str| points(&mut machine, script, |own| global(own, "$own"));
+    // Each of them is looked at every second time, and again if none of them is any good.
+    let own = found("asks");
+    assert!(own[3] < 40 && own[9] > 100 && own[40] > 100, "{own:?}");
+    // His own team stays near him, but nobody comes in where he stands. To all against all, he is an enemy.
+    let team = found("other");
+    assert!(team[3] < 40 && team[9] > 100 && team[40] > 100, "{team:?}");
+    let any = found("any");
+    assert!(any[3] < 40 && any[9] > 100 && any[40] > 100, "{any:?}");
+    assert!(own.iter().sum::<usize>() > 380);
+    call(&mut machine, "nobody");
+    assert_eq!(global(&machine, "$own"), 7);
+    assert_eq!(machine.mistakes().count(), 1);
 }
 
 #[test]
-fn players_come_in_where_the_props_of_their_team_are() {
+fn players_come_in_near_the_props_of_their_team_and_far_from_others() {
     let module = Module::default()
         .script("asks", "multiplayer_find_spawn_point $own 0 0 0")
-        // Doors are the props of kind 0. The second one is named at the last of twenty places, behind empty ones. The first door is not.
+        // Doors are the props of kind 0. The second one is named at the last of twenty places, behind empty ones.
         .script("doors", "set_spawn_effector_scene_prop_kind 0 0\nset_spawn_effector_scene_prop_kind 1 -1\nset_spawn_effector_scene_prop_id 19 4")
         .script("walls", "set_spawn_effector_scene_prop_id 19 -1\nset_spawn_effector_scene_prop_id 0 3")
         .script("none", "set_spawn_effector_scene_prop_kind 0 -1");
     let (mut machine, global) = crate::props::begin("effectors", module, &[], &[]);
-    for (number, x) in [(3, 11.0), (9, 300.0), (20, 41.0)] {
+    // The first ones are there already, as the template names them. They go next to the first door.
+    let mission = machine.mission.as_ref().unwrap();
+    let first: Vec<_> = (0..64).filter(|number| mission.entry(*number).is_some()).collect();
+    let near = first.iter().map(|number| (*number, 11.0));
+    for (number, x) in near.chain([(39, 300.0), (40, 41.0)]) {
         let frame = Frame::upright(Vec3::X * x, 0.0);
         machine.mission.as_mut().unwrap().set_entry(number, Entry { frame, generated: false });
     }
     let mut found = |script: &str| {
         call(&mut machine, script);
-        let all = (0..40).map(|_| {
-            call(&mut machine, "asks");
-            global(&machine, "$own")
-        });
-        all.collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>()
+        let all = points(&mut machine, "asks", |own| global(own, "$own"));
+        assert!(all.iter().sum::<usize>() > 390);
+        [first.iter().map(|number| all[*number as usize]).sum(), all[39], all[40]]
     };
-    assert_eq!(found("doors"), [20]);
-    // The wall is of no team, and keeps them 130 metres away.
-    assert_eq!(found("walls"), [9]);
-    assert_eq!(found("none"), [3, 9, 20]);
+    // The one that is far from the door is only taken if nobody looks at the others.
+    let [near, far, at_door] = found("doors");
+    assert!(near > 180 && far < 50 && at_door > 90, "{near} {far} {at_door}");
+    // A wall is of no team, and keeps them away.
+    let [near, far, at_door] = found("walls");
+    assert!(near < 150 && far > 180 && at_door < 90, "{near} {far} {at_door}");
+    let [near, far, at_door] = found("none");
+    assert!(near > 150 && far > 80 && at_door > 80, "{near} {far} {at_door}");
 }
 
 #[test]

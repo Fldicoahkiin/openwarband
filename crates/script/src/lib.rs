@@ -77,6 +77,7 @@ mod shown;
 mod sight;
 mod sites;
 mod slots;
+mod spawning;
 mod state;
 mod steps;
 mod strings;
