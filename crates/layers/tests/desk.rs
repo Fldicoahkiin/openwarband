@@ -2,7 +2,7 @@
 
 mod support;
 
-use openwarband_layers::{Desk, Places, Setup, Who};
+use openwarband_layers::{Desk, Order, Places, Setup, Who};
 use openwarband_module::Folder;
 use openwarband_script::layers_of;
 use serde_json::{Map, Value, json};
