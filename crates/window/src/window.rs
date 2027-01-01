@@ -362,9 +362,9 @@ impl Times {
 }
 
 /// Steps of an agent that are made up for in one picture.
+const MOST_STEPS: u64 = 6;
 /// A game that has run for this long has got going.
 const GOING: Duration = Duration::from_secs(1);
-const MOST_STEPS: u64 = 6;
 
 /// Runs the steps of an agent by the clock, so that somebody can watch. `time` is what has gone by
 /// and was not used yet. True if the game belongs to the player.
