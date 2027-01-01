@@ -276,6 +276,20 @@ impl Machine {
         true
     }
 
+    /// Goes on by itself if a script wants that and the player has nothing to choose.
+    pub(crate) fn go_on_by_itself(&mut self) {
+        if !self.goes_on {
+            return;
+        }
+        let answers = self.state.campaign.shown.talk.as_ref().map(|talk| talk.answers.len());
+        self.goes_on = matches!(answers, Some(2..));
+        match answers {
+            Some(0) => _ = self.proceed(),
+            Some(1) => _ = self.answer(0),
+            _ => {}
+        }
+    }
+
     /// The player says something, by its place in [`Talk::answers`]. False if there is no such answer.
     pub fn answer(&mut self, answer: usize) -> bool {
         let Some(talk) = &mut self.state.campaign.shown.talk else { return false };
@@ -319,6 +333,11 @@ fn with(m: &Machine) -> Speaker {
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    // It happens once the script is over, and waits as long as there is something to choose.
+    ("conversation_screen_auto_update_choice", |m, _| {
+        m.goes_on |= m.state.campaign.shown.talk.is_some();
+        true
+    }),
     ("conversation_screen_is_active", |m, _| m.state.campaign.shown.talk.is_some()),
     ("in_meta_mission", |m, _| {
         m.state.campaign.shown.talk.as_ref().is_some_and(|talk| talk.on_map)

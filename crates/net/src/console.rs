@@ -110,11 +110,8 @@ impl Console {
         server: &mut Server,
         machine: &mut Machine,
     ) -> Result<Words, Words> {
-        let (name, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
-        let rest = rest.trim();
-        let words: Vec<&str> = rest.split_whitespace().collect();
+        let (name, rest, words) = parts(line);
         let first = words.first().copied().unwrap_or_default();
-        let done = || say!("done", "好了");
         let names = &machine.data().names;
         if name.is_empty() || name.starts_with('#') {
             return Ok(Words::default());
@@ -127,18 +124,11 @@ impl Console {
                 let (en, zh): (String, String) = HELP.iter().map(line).unzip();
                 return Ok(Words { en: en.trim_end().into(), zh: zh.trim_end().into() });
             }
-            "set_server_name" => machine.online.hosting.name = rest.to_owned(),
-            "set_welcome_message" => machine.online.hosting.welcome = rest.to_owned(),
-            "set_pass" => machine.online.hosting.password = rest.to_owned(),
             "set_pass_admin" => {
                 return Err(say!(
                     "a password does not make anybody an administrator here; use `add_admin` with his number or his key",
                     "这里不能凭密码当管理员，请用 `add_admin` 加上玩家的编号或密钥"
                 ));
-            }
-            "set_max_players" => {
-                let most = number(first)?.clamp(1, 249);
-                machine.online.hosting.most_players = most + 1;
             }
             "set_port" => {
                 let port = u16::try_from(number(first)?).ok();
@@ -149,11 +139,9 @@ impl Console {
                 let missions = machine.data().missions.iter().map(|mission| &mission.id);
                 self.mission = Some(find(missions, first).ok_or_else(|| unknown(first))?);
             }
-            "set_map" | "add_map" => {
+            "set_map" => {
                 let scene = find(names.scenes.iter(), first).ok_or_else(|| unknown(first))?;
-                if name == "set_map" {
-                    self.scene = Some(scene);
-                }
+                self.scene = Some(scene);
                 machine.online.hosting.rotation.push(scene);
             }
             "set_factions" | "add_factions" => {
@@ -194,7 +182,7 @@ impl Console {
             }
             "say" => server.announce(now, rest),
             _ => {
-                let known = self.other(name, &words, machine);
+                let known = about_the_game(line, machine);
                 // What nobody knows is for the module, which has commands of its own.
                 return known.or_else(|why| {
                     let said = machine.hear_command(line.trim());
@@ -203,38 +191,6 @@ impl Console {
             }
         }
         Ok(done())
-    }
-
-    /// Settings of the server and of the module.
-    fn other(&mut self, name: &str, words: &[&str], machine: &mut Machine) -> Result<Words, Words> {
-        let unknown = || {
-            say!(
-                "there is no command `{name}`; `help` lists them",
-                "没有命令 `{name}`，用 `help` 看有哪些"
-            )
-        };
-        let (does, what) = name.split_once('_').ok_or_else(unknown)?;
-        let is_set = match does {
-            "set" => true,
-            "get" => false,
-            _ => return Err(unknown()),
-        };
-        let values = words.iter().map(|word| number(word)).collect::<Result<Vec<_>, _>>()?;
-        if is_set && values.is_empty() {
-            return Err(say!("`{name}` needs a number behind it", "`{name}` 后面要写一个数"));
-        }
-        if let Some((_, setting)) = SETTINGS.iter().find(|(own, _)| *own == what) {
-            if is_set {
-                machine.online.hosting.set(*setting, values[0]);
-            }
-            let value = machine.online.hosting.setting(*setting);
-            return Ok(say!("{what} is {value}", "{what} 是 {value}"));
-        }
-        let (_, asks) = OF_MODULE.iter().find(|(own, _)| *own == what).ok_or_else(unknown)?;
-        let value = |at: usize| values.get(at).copied().unwrap_or(0);
-        let answer = machine.command(asks + i64::from(is_set), [value(0), value(1)]);
-        let answer = answer.unwrap_or_default();
-        Ok(Words { en: answer.clone(), zh: answer })
     }
 
     /// Begins the first mission.
@@ -258,6 +214,76 @@ impl Console {
         machine.go_to_mission(mission, scene);
         Ok(say!("it begins", "开始了"))
     }
+}
+
+fn done() -> Words {
+    say!("done", "好了")
+}
+
+/// The name of a command, what stands behind it, and the words of that.
+fn parts(line: &str) -> (&str, &str, Vec<&str>) {
+    let (name, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+    (name, rest.trim(), rest.split_whitespace().collect())
+}
+
+/// Runs a line for a script. It can do what concerns the game on the server. Who may lead the server, who has to go and
+/// whether it ends is for those who run it.
+pub fn for_scripts(machine: &mut Machine, line: &str) -> String {
+    about_the_game(line, machine).unwrap_or_else(|why| why).en
+}
+
+/// Settings of the server and of the module.
+fn about_the_game(line: &str, machine: &mut Machine) -> Result<Words, Words> {
+    let (name, rest, words) = parts(line);
+    let first = words.first().copied().unwrap_or_default();
+    match name {
+        "set_server_name" => machine.online.hosting.name = rest.to_owned(),
+        "set_welcome_message" => machine.online.hosting.welcome = rest.to_owned(),
+        "set_pass" => machine.online.hosting.password = rest.to_owned(),
+        "set_max_players" => {
+            let most = number(first)?.clamp(1, 249);
+            machine.online.hosting.most_players = most + 1;
+        }
+        "add_map" => {
+            let scenes = &machine.data().names.scenes;
+            let scene = find(scenes.iter(), first).ok_or_else(|| unknown(first))?;
+            machine.online.hosting.rotation.push(scene);
+        }
+        _ => return setting(name, &words, machine),
+    }
+    Ok(done())
+}
+
+/// Reads or changes a number.
+fn setting(name: &str, words: &[&str], machine: &mut Machine) -> Result<Words, Words> {
+    let unknown = || {
+        say!(
+            "there is no command `{name}`; `help` lists them",
+            "没有命令 `{name}`，用 `help` 看有哪些"
+        )
+    };
+    let (does, what) = name.split_once('_').ok_or_else(unknown)?;
+    let is_set = match does {
+        "set" => true,
+        "get" => false,
+        _ => return Err(unknown()),
+    };
+    let values = words.iter().map(|word| number(word)).collect::<Result<Vec<_>, _>>()?;
+    if is_set && values.is_empty() {
+        return Err(say!("`{name}` needs a number behind it", "`{name}` 后面要写一个数"));
+    }
+    if let Some((_, setting)) = SETTINGS.iter().find(|(own, _)| *own == what) {
+        if is_set {
+            machine.online.hosting.set(*setting, values[0]);
+        }
+        let value = machine.online.hosting.setting(*setting);
+        return Ok(say!("{what} is {value}", "{what} 是 {value}"));
+    }
+    let (_, asks) = OF_MODULE.iter().find(|(own, _)| *own == what).ok_or_else(unknown)?;
+    let value = |at: usize| values.get(at).copied().unwrap_or(0);
+    let answer = machine.command(asks + i64::from(is_set), [value(0), value(1)]);
+    let answer = answer.unwrap_or_default();
+    Ok(Words { en: answer.clone(), zh: answer })
 }
 
 fn list(server: &Server, machine: &Machine) -> Words {

@@ -1213,6 +1213,7 @@ impl Host {
         // Triggers may call functions of plugins, which look at the world.
         let Some(mut module) = self.world_mut().module.take() else { return false };
         module.wants_mission = false;
+        module.hidden_hints.clear();
         module.machine.ground = Some(Rc::new(Around(self.shared.clone())));
         let begun = rules
             .ok_or_else(battle::no_rules)

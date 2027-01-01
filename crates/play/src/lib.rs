@@ -29,6 +29,7 @@ mod tuned;
 mod visuals;
 mod watch;
 mod windows;
+mod wishes;
 mod world;
 
 pub use battle::{Battle, Flying, Moved, Soldier, Stand};
@@ -39,7 +40,7 @@ pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
 pub use looks::{Look, Looks};
 pub use map::Overlook;
-pub use module::Module;
+pub use module::{KEPT, Module, SHOWN};
 pub use online::Online;
 pub use openwarband_layers::{Desk, Places};
 pub use openwarband_net as net;
@@ -66,6 +67,7 @@ pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
 pub use surfaces::{Wearer, Worn};
 pub use tuned::Tunable;
 pub use visuals::{VisualEffect, Visuals};
+pub use wishes::{Errand, Pictured};
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 
 #[derive(Debug, thiserror::Error)]

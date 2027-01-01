@@ -7,16 +7,18 @@ use crate::{
     others::Away,
     status::{self, Ahead},
     windows::{self, Windows},
+    wishes::{self, Errand, Wishes},
 };
 use openwarband_net::{Key, Visitor};
 use openwarband_screens::{Act, Data, Datum, Handle, Happened, Press, Reading, Shelf, draw};
 use openwarband_script::{
-    CAMP, Event as Told, Handed, Machine, Making, Newcomer, Rules, State, Translation,
+    CAMP, Event as Told, Handed, Machine, Making, Newcomer, Role, Rules, Setting, State,
+    Translation,
 };
 use openwarband_table::{By, Origin};
 use openwarband_words::{Words, say};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeSet, VecDeque},
     net::SocketAddr,
     path::{Path, PathBuf},
     rc::Rc,
@@ -127,6 +129,12 @@ pub struct Module {
     pub(crate) ahead: Ahead,
     /// Scripts have taken away what lies over a scene.
     hides_status: bool,
+    /// A script does not want the cross in the middle of the picture to be seen, and does not want words about these
+    /// kinds of things before the player, by `tooltip_`.
+    hides_crosshair: bool,
+    pub(crate) hidden_hints: BTreeSet<i64>,
+    /// What scripts want of the computer of the player.
+    pub(crate) wishes: Wishes,
     /// Radians by which the view of the map is turned to the left of north, and by which it looks down.
     pub(crate) looks: [f64; 2],
     /// Other people who play along.
@@ -292,6 +300,35 @@ fn backgrounds(folder: &openwarband_script::Folder) -> [Datum; 2] {
     })
 }
 
+/// What the game does for scripts of all that they only tell it, see [`Machine::tells`].
+pub const SHOWN: [&str; 10] = [
+    "auto_save",
+    "change_screen_notes",
+    "change_screen_options",
+    "change_screen_view_character",
+    "make_screenshot",
+    "set_camera_follow_party",
+    "set_show_crosshair",
+    "set_show_use_tooltip",
+    "shell_open_url",
+    "show_hud",
+];
+
+/// Operations that keep something which nobody sees or hears yet.
+pub const KEPT: [&str; 11] = [
+    "agent_play_sound",
+    "agent_set_footstep_sound",
+    "agent_set_voice_sound",
+    "agent_stop_sound",
+    "item_set_horse_blood_color",
+    "item_set_horse_blood_particles",
+    "play_sound_at_position",
+    "prop_instance_play_sound",
+    "prop_instance_stop_sound",
+    "set_ally_collision_threshold",
+    "unlock_achievement",
+];
+
 impl Module {
     /// Reads the tables of a module. Its campaign begins with the first step.
     pub fn open(folder: &Path) -> Result<Self> {
@@ -329,6 +366,9 @@ impl Module {
             before: None,
             quits: false,
             saves: None,
+            wishes: Wishes::default(),
+            hides_crosshair: false,
+            hidden_hints: BTreeSet::new(),
             front: Front::Menu,
             saved: vec![],
             plugins: String::new(),
@@ -394,7 +434,13 @@ impl Module {
         let machine = &mut *self.machine;
         let talks = machine.state.campaign.shown.talk.is_some();
         let mission = machine.mission.as_ref().filter(|_| !talks && !self.hides_status);
-        let status = mission.and_then(|mission| status::data(mission, &self.ahead.name));
+        let online = &machine.online;
+        let has_crosshair = match online.role {
+            Role::Alone => !self.hides_crosshair,
+            _ => online.hosting.setting(Setting::Crosshair) != 0,
+        };
+        let status =
+            mission.and_then(|mission| status::data(mission, &self.ahead.name, has_crosshair));
         machine.show_screen("battle", status.as_ref());
         let line = |said: &Said| {
             let age = self.clock - said.at;
@@ -411,7 +457,8 @@ impl Module {
         let mut lines: Vec<_> = new.map(line).collect();
         lines.reverse();
         let data = Data::from([("messages".to_owned(), Datum::Lines(lines.clone()))]);
-        machine.show_screen("messages", (!lines.is_empty()).then_some(&data));
+        let is_seen = !lines.is_empty() && !self.hides_status;
+        machine.show_screen("messages", is_seen.then_some(&data));
     }
 
     /// Shows the bar below the map as long as the player sees that.
@@ -514,6 +561,7 @@ impl Module {
             self.show_first();
         }
         self.show_bar();
+        self.ask_player();
         self.show_windows();
         self.show_options_page();
         self.clock += milliseconds / 1000.0;
@@ -890,6 +938,11 @@ impl Module {
         }
     }
 
+    /// What whoever has the window does for scripts now.
+    pub fn take_errands(&mut self) -> Vec<Errand> {
+        self.wishes.take()
+    }
+
     /// What scripts have said to the player, and what is wrong with them, since the last time.
     pub fn told(&mut self) -> Vec<String> {
         let events = self.machine.take_events();
@@ -905,7 +958,9 @@ impl Module {
         let events = events.into_iter();
         let mut asked = vec![];
         let (recent, at) = (&mut self.recent, self.clock);
-        let hides_status = &mut self.hides_status;
+        let (hides_status, hides_crosshair) = (&mut self.hides_status, &mut self.hides_crosshair);
+        let (hidden_hints, wishes) = (&mut self.hidden_hints, &mut self.wishes);
+        let (saves, mut unanswered) = (self.saves.as_deref(), 0);
         let followed = &mut self.followed;
         let said = events.filter_map(|event| match event {
             Told::Message { text, color, .. } => {
@@ -914,6 +969,31 @@ impl Module {
             }
             Told::Asked { operation: "show_hud", values } => {
                 *hides_status = matches!(values.first(), Some(Handed::Number(0)));
+                None
+            }
+            Told::Asked { operation: "set_show_crosshair", values } => {
+                *hides_crosshair = wishes::number(&values, 0) == Some(0);
+                None
+            }
+            Told::Asked { operation: "set_show_use_tooltip", values } => {
+                let (kind, shown) = (wishes::number(&values, 0)?, wishes::number(&values, 1));
+                _ = match shown.unwrap_or(0) {
+                    0 => hidden_hints.insert(kind),
+                    _ => hidden_hints.remove(&kind),
+                };
+                None
+            }
+            Told::Asked { operation: "shell_open_url", values } => {
+                wishes.address(&wishes::text(&values, 0)?.replace(' ', "%20"));
+                None
+            }
+            Told::Asked { operation: "make_screenshot", values } => {
+                let (format, name) = (wishes::number(&values, 0)?, wishes::text(&values, 1)?);
+                wishes.picture(saves, format, name).err().map(|why| why.to_string())
+            }
+            // Nothing goes to web pages, and a script that waits for an answer hears that.
+            Told::Asked { operation: "send_message_to_url", .. } => {
+                unanswered += 1;
                 None
             }
             Told::Asked { operation, values } if windows::is_asked_for(operation) => {
@@ -929,6 +1009,10 @@ impl Module {
             _ => None,
         });
         let mut lines: Vec<_> = said.collect();
+        (0..unanswered).for_each(|_| self.machine.url_response("ERROR"));
+        for request in self.machine.take_requests() {
+            self.machine.answer_request(request.number, None);
+        }
         for (operation, values) in asked {
             self.open_by_script(operation, &values);
         }

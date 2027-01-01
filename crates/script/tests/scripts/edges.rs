@@ -2193,3 +2193,41 @@ fn screens_menus_and_tables_that_are_read_again() {
         wrong(row, machine, holds, |name| global(machine, name))
     });
 }
+
+/// Operations of WSE2 without a row above, and why.
+const ELSEWHERE: &[(&str, &str)] = &[
+    ("break_loop", "rules::loops_can_be_left_and_rounds_skipped"),
+    ("continue_loop", "rules::loops_can_be_left_and_rounds_skipped"),
+    ("set_forced_lod", "hits::scripts_give_things_other_meshes_materials_and_colours"),
+    (
+        "conversation_screen_auto_update_choice",
+        "shown::a_talk_goes_on_by_itself_where_there_is_nothing_to_choose",
+    ),
+    ("play_bink_file", "WISHES"),
+    ("shell_open_url", "WISHES"),
+    ("make_screenshot", "WISHES"),
+    ("update_material", "WISHES"),
+    ("show_hud", "it has one value, which can be any"),
+    ("set_show_use_tooltip", "it has nothing to say about a kind that is not there"),
+    ("set_show_crosshair", "it has one value, which can be any"),
+    ("skin_set_blood_color", "it is only told"),
+    ("skeleton_model_set_bone_body_section", "it is only told"),
+    ("skeleton_model_clean_body_sections", "it is only told"),
+];
+
+#[test]
+fn every_operation_runs_and_those_of_wse2_have_an_edge_that_is_looked_at() {
+    let (machine, _) = open("all", Module::default());
+    let all = openwarband_script::operations();
+    let lacking: Vec<_> =
+        all.iter().filter(|own| !machine.can(own.code)).map(|own| own.name).collect();
+    assert_eq!(lacking, [""; 0]);
+    let rows = [PLAIN, DATA, PEOPLE, MAP, SCENE, HOSTED, GROUNDS, SHOWN];
+    let looked_at = |name: &str| {
+        rows.iter().flat_map(|table| table.iter()).any(|row| row.0 == name)
+            || ELSEWHERE.iter().any(|(own, _)| *own == name)
+    };
+    let added = all.iter().filter(|own| own.added);
+    let without: Vec<_> = added.map(|own| own.name).filter(|name| !looked_at(name)).collect();
+    assert_eq!(without, [""; 0]);
+}

@@ -26,7 +26,7 @@ extern crate self as openwarband_net;
 
 pub use book::key_in;
 pub use client::{Client, Going, Line, Visitor};
-pub use console::Console;
+pub use console::{Console, for_scripts};
 pub use edition::Edition;
 pub use key::{Identity, Key};
 pub use link::{Channel, Happening, Limits, Link, PeerId};

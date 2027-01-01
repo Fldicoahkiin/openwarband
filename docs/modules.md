@@ -30,6 +30,10 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
 - `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file. What a module does not write is as in the program of version 1.174, which is not always what Native writes: `time_multiplier` is 0.15 then, and 0.25 in Native.
 - `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
+- `shell_open_url` asks the player before it opens the address in his browser. Whatever he refuses is not asked about again, and after three refusals no address is. Only `http://`, `https://`, `ftp://` and `ts3server://` can be opened.
+- `make_screenshot` writes into `screenshots` beside the saved games of the setup, and takes the name from its second value. JPG becomes PNG.
+- `send_message_to_url` and its like send nothing. A script gets the answer of a request that has failed: `ERROR` in `s0`, or the script that it has named for that. `play_bink_file` shows nothing.
+- `execute_server_console_command` runs commands that change the game on the server. Those for administrators, for throwing players out and for ending the server are left to whoever runs it.
 - `str_store_module_setting` reads a section of `module_config.ini`, so a module can keep settings of its own there.
 - Menus, dialogs and [presentations](screens.md) look as in the original. The pointer is free while one of them is open, and Escape goes to the scripts. An AI takes choices with `module`.
 - Custom Battle in the main menu runs `game_quick_start` and opens the third presentation of the module, as in the original. What it changes is gone when a campaign begins.

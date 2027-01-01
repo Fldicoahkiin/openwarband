@@ -5,6 +5,7 @@ pub mod blind;
 mod costs;
 pub mod draw;
 pub mod editing;
+mod errands;
 mod font;
 pub mod keys;
 mod looks;

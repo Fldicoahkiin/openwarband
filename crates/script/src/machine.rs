@@ -262,6 +262,10 @@ pub struct Machine {
     pub(crate) easel: Option<Easel>,
     /// What the thing looks like that is just being made.
     pub(crate) made: Option<Dress>,
+    /// Runs a line of a script as the console of the server does, and gives the answer. Whoever has a console sets it.
+    pub console: Option<fn(&mut Machine, &str) -> String>,
+    /// A script wants the talk to go on by itself.
+    pub(crate) goes_on: bool,
     /// What scripts have done to the things of people, by whose they are and their place, each with the kind of thing.
     pub(crate) dresses: HashMap<(openwarband_mission::AgentId, usize), (u32, Dress)>,
     /// Presses on screens of the engine that somebody else takes, see [`Self::touch`].
@@ -440,6 +444,8 @@ impl Machine {
             easel: None,
             made: None,
             dresses: HashMap::new(),
+            goes_on: false,
+            console: None,
             words: Translation::default(),
             mission: None,
             armies: Armies::default(),

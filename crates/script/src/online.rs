@@ -1365,6 +1365,17 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         address.into_iter().for_each(|address| m.put_text(v, 0, address));
         true
     }),
+    // Only a server that nobody plays at has a console.
+    ("execute_server_console_command", |m, v| {
+        let (register, command) = (m.known_register(v, 0), m.known_text(v, 1));
+        if let (Some(_), Some(command), Role::Dedicated, Some(console)) =
+            (register, command, m.online.role, m.console)
+        {
+            let answer = console(m, within(&command, MOST_NAME));
+            m.put_text(v, 0, within(&answer, MOST_TEXT).to_owned());
+        }
+        true
+    }),
     ("add_anonymous_player", |m, v| {
         let (number, name) = (m.get(v, 0), m.known_text(v, 1));
         let Some(name) = name.filter(|_| m.online.is_server()) else { return true };

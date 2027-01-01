@@ -56,6 +56,7 @@ impl Machine {
             return;
         }
         self.read_mail();
+        self.go_on_by_itself();
         for number in self.screens.take_asked() {
             let presentation = usize::try_from(number).ok();
             let presentation = presentation.and_then(|at| self.data.presentations.get(at).copied());

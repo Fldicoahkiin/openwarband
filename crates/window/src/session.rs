@@ -5,7 +5,7 @@ use crate::{
     costs::Costs,
     draw::Drawer,
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
-    font, looks, memory, models,
+    errands, font, looks, memory, models,
     over::{Left, Over},
     people::People,
     pictures::Pictures,
@@ -22,8 +22,8 @@ use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
 use openwarband_mission::Rulebook;
 use openwarband_play::{
-    Folder, Host, Module, Online, Options, Play, Recording, Settings, ShapeId, Status, Ticks,
-    Translation,
+    Errand, Folder, Host, Module, Online, Options, Play, Recording, Settings, ShapeId, Status,
+    Ticks, Translation,
 };
 use openwarband_render::DeviceOptions;
 use openwarband_screens::Shelf;
@@ -530,7 +530,28 @@ impl<'a> Session<'a> {
         self.drawn = true;
         self.follow_map();
         let step = self.play.clock().steps();
-        self.drawer.draw(&self.play.plugins.world(), step, part)
+        self.drawer.draw(&self.play.plugins.world(), step, part)?;
+        self.run_errands();
+        Ok(())
+    }
+
+    /// Does what scripts want of the computer of the player. The picture that is there now is what they see of it.
+    fn run_errands(&mut self) {
+        let errands = match &mut self.play.plugins.world_mut().module {
+            Some(module) => module.take_errands(),
+            None => return,
+        };
+        for errand in errands {
+            let done = match errand {
+                Errand::Address(address) => errands::open_address(&address),
+                Errand::Picture(path, how) => self.drawer.pixels().and_then(|pixels| {
+                    errands::keep_picture(&path, how, pixels, self.drawer.size())
+                }),
+            };
+            if let Err(error) = done {
+                println!("{error:#}");
+            }
+        }
     }
 
     /// Shows the map of the campaign while the player is on it. Without one that can be read, only the names on it
@@ -976,7 +997,7 @@ fn beside(left: &[u8], right: &[u8], [width, height]: [u32; 2]) -> (Vec<u8>, [u3
 }
 
 /// A PNG file. The pixels come with blue first.
-fn png(mut pixels: Vec<u8>, [width, height]: [u32; 2]) -> Result<Vec<u8>> {
+pub(crate) fn png(mut pixels: Vec<u8>, [width, height]: [u32; 2]) -> Result<Vec<u8>> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;

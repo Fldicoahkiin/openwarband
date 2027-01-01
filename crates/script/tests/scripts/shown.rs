@@ -209,6 +209,42 @@ const TRIGGERED: i64 = 5;
 const CLOSE: i64 = 6;
 
 #[test]
+fn a_talk_goes_on_by_itself_where_there_is_nothing_to_choose() {
+    let module = Module::default()
+        .script("ask", "start_map_conversation trp_1 7")
+        .script("on", "conversation_screen_auto_update_choice");
+    let module = lines(
+        module,
+        &[
+            (1, TRIGGERED, "", "Wait.", 20, ""),
+            (1, 20, "", "Choose.", 21, ""),
+            (PLAYER, 21, "", "This.", 22, ""),
+            (PLAYER, 21, "", "That.", 22, ""),
+            (1, 22, "", "Fine.", 23, ""),
+            (PLAYER, 23, "", "Farewell.", CLOSE, ""),
+        ],
+    );
+    let (mut machine, _) = open("talks-on", module);
+    // Without a talk there is nothing that could go on, later on neither.
+    call(&mut machine, "on");
+    call(&mut machine, "ask");
+    machine.step(16.0);
+    assert_eq!(said(&machine).0, "Wait.");
+    call(&mut machine, "on");
+    machine.step(16.0);
+    assert_eq!(said(&machine), ("Choose.", vec!["This.", "That."]));
+    machine.step(16.0);
+    assert_eq!(said(&machine).0, "Choose.");
+    // Here the player has to choose. What was asked for waits until he has.
+    call(&mut machine, "on");
+    machine.step(16.0);
+    assert_eq!(said(&machine).0, "Choose.");
+    machine.answer(0);
+    machine.step(16.0);
+    assert!(machine.state.campaign.shown.talk.is_none());
+}
+
+#[test]
 fn a_talk_goes_from_line_to_line() {
     let module = Module::default()
         .script("ask", "start_map_conversation trp_1 7")

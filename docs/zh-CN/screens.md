@@ -74,7 +74,8 @@ return {
 | `notes` | 每行有 `text` 和 `key` 的 `keys`；选中的那条的 `title`、`text` 和它的 tableau | `note_before`、`note_after`、`turn_page`、`done` |
 | `escape` | `off`，现在不能存档时是 `_` | `options`、`save`、`save_as`、`save_and_leave`、`leave`、`done` |
 | `save_game` | 和 `load_game` 一样的 `saves`，多一个 `used`，总留一排空的 | `name_save`、`keep_save`、`drop_save`、`done` |
-| `battle` | `health`、`horse_health`、`rides`、`shoots`、`ammo`、`has_shield`、`shield`、`name`。脚本的 `show_hud` 能让它不出现 | |
+| `battle` | `health`、`horse_health`、`rides`、`shoots`、`ammo`、`has_shield`、`shield`、`crosshair`、`name`。脚本的 `show_hud` 能让它不出现 | |
+| `question` | `question`；脚本想打开网页时 `is_address` 是 1，`address` 是网址；还有 `yes`、`no` | `say_yes`、`say_no` |
 | `messages` | `messages`，每行有 `text`、`colour` 和过了几秒 `age` | |
 | `loading` | `share`、`said`、`hint`、`hint_number`，以及 `background`：模组在 `meshes.txt` 里用 `loading_background` 登记的图 | |
 

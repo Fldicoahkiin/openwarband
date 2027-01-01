@@ -20,7 +20,7 @@ pub type Data = BTreeMap<String, Datum>;
 
 /// What the screens of the engine look like in the original. An author can take these files as a start. The later ones
 /// lie over the others.
-pub const ORIGINAL: [(&str, &str); 13] = [
+pub const ORIGINAL: [(&str, &str); 14] = [
     ("battle", include_str!("../original/battle.lua")),
     ("load_game", include_str!("../original/load_game.lua")),
     ("main_menu", include_str!("../original/main_menu.lua")),
@@ -31,6 +31,7 @@ pub const ORIGINAL: [(&str, &str); 13] = [
     ("notes", include_str!("../original/notes.lua")),
     ("escape", include_str!("../original/escape.lua")),
     ("save_game", include_str!("../original/save_game.lua")),
+    ("question", include_str!("../original/question.lua")),
     ("options", include_str!("../original/options.lua")),
     ("messages", include_str!("../original/messages.lua")),
     ("loading", include_str!("../original/loading.lua")),

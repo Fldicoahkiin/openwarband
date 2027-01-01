@@ -1,14 +1,15 @@
 //! Writes the tables of `docs/compatibility.md` in both languages: which operations of modules the engine has.
 //!
 //! ```text
-//! cargo run --release -p openwarband-script --example coverage -- Native <folder> Pendor <folder>
+//! cargo run --release -p openwarband-play --example coverage -- Native <folder> Pendor <folder>
 //! ```
 //!
 //! `OPENWARBAND_LACKING` may name a file for all operations that are lacking, each with how often it stands in
 //! the modules, in their order.
 
 use openwarband_module::{Value, names, read};
-use openwarband_script::{Machine, is_of_menus, is_of_missions, operation};
+use openwarband_play::{KEPT, SHOWN};
+use openwarband_script::{Machine, operation};
 use openwarband_words::{Language, say};
 use std::{
     cmp::Reverse,
@@ -50,13 +51,6 @@ fn operations(folder: &Path) -> BTreeMap<u32, usize> {
     found
 }
 
-/// Screens and missions are kept, but the game does not show them yet.
-fn waits(operation: &str) -> bool {
-    ["overlay", "presentation"].iter().any(|word| operation.contains(word))
-        || is_of_missions(operation)
-        || is_of_menus(operation)
-}
-
 fn line(title: &str, folder: &Path) -> Line {
     let machine = Machine::open(folder).unwrap_or_else(|problem| panic!("{problem}"));
     let found = operations(folder);
@@ -66,7 +60,10 @@ fn line(title: &str, folder: &Path) -> Line {
         title: title.to_owned(),
         kinds: found.len(),
         told: (found.keys())
-            .filter(|code| machine.tells(**code) || machine.can(**code) && waits(name(**code)))
+            .filter(|code| {
+                let name = name(**code);
+                machine.tells(**code) && !SHOWN.contains(&name) || KEPT.contains(&name)
+            })
             .count(),
         lacking: lacking.map(|(code, count)| (name(*code), *count)).collect(),
     }
@@ -96,6 +93,14 @@ fn lacking(lines: &[Line], language: Language) -> String {
         })
         .collect();
     all.sort();
+    if all.is_empty() {
+        return say!(
+            "No operation that these modules use is missing.\n",
+            "这些模组用到的操作都有了。\n"
+        )
+        .pick(language)
+        .to_owned();
+    }
     let names: Vec<_> = all.iter().take(NAMED).map(|(_, name)| format!("`{name}`")).collect();
     let names = names.join(say!(", ", "、").pick(language));
     let text = say!(

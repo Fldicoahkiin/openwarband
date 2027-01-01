@@ -1,6 +1,7 @@
 -- What lies over a scene. The engine gives `health` and `horse_health` from 0 to 1, `rides`, `shoots`, which is 1 with a
 -- bow, a crossbow, a gun or something to throw in the hand, `ammo` and `is_loaded`, `has_shield` and `shield`, which is
--- one of 20, 40, 60, 80 and 100, and `name`: who or what is before the player, if he can talk to it or use it.
+-- one of 20, 40, 60, 80 and 100, `crosshair`, which is 1 unless a script or the server has taken it away, and `name`: who
+-- or what is before the player, if he can talk to it or use it.
 --
 -- The numbers `{game_ui_…}` are those of `game_variables.txt`.
 return {
@@ -31,7 +32,7 @@ return {
 				at = { "({game_ui_ammo_status_position_x} or 0.135) * 1000 + 17", "({game_ui_ammo_status_position_y} or 0.11) * 1000 - 22" } } } },
 
 	-- The three pieces make a ring.
-	{ "box", when = { shoots = 1 }, at = { 500, 375 },
+	{ "box", when = { shoots = 1, crosshair = 1 }, at = { 500, 375 },
 		{ "picture", mesh = "crosshair_left", scale = 0.7 },
 		{ "picture", mesh = "crosshair_right", scale = 0.7 },
 		{ "picture", mesh = "crosshair_up", scale = 0.7 } },

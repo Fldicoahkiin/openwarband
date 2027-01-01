@@ -6,8 +6,9 @@ mod small;
 #[allow(dead_code)]
 mod support;
 
-use openwarband_play::{Host, Language, Module, Options, Play, Recording, World};
+use openwarband_play::{Errand, Host, Language, Module, Options, Pictured, Play, Recording, World};
 use openwarband_screens::{Blending, Datum, Font, Shape, ShapeCorner, Shelf};
+use openwarband_script::Handed;
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
 use support::{Folder, key, steps};
@@ -531,4 +532,66 @@ fn an_agent_does_not_leave_the_game_for_the_player() {
     }
     module.press_on_screen("done", 1, None).unwrap();
     assert!(module.reading().is_none_or(|read| read.name != "escape"));
+}
+
+/// Runs operations of a script by name, outside of any script.
+fn call(play: &mut Play, operation: &str, values: &[Handed]) {
+    let mut world = play.plugins.world_mut();
+    let machine = &mut world.module.as_mut().unwrap().machine;
+    machine.call(operation, values).unwrap_or_else(|why| panic!("{operation}: {why}"));
+}
+
+#[test]
+fn a_page_is_opened_only_if_the_player_says_yes() {
+    let folder = Folder::new("screens-question");
+    folder.write("modules/Small/screens/question.lua", &presses("", &["say_yes", "say_no"]));
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    let errands = |play: &Play| play.plugins.world_mut().module.as_mut().unwrap().take_errands();
+    let asks = |play: &mut Play, address: &str| {
+        call(play, "shell_open_url", &[Handed::Text(address.to_owned())]);
+        steps(play, 2);
+    };
+    let page = "https://example.com/page one";
+    asks(&mut play, page);
+    assert!(errands(&play).is_empty());
+    click(&mut play, press(1));
+    assert!(errands(&play).is_empty());
+    // He has said no to that one. Another one is asked about.
+    asks(&mut play, page);
+    asks(&mut play, "https://example.org");
+    click(&mut play, press(0));
+    assert_eq!(errands(&play), [Errand::Address("https://example.org".into())]);
+    // Escape is no yes.
+    asks(&mut play, "https://example.net");
+    tap(&mut play, "escape");
+    click(&mut play, press(0));
+    assert!(errands(&play).is_empty());
+}
+
+#[test]
+fn a_picture_of_the_screen_goes_beside_the_saved_games() {
+    let folder = Folder::new("screens-pictures");
+    let mut play = game(&folder);
+    let name = |name: &str| [Handed::Number(0), Handed::Text(name.to_owned())];
+    call(&mut play, "make_screenshot", &name("the field"));
+    steps(&mut play, 1);
+    let errands = play.plugins.world_mut().module.as_mut().unwrap().take_errands();
+    let wanted = folder.0.join("screenshots/the field.bmp");
+    assert_eq!(errands, [Errand::Picture(wanted, Pictured::Bmp)]);
+}
+
+#[test]
+fn everything_that_is_said_to_be_shown_is_something_that_scripts_tell() {
+    let folder = Folder::new("screens-shown");
+    let play = game(&folder);
+    let world = play.plugins.world();
+    let machine = &world.module.as_ref().unwrap().machine;
+    let code = |name: &str| openwarband_script::named(name).unwrap().code;
+    for name in openwarband_play::SHOWN {
+        assert!(machine.tells(code(name)), "{name}");
+    }
+    for name in openwarband_play::KEPT {
+        assert!(machine.can(code(name)) && !machine.tells(code(name)), "{name}");
+    }
 }

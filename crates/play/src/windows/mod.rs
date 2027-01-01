@@ -5,6 +5,7 @@
 mod character;
 mod escape;
 mod notes;
+mod question;
 
 use crate::Module;
 use character::Character;
@@ -12,9 +13,10 @@ use escape::{Escape, Save};
 use notes::Notes;
 use openwarband_screens::{Data, Datum, Press};
 use openwarband_script::Handed;
+use question::Question;
 
 /// The names of their files, which are the names of the buttons that open them as well.
-const NAMES: [&str; 4] = ["character", "notes", "escape", "save_game"];
+const NAMES: [&str; 5] = ["character", "notes", "escape", "save_game", "question"];
 
 /// What their buttons do, besides opening them.
 pub(crate) const PRESSES: &[&str] = &[
@@ -36,6 +38,8 @@ pub(crate) const PRESSES: &[&str] = &[
     "reset",
     "next_hero",
     "previous_hero",
+    "say_yes",
+    "say_no",
 ];
 
 /// Operations with which scripts open them.
@@ -55,6 +59,8 @@ const VIEWED: i64 = 1;
 
 /// The number of the key that closes them, as scripts have it.
 const ESCAPE: i64 = 0x01;
+/// The one that says yes to a question.
+const ENTER: i64 = 0x1c;
 
 pub(crate) fn is_asked_for(operation: &str) -> bool {
     ASKS.contains(&operation)
@@ -83,6 +89,7 @@ enum Window {
     Save(Save),
     /// The same as behind the main menu.
     Options,
+    Question(Question),
 }
 
 /// Whether a window stays open.
@@ -100,6 +107,7 @@ impl Window {
             Self::Escape => "escape",
             Self::Save(_) => "save_game",
             Self::Options => "options",
+            Self::Question(_) => "question",
         }
     }
 
@@ -110,6 +118,7 @@ impl Window {
             Self::Escape => Escape::data(module),
             Self::Save(own) => own.data(module),
             Self::Options => Data::new(),
+            Self::Question(own) => own.data(module),
         }
     }
 
@@ -120,6 +129,7 @@ impl Window {
             Self::Notes(own) => own.press(module, press),
             Self::Escape => Escape::press(module, press),
             Self::Save(own) => own.press(module, press),
+            Self::Question(own) => own.press(module, press),
             Self::Options => {
                 matches!(press.name.as_str(), "done" | "close").then_some(Then::Closes)
             }
@@ -229,8 +239,16 @@ impl Module {
     /// Does what the keys say that the player has pressed.
     pub(crate) fn hear_windows(&mut self) {
         if self.has_window() {
-            if self.machine.keys.clicked.contains(&ESCAPE) {
-                self.press_window(&Press { name: "close".to_owned(), line: None, value: 0.0 });
+            let clicked = |key: i64| self.machine.keys.clicked.contains(&key);
+            let asks =
+                matches!(self.windows.open.last(), Some(Open { window: Window::Question(_), .. }));
+            let name = match (clicked(ESCAPE), asks && clicked(ENTER)) {
+                (true, _) => Some("close"),
+                (false, true) => Some("say_yes"),
+                _ => None,
+            };
+            if let Some(name) = name {
+                self.press_window(&Press { name: name.to_owned(), line: None, value: 0.0 });
             }
         } else if self.on_map() {
             if self.machine.keys.clicked.contains(&ESCAPE) && self.is_free() {
@@ -241,6 +259,17 @@ impl Module {
             }
             let pressed = KEYS.iter().find(|(key, _)| self.machine.keys.clicks(*key));
             pressed.into_iter().for_each(|(_, name)| _ = self.open_by_name(name));
+        }
+    }
+
+    /// Asks the player what a script wants to know of him, one question after the other.
+    pub(crate) fn ask_player(&mut self) {
+        // Without anything that shows it, nobody could answer.
+        if self.shelf.is_none() || self.has_window() {
+            return;
+        }
+        if let Some(question) = Question::next(self) {
+            self.open_window(Window::Question(question), false);
         }
     }
 

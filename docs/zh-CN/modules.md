@@ -30,6 +30,10 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。模组没有写的，用 1.174 程序自己的默认值；它和 Native 写的不一定相同，例如 `time_multiplier` 是 0.15，Native 写 0.25。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
+- `shell_open_url` 先问玩家，同意后才在浏览器里打开网址。玩家拒绝过的网址不再问，拒绝三次以后都不再问。只能打开 `http://`、`https://`、`ftp://` 和 `ts3server://`。
+- `make_screenshot` 写进存档旁边的 `screenshots` 文件夹，文件名取第二个参数。JPG 改存为 PNG。
+- `send_message_to_url` 这一类操作不发送任何内容，脚本收到的是请求失败的回答：`s0` 是 `ERROR`，或执行脚本为失败指定的那一个。`play_bink_file` 不放影片。
+- `execute_server_console_command` 执行改变服务器上游戏的命令。管理员、请玩家离开和关闭服务器的命令只由开服的人使用。
 - `str_store_module_setting` 读 `module_config.ini` 里某一节的设置，模组可以把自己的设置写在那里。
 - 菜单、对话和 [presentation](screens.md) 的样子和原版一样。打开其中一个时鼠标是自由的，Esc 交给脚本。AI 用 `module` 做选择。
 - 主菜单的“自定义战斗”和原版一样，执行 `game_quick_start`，再打开模组的第三个 presentation。它改动的东西在开始战役时还原。

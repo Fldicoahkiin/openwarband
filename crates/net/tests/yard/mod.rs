@@ -45,7 +45,7 @@ fn module(name: &str) -> (PathBuf, Vec<String>) {
         .script("floods", "try_for_range :n 0 5000\nmultiplayer_send_int_to_server 1 0\ntry_end")
         .script("next", "start_multiplayer_mission 0 2 1")
         .script("goes_on", "start_multiplayer_mission 0 0 0")
-        .script("game_get_console_command", "store_script_param $command 1\nstore_script_param $value 2\nstr_store_string s0 \"noted\"")
+        .script("game_get_console_command", "store_script_param $command 1\nstore_script_param $value 2\ntry_begin\neq $command 20\nexecute_server_console_command s5 \"set_valid_vote_ratio 1\"\ntry_end\nstr_store_string s0 \"noted\"")
         .script("counts", "multiplayer_get_my_player $me\nplayer_get_kill_count $kills 1\nget_player_agent_no $agent")
         .file("item_kinds1.txt", |_| ITEMS.into())
         .file("scenes.txt", |_| {

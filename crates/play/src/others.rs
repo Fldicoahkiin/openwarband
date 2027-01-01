@@ -59,6 +59,7 @@ impl House {
         let address = address.unwrap_or((Ipv4Addr::UNSPECIFIED, PORT).into());
         let socket = Socket::open(address).map_err(|error| closed(address, &error))?;
         machine.host(player);
+        machine.console = Some(openwarband_net::for_scripts);
         machine.quick_start();
         Ok(Self {
             server: Server::open(Instant::now(), keeps, edition, machine)?,

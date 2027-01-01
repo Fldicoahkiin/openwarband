@@ -249,6 +249,28 @@ fn the_console_begins_a_game_and_scenes_follow_each_other() {
 }
 
 #[test]
+fn a_script_gets_the_answer_of_the_console_but_does_not_lead_the_server() {
+    let mut game = Game::new("script-console", Default::default());
+    game.house.console = Some(openwarband_net::for_scripts);
+    let mut says = |line: &str| {
+        let values =
+            [openwarband_script::Handed::Number(7), openwarband_script::Handed::Text(line.into())];
+        game.house.call("execute_server_console_command", &values).unwrap();
+        game.house.state.strings[7].clone()
+    };
+    assert_eq!(says("set_combat_speed 3"), "combat_speed is 3");
+    assert_eq!(says("get_combat_speed"), "combat_speed is 3");
+    assert_eq!(says("set_respawn_period 7"), "noted");
+    assert!(says("set_combat_speed fast").contains("not a number"));
+    // Whoever runs the server says who leads it, who goes and when it ends.
+    for line in ["add_admin 1", "ban_player 1", "quit", "say hello", "set_port 1"] {
+        assert!(!["done", ""].contains(&says(line).as_str()), "{line}");
+    }
+    // A command that asks for itself comes to an end.
+    assert!(says("set_valid_vote_ratio 1").len() < 100);
+}
+
+#[test]
 fn a_server_knows_its_guests_again_after_it_has_ended() {
     let folder = std::env::temp_dir().join(format!("openwarband-server-{}", std::process::id()));
     let (ada, bo) = (Key::new().unwrap(), Key::new().unwrap());

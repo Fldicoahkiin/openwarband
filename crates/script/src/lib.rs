@@ -179,27 +179,6 @@ const OPERATIONS: [&[(&str, machine::Does)]; 41] = [
     world::OPERATIONS,
 ];
 
-/// Whether an operation belongs to menus, talks and what else the player has in front of him.
-pub fn is_of_menus(name: &str) -> bool {
-    let all = [menus::OPERATIONS, shown::OPERATIONS, talks::OPERATIONS];
-    all.into_iter().flatten().any(|(own, _)| *own == name)
-}
-
-/// Whether an operation belongs to a battle or a visit, so that it does something only while one goes on.
-pub fn is_of_missions(name: &str) -> bool {
-    let all = [
-        agents::OPERATIONS,
-        agents::FACTORS.as_flattened(),
-        armies::OPERATIONS,
-        props::OPERATIONS,
-        ground::OPERATIONS,
-        sight::OPERATIONS,
-        teams::OPERATIONS,
-    ];
-    matches!(name, "try_for_agents" | "try_for_prop_instances")
-        || all.into_iter().flatten().any(|(own, _)| *own == name)
-}
-
 /// Loops over things that the engine has. The functions give the thing behind the last one, or the first one.
 /// Whatever they pick from, such as people near a place, they read from the values of the loop. The flag says
 /// whether the first of these values is the variable for the number of the thing.
