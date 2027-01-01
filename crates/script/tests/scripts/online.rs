@@ -136,14 +136,17 @@ fn a_player_spawns_with_what_he_has_chosen() {
     mission.set_entry(5, Entry { frame, generated: false });
     machine.mission = Some(Box::new(mission));
     call(&mut machine, "chooses");
-    // The sword and the shield, no helmet although the troop has one, and the horse as an agent of its own.
+    // He has chosen nothing for the next time.
     assert_eq!(
         answers(&machine, &global, ["$before", "$shield", "$helmet", "$team", "$told"]),
-        [2, 2, -1, 1, 0]
+        [2, -1, -1, 1, 0]
     );
     let agent = global(&machine, "$agent") as usize;
     let mission = machine.mission.as_ref().unwrap();
     assert_eq!((mission.player, mission.agents.bodies[agent].at), (Some(agent), frame.at));
+    // The sword and the shield, no helmet although the troop has one, and the horse as an agent of its own.
+    let has = mission.agents.gear[agent].items.map(|item| item.map(|item| item.kind));
+    assert_eq!((&has[..2], has[4]), (&[Some(0), Some(2)][..], None));
     assert!(mission.agents.riding[agent].horse.is_some());
     call(&mut machine, "again");
     assert_eq!(

@@ -1014,12 +1014,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let (Some(number), Some(place)) = (m.known_player(v, 1), place(m.get(v, 2))) else {
             return true;
         };
-        // Whoever is not in the scene has what he will come with.
-        let item = match (m.gear_of(number), m.online.player(number)) {
-            (Some(items), _) => items[place].map(|item| item.kind.into()),
-            (None, Some(player)) => player.spawn_items[place],
-            (None, None) => None,
-        };
+        // What he has chosen for the next time. Once he has come in, there is nothing any more.
+        let item = m.online.player(number).and_then(|player| player.spawn_items[place]);
         m.put(v, 0, item.unwrap_or(-1));
         true
     }),
