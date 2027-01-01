@@ -346,13 +346,13 @@ mod tests {
         assert_eq!(cloth.at(Vec2::NAN), [1.0; 4]);
     }
 
-    /// `OPENWARBAND_MODULES` names the modules, with commas between them, and `OPENWARBAND_OUT` a folder for one
+    /// `OPENWARBAND_ITEMS` names the modules, with commas between them, and `OPENWARBAND_OUT` a folder for one
     /// picture with all items of each.
     #[test]
     #[ignore = "needs OPENWARBAND_GAME"]
     fn every_item_of_the_game_has_a_picture_in_time() {
         let game = std::env::var_os("OPENWARBAND_GAME").expect("names the folder of the game");
-        let modules = std::env::var("OPENWARBAND_MODULES").unwrap_or_else(|_| "Native".into());
+        let modules = std::env::var("OPENWARBAND_ITEMS").unwrap_or_else(|_| "Native".into());
         for module in modules.split(',') {
             let library = Library::open(std::path::Path::new(&game), module).unwrap();
             let (mut all, mut empty) = (vec![], vec![]);

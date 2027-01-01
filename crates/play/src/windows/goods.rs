@@ -24,9 +24,8 @@ const ACCURACY: i64 = 0xdeafed;
 const ENOUGH: i64 = 0x61f341;
 const UNFIT: i64 = 0xf26100;
 
-/// `itp_food` and `itp_consumable` in `header_items.py`.
+/// `itp_food` in `header_items.py`.
 const FOOD: i64 = 0x8_0000;
-const CONSUMABLE: i64 = 0x200_0000;
 
 /// `itp_type_` in `header_items.py`.
 mod kind {
@@ -492,7 +491,7 @@ fn numbers_of(module: &Module, item: &Item, own: &Numbers) -> Vec<(String, i64)>
     // Arrows, things to throw, and portions of food. The game has no words for how many there are.
     let is_used_up =
         matches!(item.kind(), kind::ARROWS | kind::BOLTS | kind::BULLETS | kind::THROWN)
-            || item.flags & (FOOD | CONSUMABLE) != 0;
+            || item.flags & FOOD != 0;
     if own.whole > 0 && is_used_up {
         lines.push((format!("{} / {}", own.left, own.whole), WHITE));
     }
