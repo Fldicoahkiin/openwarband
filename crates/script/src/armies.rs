@@ -184,6 +184,8 @@ pub(crate) struct Armies {
     defends: bool,
     /// The player has come in.
     has_player: bool,
+    /// The other heroes who have. Nobody comes twice, although he lives there and is in a party as well.
+    heroes: BTreeSet<i64>,
     /// The records of the mission, as scripts have changed them, and what becomes of each.
     records: Rc<[Record]>,
     lines: Vec<Line>,
@@ -473,6 +475,9 @@ impl Machine {
                     party: next.party,
                     group: next.group,
                 };
+                if self.state.campaign.troop(next.troop).is_some_and(|troop| troop.is_hero()) {
+                    self.armies.heroes.insert(next.troop);
+                }
                 let own = &mut self.armies.lines[line];
                 (own.waits, own.came, has_come) = (own.waits - 1, own.came + 1, true);
                 self.look(COSTS);
@@ -529,9 +534,16 @@ impl Machine {
                     self.armies.lines[line].is_exhausted = true;
                     return None;
                 }
-                let next = match enters && !self.armies.has_player {
+                let armies = &mut self.armies;
+                let next = match enters && !armies.has_player {
                     true => Some(player),
-                    false => self.armies.lines[line].residents.pop(),
+                    false => {
+                        let mut others = armies.lines[line].residents.drain(..).rev();
+                        let next = others.find(|troop| !armies.heroes.contains(troop));
+                        let left: Vec<i64> = others.rev().collect();
+                        armies.lines[line].residents = left;
+                        next
+                    }
                 };
                 self.armies.lines[line].is_exhausted = next.is_none();
                 next.map(|troop| of_nobody(troop, None))
@@ -577,7 +589,9 @@ impl Machine {
             Some(own) => own,
             None => self.state.random_between(0, side.len() as i64) as usize,
         };
-        let can_come = |own: &Fit| own.left > 0 && !own.is_left_out(record);
+        let heroes = &self.armies.heroes;
+        let can_come =
+            |own: &Fit| own.left > 0 && !own.is_left_out(record) && !heroes.contains(&own.troop);
         let parties = side.iter().filter(|party| source != Source::Player || is_own(party));
         let all: Vec<&Fit> =
             parties.flat_map(|own| &own.stacks).filter(|own| can_come(own)).collect();

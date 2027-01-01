@@ -13,6 +13,8 @@ OpenWarband 照原版的规则重新写成，贡献代码的人要说得清每�
 | `team_get_hold_fire_order`、`team_get_movement_order`、`team_get_riding_order`、`team_get_weapon_usage_order`（1784–1787） | 大于 8 的兵团编号（例如 `grc_everyone`）读 0 号兵团的命令。WSE2 读 8 号兵团，那里通常没有人。 |
 | `team_get_gap_distance`（1828） | 给出间隔的档次，1 到 6，开始时是 4。WSE2 给出最后一名士兵站在第几排。 |
 
+玩家部队吃饭和挨饿也照原版，WSE2 没有饥饿，也没有食物栏位。因此饥饿超过 0.5 时，士兵上场的生命只有上限的（1.5 − 饥饿）倍。`module.ini` 里写了 `disable_food_slot = 1` 的模组（例如 Native）看不出区别。
+
 <a id="sources"></a>
 ## 规则从哪里取
 

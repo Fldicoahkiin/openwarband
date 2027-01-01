@@ -652,3 +652,21 @@ fn a_script_that_asks_about_long_queues_again_and_again_is_stopped() {
         assert!(wanted.contains(&global(&machine, asked)), "{name}: {}", global(&machine, asked));
     }
 }
+
+#[test]
+fn a_hero_comes_only_once_although_several_records_could_bring_him() {
+    // He is a visitor, lives at point 2 with a soldier and another hero, and is in the party of the player.
+    let module = Module::default().script(
+        "go",
+        "modify_visitors_at_site 0\nset_visitor 0 trp_1\nadd_troop_to_site trp_1 0 2\nadd_troop_to_site trp_2 0 2",
+    );
+    let (mut machine, _) =
+        war("once", module, &["1 8208 0 16 1", "2 4100 0 0 9", "3 33558528 0 16 9"]);
+    machine.state.campaign.shown.met.party = -1;
+    machine.state.campaign.parties[0].members = members(&[(0, 1), (1, 1), (3, 2)]);
+    let go = machine.program().named("go").unwrap();
+    machine.run(go, &[]);
+    machine.begin_mission(rules(), &stage()).unwrap();
+    until_all_are_there(&mut machine);
+    assert_eq!(there(&machine), [(-1, 1, 1), (-1, 2, 1), (0, 0, 1), (0, 3, 2)]);
+}

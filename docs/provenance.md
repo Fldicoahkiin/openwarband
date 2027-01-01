@@ -13,6 +13,8 @@ OpenWarband is written anew from the rules of the original, and whoever contribu
 | `team_get_hold_fire_order`, `team_get_movement_order`, `team_get_riding_order`, `team_get_weapon_usage_order` (1784–1787) | A division above 8, such as `grc_everyone`, asks for division 0. WSE2 asks for division 8, which mostly has nobody in it. |
 | `team_get_gap_distance` (1828) | Gives the gap in steps from 1 to 6, which is 4 at the beginning. WSE2 gives the rank of the last soldier. |
 
+The party of the player eats as in the original as well, and WSE2 knows neither hunger nor a place for food. So soldiers come into a battle weaker when the hunger is above 0.5: with 1.5 minus the hunger of their health. Modules with `disable_food_slot = 1` in `module.ini`, such as Native, see no difference.
+
 <a id="sources"></a>
 ## Where rules come from
 
