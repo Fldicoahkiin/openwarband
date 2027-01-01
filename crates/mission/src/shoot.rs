@@ -570,8 +570,7 @@ impl Mission {
     }
 
     /// The angle above the horizon at which a shot has to begin to hit something so far away and so much higher.
-    /// Nothing if it does not get there. It is looked for from where he looks already, which is mostly right when
-    /// he has aimed in the step before.
+    /// Nothing if it does not get there.
     pub(crate) fn aims(&self, id: AgentId, far: f32, higher: f32) -> Option<(f32, f32)> {
         let speed = self.shot_speed(id);
         let friction = self.shooting.friction;
@@ -587,8 +586,7 @@ impl Mission {
             }
             (at.x >= far).then_some((at.y, time))
         };
-        let looks = self.agents.controls[id].look.y;
-        let mut angle = if looks == 0.0 { higher.atan2(far.max(0.1)) } else { looks.min(0.8) };
+        let mut angle = higher.atan2(far.max(0.1));
         for _ in 0..6 {
             let (rise, time) = flight(angle)?;
             let off = higher - rise;
