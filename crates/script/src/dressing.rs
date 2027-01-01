@@ -208,11 +208,11 @@ impl Machine {
     }
 
     /// Says something to the player in the words of the game.
-    fn say_in_words(&mut self, name: &str, usual: &str) {
+    fn say_in_words(&mut self, (name, usual): (&str, &str), color: u32) {
         let text = self.words.text(name).unwrap_or(usual).to_owned();
         let bytes = text.len();
         if self.state.show_messages {
-            self.tell(Event::Message { text, color: None, logged: false }, bytes);
+            self.tell(Event::Message { text, color: Some(color), logged: false }, bytes);
         }
     }
 
@@ -246,8 +246,8 @@ impl Machine {
             }
         }
         match is_weak {
-            true => self.say_in_words("ui_horse_fell_dead", "Horse fell dead..."),
-            false => self.say_in_words("ui_horse_crippled", "Horse crippled..."),
+            true => self.say_in_words(("ui_horse_fell_dead", "Horse fell dead..."), 0xdd_6655),
+            false => self.say_in_words(("ui_horse_crippled", "Horse crippled..."), 0xee_bbbb),
         }
     }
 
@@ -259,11 +259,12 @@ impl Machine {
         if !is_his || !self.is_campaign() || self.state.dice() >= SUFFERS {
             return;
         }
-        match shield.modifier {
-            CRACKED => self.say_in_words("ui_shield_broken", "Shield broken."),
-            BATTERED => self.say_in_words("ui_shield_cracked", "Shield cracked."),
-            _ => self.say_in_words("ui_shield_deformed", "Shield deformed."),
-        }
+        let words = match shield.modifier {
+            CRACKED => ("ui_shield_broken", "Shield broken."),
+            BATTERED => ("ui_shield_cracked", "Shield cracked."),
+            _ => ("ui_shield_deformed", "Shield deformed."),
+        };
+        self.say_in_words(words, 0xdd_bbbb);
     }
 
     /// The record by which somebody has come in.

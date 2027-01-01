@@ -437,7 +437,7 @@ fn suffers(
     machine: &mut Machine,
     (at, thing): (usize, Thing),
     does: impl Fn(&mut Machine),
-) -> Vec<(Option<i64>, Option<String>)> {
+) -> Vec<(Option<i64>, Option<(String, u32)>)> {
     let mut all = vec![];
     for seed in 1..=400u64 {
         put(machine, PLAYER, at, Some(thing.item));
@@ -448,7 +448,7 @@ fn suffers(
         assert!(machine.go_on(&Level) && machine.go_on(&Level));
         end(machine);
         let mut heard = machine.take_events().into_iter().filter_map(|event| match event {
-            Event::Message { text, .. } => Some(text),
+            Event::Message { text, color, .. } => Some((text, color?)),
             _ => None,
         });
         let heard = heard.next_back();
@@ -480,15 +480,16 @@ fn a_horse_that_dies_under_the_player_may_be_lame_or_lost() {
             assert!(changed.windows(2).all(|own| own[0] == own[1]), "{name}: {changed:?}");
             changed.first().map(|own| (*own).clone())
         };
-    let told = |has: Option<i64>, text: &str| Some((has, Some(text.to_owned())));
-    let lame = told(Some(LAME), "Horse crippled...");
+    let told =
+        |has: Option<i64>, text: &str, color: u32| Some((has, Some((text.to_owned(), color))));
+    let lame = told(Some(LAME), "Horse crippled...", 0xee_bbbb);
     assert_eq!(happens("horse-lame", BATTLE | SYNCH, HORSE, 0, &dies), lame);
     assert_eq!(happens("horse-lame-here", BATTLE, HORSE, 0, &dies), lame);
-    let lost = told(None, "Horse fell dead...");
+    let lost = told(None, "Horse fell dead...", 0xdd_6655);
     assert_eq!(happens("horse-lost", BATTLE | SYNCH, HORSE, LAME, &dies), lost);
     assert_eq!(happens("horse-weak", BATTLE | SYNCH, HORSE, SWAYBACKED, &dies), lost);
     // Nothing is kept there, so that it is only said.
-    let said = told(Some(LAME), "Horse fell dead...");
+    let said = told(Some(LAME), "Horse fell dead...", 0xdd_6655);
     assert_eq!(happens("horse-said", BATTLE, HORSE, LAME, &dies), said);
     assert_eq!(happens("horse-unique", BATTLE | SYNCH, PRIZE_HORSE, 0, &dies), None);
     assert_eq!(happens("horse-street", SYNCH, HORSE, 0, &dies), None);
@@ -521,9 +522,12 @@ fn the_player_may_hear_what_became_of_his_shield_and_has_it_again() {
             assert!(mission.agents.gear[0].items[1].is_none());
         });
         assert!(all.iter().all(|(has, _)| *has == Some(modifier)));
-        let heard: Vec<_> = all.iter().filter_map(|(_, heard)| heard.as_deref()).collect();
+        let heard: Vec<_> = all.iter().filter_map(|(_, heard)| heard.as_ref()).collect();
         assert!((0.14..0.26).contains(&(heard.len() as f64 / all.len() as f64)), "{}", heard.len());
-        assert!(heard.iter().all(|heard| *heard == text), "{modifier}: {heard:?}");
+        assert!(
+            heard.iter().all(|heard| (heard.0.as_str(), heard.1) == (text, 0xdd_bbbb)),
+            "{modifier}: {heard:?}"
+        );
     }
 }
 
