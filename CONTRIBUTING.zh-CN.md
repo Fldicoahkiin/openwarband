@@ -54,9 +54,19 @@ cargo test -- --include-ignored
 | `OPENWARBAND_GAME` | 你的游戏文件夹 |
 | `OPENWARBAND_REFERENCE` | 从你自己的游戏里量出的数据，放什么、什么格式写在 `crates/cli/tests/scenes.rs` 开头 |
 | Python | 带 numpy 和 Pillow，用来算对照的画面 |
-| Vulkan 校验层 | 装 [Vulkan SDK](https://vulkan.lunarg.com/sdk/home)，或者把它复制过来，用 `VK_ADD_LAYER_PATH` 指向它的 `Bin` 文件夹 |
+| Vulkan 校验层 | 装 [Vulkan SDK](https://vulkan.lunarg.com/sdk/home)，或者把它复制过来，用 `VK_ADD_LAYER_PATH` 指向它的 `Bin` 文件夹。macOS 见[下面](#macos-layer) |
 
 **校验层没有载入时，Vulkan 的测试全部失败。** 以管理员身份运行的程序会忽略 `VK_ADD_LAYER_PATH`。
+
+<a id="macos-layer"></a>
+macOS 上用 Homebrew 装校验层，并在启动测试的那个 shell 里设好下面的变量。经 `/bin/sh` 运行的脚本会丢掉最后一个。
+
+```bash
+brew install molten-vk vulkan-loader vulkan-validationlayers
+export VK_LAYER_PATH=$(brew --prefix vulkan-validationlayers)/share/vulkan/explicit_layer.d
+export DYLD_LIBRARY_PATH=$(brew --prefix)/lib:$(brew --prefix vulkan-validationlayers)/lib
+cargo test -p openwarband-render -- --ignored
+```
 
 测试里的数值来自独立的程序或测量，不能来自引擎自己。
 

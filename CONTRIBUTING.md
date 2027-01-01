@@ -54,9 +54,19 @@ cargo test -- --include-ignored
 | `OPENWARBAND_GAME` | Your game folder |
 | `OPENWARBAND_REFERENCE` | Data measured in your own game. The top of `crates/cli/tests/scenes.rs` says what goes in and in which format |
 | Python | With numpy and Pillow, to compute the pictures that results are compared with |
-| Vulkan validation layer | Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or copy it and point `VK_ADD_LAYER_PATH` at its `Bin` folder |
+| Vulkan validation layer | Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or copy it and point `VK_ADD_LAYER_PATH` at its `Bin` folder. On macOS, see [below](#macos-layer) |
 
 **Without the validation layer, every Vulkan test fails.** Programs that run as administrator ignore `VK_ADD_LAYER_PATH`.
+
+<a id="macos-layer"></a>
+On macOS, install the layer with Homebrew and set these variables in the shell that starts the tests. A script that runs with `/bin/sh` loses the last one.
+
+```bash
+brew install molten-vk vulkan-loader vulkan-validationlayers
+export VK_LAYER_PATH=$(brew --prefix vulkan-validationlayers)/share/vulkan/explicit_layer.d
+export DYLD_LIBRARY_PATH=$(brew --prefix)/lib:$(brew --prefix vulkan-validationlayers)/lib
+cargo test -p openwarband-render -- --ignored
+```
 
 Numbers in tests come from an independent program or a measurement, never from the engine itself.
 
