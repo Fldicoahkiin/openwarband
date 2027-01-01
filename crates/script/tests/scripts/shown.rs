@@ -167,7 +167,7 @@ fn menus_lead_on_at_once_and_never_in_circles() {
 fn a_menu_opens_anew_when_a_scene_is_over() {
     let module = Module::default()
         .script("opens", "val_add $opened 1\nset_background_mesh 7\ninit_position pos1\nposition_set_x pos1 50\nset_game_menu_tableau_mesh 3 44 pos1")
-        .script("fight", "set_jump_mission 5\njump_to_scene 9\nset_passage_menu 1\nchange_screen_mission")
+        .script("fight", "jump_to_scene 9\nset_passage_menu 1\nchange_screen_mission")
         .script("fight_and_debrief", "jump_to_menu 1\nchange_screen_mission");
     let module = menus(
         module,
@@ -190,7 +190,7 @@ fn a_menu_opens_anew_when_a_scene_is_over() {
     assert_eq!(tableau.place.place, [0.5, 0.0, 0.0]);
     machine.choose(0);
     let next = machine.state.campaign.next;
-    assert_eq!((next.scene, next.mission, next.passages), (9, 5, Some(1)));
+    assert_eq!((next.scene, next.passages), (9, Some(1)));
     assert!(machine.waits_for_player() && machine.take_mission() && !machine.take_mission());
     machine.back();
     assert_eq!((menu(&machine).0, global(&machine, "$opened")), (0, 2));
@@ -347,7 +347,9 @@ fn a_talk_that_nobody_goes_on_with_ends() {
 
 #[test]
 fn scripts_make_menus_of_their_own() {
+    // The first script of a module stands for none.
     let module = Module::default()
+        .script("first", "assign $menu -1")
         .script("opens", "store_script_param $menu 1\nstore_script_param $value 2")
         .script("holds", "store_script_param :v 2\nneq :v 3")
         .script("chosen", "store_script_param $menu 1\nstore_script_param $chosen 2")
@@ -363,14 +365,14 @@ fn scripts_make_menus_of_their_own() {
     assert_eq!(global(&machine, "$chosen"), 4);
     call(&mut machine, "home");
     assert_eq!(menu(&machine), (0, "home", vec!["own", "more"]));
-    // They are part of a saved game.
+    // They stay until the module is closed, and not with a saved game.
     let file = machine.save();
     call(&mut machine, "clear");
     assert_eq!(menu(&machine), (0, "home", vec![]));
     assert_eq!(machine.mistakes().count(), 1);
     machine.load(&file).unwrap();
-    machine.choose(1);
-    assert_eq!((global(&machine, "$menu"), global(&machine, "$chosen")), (0, 9));
+    call(&mut machine, "home");
+    assert_eq!(menu(&machine), (0, "home", vec![]));
 }
 
 #[test]

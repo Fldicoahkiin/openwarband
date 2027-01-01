@@ -128,6 +128,8 @@ fields! {
     coarseness, set_coarseness: 5, 0, 2;
     /// No grass grows.
     bare, set_bare: 5, 2, 2;
+    /// Which other plants grow there than usual in such a country, or 0. Only WSE2 has them.
+    variant, set_variant: 5, 24, 7;
 }
 
 #[cfg(test)]

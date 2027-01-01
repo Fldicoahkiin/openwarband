@@ -12,7 +12,7 @@ use crate::{
 use openwarband_screens::{
     Act, Aim, Data, Datum, Flags, Happened, Kind, Part, Place, Press, Screen, Speech, Spot, What,
 };
-
+use openwarband_words::say;
 use std::collections::BTreeMap;
 
 /// Kinds of events of presentations, by the numbers of `header_triggers.py`.
@@ -78,6 +78,31 @@ impl Machine {
             change(part);
         }
         true
+    }
+
+    /// The part of the present screen that a value names. If there is none, that is written down.
+    fn known_part(&mut self, given: Given, at: usize) -> Option<&mut Part> {
+        let number = self.get(given, at);
+        if !self.screens.active().is_some_and(|screen| screen.has(number)) {
+            self.wrong(say!(
+                "there is no overlay {number} on this presentation",
+                "这个 presentation 上没有编号是 {number} 的 overlay"
+            ));
+        }
+        self.screens.active()?.part_mut(number)
+    }
+
+    /// Whether there is a presentation with the number that a value gives. Otherwise that is written down.
+    fn knows_presentation(&mut self, given: Given) -> bool {
+        let number = self.get(given, 0);
+        let is_there = usize::try_from(number).is_ok_and(|at| at < self.data().presentations.len());
+        if !is_there {
+            self.wrong(say!(
+                "there is no presentation {number}",
+                "没有编号是 {number} 的 presentation"
+            ));
+        }
+        is_there
     }
 
     /// Something of a screen that can grow too large.
@@ -245,7 +270,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("start_presentation", |m, v| ask(m, v)),
     ("start_background_presentation", |m, v| ask(m, v)),
     // WSE2 has added it. The screen lies over the window of a conversation.
-    ("start_conversation_presentation", |m, v| ask(m, v)),
+    ("start_conversation_presentation", |m, v| {
+        let is_known = m.knows_presentation(v);
+        !is_known || m.state.campaign.shown.talk.is_none() || ask(m, v)
+    }),
     ("presentation_set_duration", |m, v| {
         let hundredths = m.get(v, 0) as f64;
         let other = (v.count > 1).then(|| m.get(v, 1));
@@ -261,7 +289,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("is_presentation_active", |m, v| m.screens.is_open(m.get(v, 0))),
     ("presentation_activate", |m, v| {
         let presentation = m.get(v, 0);
-        m.screens.activate(presentation)
+        !m.knows_presentation(v) || m.screens.activate(presentation)
     }),
     ("create_text_overlay", |m, v| m.create_with_text(v, Kind::Text)),
     ("create_button_overlay", |m, v| m.create_with_text(v, Kind::Button)),
@@ -298,7 +326,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.grows(|screen| screen.add_item(number, &text))
     }),
     ("overlay_item_set_text", |m, v| {
-        let (number, item, text) = (m.get(v, 0), m.get(v, 1), m.text(v, 2));
+        let (number, item, text) = (m.get(v, 0), m.get(v, 1), m.known_text(v, 2));
+        let is_there = m.known_part(v, 0).is_some();
+        let Some(text) = text.filter(|_| is_there) else { return true };
         m.grows(|screen| screen.set_item(number, item, &text))
     }),
     ("overlay_set_tooltip", |m, v| {
@@ -340,10 +370,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.part(v, |part| part.value = value)
     }),
     ("overlay_get_val", |m, v| {
-        let number = m.get(v, 1);
-        let part = m.screens.active().and_then(|screen| screen.part(number));
-        let value = part.map_or(0, |part| part.value as i64);
-        m.put(v, 0, value);
+        let value = m.known_part(v, 1).map(|part| part.number().unwrap_or(-1));
+        value.into_iter().for_each(|value| m.put(v, 0, value));
         true
     }),
     ("overlay_set_boundaries", |m, v| {
@@ -373,22 +401,31 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("overlay_enable", |m, v| {
         let enabled = m.get(v, 1) != 0;
-        m.part(v, |part| part.enabled = enabled)
+        m.known_part(v, 0).into_iter().for_each(|part| part.enabled = enabled);
+        true
     }),
     ("overlay_button_set_type", |m, v| {
         let [stays, up] = [1, 2].map(|at| m.get(v, at) != 0);
-        m.part(v, |part| (part.stays_down, part.comes_up) = (stays, up))
+        if let Some(part) = m.known_part(v, 0).filter(|part| part.is_button()) {
+            (part.stays_down, part.comes_up) = (stays, up);
+        }
+        true
     }),
     ("overlay_get_scroll_pos", |m, v| {
-        let (number, across) = (m.get(v, 1), v.count > 2 && m.get(v, 2) != 0);
-        let part = m.screens.active().and_then(|screen| screen.part(number));
-        let [x, y] = part.map_or([0.0; 2], |part| part.scrolled);
-        m.put_real(v, 0, f64::from(if across { x } else { y } / UNITS))
+        let (across, units) = (m.get(v, 2) != 0, m.state.multiplier as f64);
+        let Some(part) = m.known_part(v, 1) else { return true };
+        // Nothing has a bar for going across.
+        let far = part.size.filter(|_| !across).map(|_| f64::from(part.scrolled[1] / UNITS));
+        m.put(v, 0, far.map_or(-1, |far| (far * units + 1e-4) as i64));
+        true
     }),
     ("overlay_set_scroll_pos", |m, v| {
-        let far = m.real(v, 1) as f32 * UNITS;
-        let across = v.count > 2 && m.get(v, 2) != 0;
-        m.part(v, |part| part.scrolled[usize::from(!across)] = far)
+        let (far, across) = (m.real(v, 1) as f32 * UNITS, m.get(v, 2) != 0);
+        // How far it goes at most is known when it is drawn.
+        if let Some(part) = m.known_part(v, 0).filter(|part| part.size.is_some() && !across) {
+            part.scrolled[1] = far.max(0.0);
+        }
+        true
     }),
     ("overlay_animate_to_color", |m, v| m.change(v, Aim::Color(color(m.get(v, 2))))),
     ("overlay_animate_to_alpha", |m, v| m.change(v, Aim::Alpha(alpha(m.get(v, 2))))),
@@ -417,9 +454,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("str_store_overlay_text", |m, v| {
-        let number = m.get(v, 1);
-        let part = m.screens.active().and_then(|screen| screen.part(number));
-        let text = part.map_or(String::new(), |part| part.text.clone());
+        let Some(text) = m.known_part(v, 1).map(|part| part.text.clone()) else { return true };
         m.spend(text.len());
         m.put_text(v, 0, text);
         true

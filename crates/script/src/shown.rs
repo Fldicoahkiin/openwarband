@@ -4,6 +4,7 @@
 use crate::{
     machine::{Does, Event, Given, Handed, Machine},
     menus::{MadeMenu, Menu, MenuKind},
+    state::Kind,
     tableaus::TableauKind,
     talks::{Asked, LineKind, Talk},
     triggers::Place,
@@ -86,7 +87,9 @@ pub struct Shown {
     pub met: Met,
     pub making: Making,
     pub(crate) coming: Coming,
-    /// Menus that scripts have made, and what they have added to those of the module.
+    /// Menus that scripts have made, and what they have added to those of the module. They last until the module is
+    /// closed, whatever campaign is played, and are in no saved game.
+    #[serde(skip)]
     pub(crate) made: BTreeMap<i64, MadeMenu>,
     /// What they take of the memory.
     #[serde(skip)]
@@ -255,7 +258,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("start_encounter", |m, v| {
-        m.state.campaign.shown.encounter(m.get(v, 0), false);
+        if m.has(Kind::Party, v, 0) {
+            m.bring_together(m.get(v, 1), m.get(v, 0));
+        }
         true
     }),
     ("leave_encounter", |m, _| {
@@ -275,7 +280,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("encountered_party_is_attacker", |m, _| m.state.campaign.shown.met.attacks),
-    ("entering_town", |m, v| m.state.campaign.shown.met.party == m.get(v, 0)),
+    ("entering_town", |m, v| m.enters(m.get(v, 0))),
     ("select_enemy", |m, v| {
         m.state.campaign.shown.met.enemy = m.get(v, 0);
         true

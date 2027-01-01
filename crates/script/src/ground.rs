@@ -74,8 +74,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.touches(from, to).is_none()
     }),
     ("cast_ray", |m, v| {
-        let ray = Frame::from(m.position(v, 2));
-        let far = if v.count > 3 { m.values(v).real(3) } else { FAR };
+        let Some([_, ray]) = m.known_positions(v, [1, 2]) else { return true };
+        let ray = Frame::from(ray);
+        let far = m.values(v).real(3);
+        let far = if far == 0.0 { FAR } else { far };
         let way = ray.axes.y_axis.normalize_or_zero() * far.clamp(-FAR, FAR);
         let touch = m.touches(ray.at, ray.at + way);
         let thing = touch.and_then(|touch| touch.thing);

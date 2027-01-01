@@ -4,8 +4,8 @@ use crate::{campaign::open, shown::call, support::Module};
 use openwarband_assets::Code;
 
 /// Three scenes, of which the second one has a ground that is made from a code.
-fn scenes() -> Module {
-    Module::default().file("scenes.txt", |_| {
+pub(crate) fn scenes(module: Module) -> Module {
+    module.file("scenes.txt", |_| {
         let scene = |name: &str| {
             format!("scn_{name} {name} 256 none none 0.0 0.0 100.0 100.0 -0.5 0x0000000030081763000589620000338e00004f2c00005cfb \n  0 \n  0 \n outer_terrain_plain \n")
         };
@@ -15,7 +15,7 @@ fn scenes() -> Module {
 
 #[test]
 fn scripts_change_what_a_scene_is_made_from() {
-    let module = scenes().script(
+    let module = scenes(Module::default()).script(
         "test",
         "set_fixed_point_multiplier 100\nscene_set_flags 1 257\nscene_set_water_level 1 250\nscene_set_bounds 1 -1000 -2000 3000 4050\nscene_set_outer_terrain 1 \"outer_terrain_desert_a\"\nscene_set_outer_terrain 2 \"0\"\nscene_set_terrain_seed 1 7\nscene_set_river_seed 1 8\nscene_set_flora_seed 1 9\nscene_set_deep_water 1 1\nscene_set_place_river 1 1\nscene_set_disable_grass 1 1\nscene_set_valley_size 1 10\nscene_set_hill_height 1 11\nscene_set_ruggedness 1 12\nscene_set_vegetation 1 500\nscene_set_size 1 300 5000\nscene_set_region_type 1 5\nscene_set_region_detail 1 3",
     );
@@ -30,7 +30,7 @@ fn scripts_change_what_a_scene_is_made_from() {
     assert_eq!([code.deep_water(), code.river(), code.bare()], [1, 1, 1]);
     // What is too large becomes the most that there is room for.
     let hills = [code.valley(), code.hill_height(), code.ruggedness(), code.vegetation()];
-    assert_eq!(hills, [10, 11, 12, 127]);
+    assert_eq!(hills, [10, 11, 12, 99]);
     assert_eq!([code.width(), code.length()], [300, 1023]);
     assert_eq!([code.region(), code.coarseness()], [5, 3]);
     // What nobody has changed is as in the file.
@@ -41,7 +41,8 @@ fn scripts_change_what_a_scene_is_made_from() {
 
 #[test]
 fn a_part_that_is_changed_leaves_the_others_and_a_scene_that_is_not_there_is_told() {
-    let module = scenes().script("test", "scene_set_hill_height 1 50\nscene_set_hill_height 9 50");
+    let module = scenes(Module::default())
+        .script("test", "scene_set_hill_height 1 50\nscene_set_hill_height 9 50");
     let (mut machine, _) = open("sites-one", module);
     call(&mut machine, "test");
     let code: Code = machine.scene_change(1).terrain.unwrap().parse().unwrap();

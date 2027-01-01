@@ -39,8 +39,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let register = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
         m.state.strings.get(register).is_none_or(String::is_empty)
     }),
-    // Only for whoever changes the module.
-    ("display_debug_message", |m, v| m.options.edit_mode == 0 || tell(m, v, true)),
+    // Only a server without a player has such a log.
+    ("server_add_message_to_log", |m, v| {
+        let Some(text) = m.known_text(v, 0) else { return true };
+        let bytes = text.len();
+        m.tell(Event::Message { text, color: None, logged: false }, bytes)
+    }),
     ("str_clear", |m, v| {
         m.put_text(v, 0, String::new());
         true

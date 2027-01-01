@@ -6,7 +6,10 @@
 //! `fails` stands for a script that does not get to its end, and `says` for one that writes down what is wrong with
 //! it. Without these words neither may happen.
 
-use crate::support::{Module, Ready};
+use crate::{
+    campaign::open,
+    support::{Module, Ready},
+};
 use openwarband_script::{Kind, Machine};
 
 type Row = (&'static str, &'static str, &'static str);
@@ -1214,5 +1217,966 @@ fn people_in_a_mission() {
         ready.machine.state.slots_mut(Kind::Team).room(8);
         let holds = ready.run("go");
         wrong(row, &ready.machine, holds, |name| ready.global(name))
+    });
+}
+
+/// A module with four troops, eight items and five parties, of which the last one is not there. See `Module::write`.
+const MAP: &[Row] = &[
+    ("item_slot_gt", "item_set_slot 1 2 3;item_slot_gt 1 2 2;item_slot_gt 1 0 -1", ""),
+    ("item_slot_gt", "item_slot_gt 99 0 -1", "fails says"),
+    ("party_template_slot_gt", "party_template_slot_gt 1 0 -1", ""),
+    ("party_template_slot_gt", "party_template_slot_gt 2 0 -1", "fails says"),
+    ("troop_slot_gt", "troop_slot_gt 1 1048575 -1", ""),
+    ("troop_slot_gt", "troop_slot_gt 1 1048576 -1", "fails"),
+    ("troop_slot_gt", "troop_slot_gt -1 0 -1", "fails says"),
+    ("faction_slot_gt", "faction_slot_gt 1 0 -1", ""),
+    ("faction_slot_gt", "faction_slot_gt 2 0 -1", "fails says"),
+    ("quest_slot_gt", "quest_slot_gt 0 0 -1", ""),
+    ("quest_slot_gt", "quest_slot_gt 1 0 -1", "fails says"),
+    ("scene_slot_gt", "scene_slot_gt 0 0 -1", "fails says"),
+    ("party_slot_gt", "party_slot_gt 1 0 -1", ""),
+    ("party_slot_gt", "party_slot_gt 1 0 0", "fails"),
+    ("party_slot_gt", "party_slot_gt 77 0 -1", "fails says"),
+    (
+        "set_main_party",
+        "set_main_party 77;get_main_party $a;set_main_party 1;get_main_party $b",
+        "$a=0 $b=1 says",
+    ),
+    ("get_main_party", "get_main_party $a", "$a=0"),
+    ("is_party_skill", "is_party_skill 42;is_party_skill 3", "fails"),
+    (
+        "get_campaign_time",
+        "assign $a 7;set_campaign_time 250000;get_campaign_time $a;store_current_hours $b",
+        "$a=250000 $b=2",
+    ),
+    ("set_campaign_time", "set_campaign_time 7200000;store_current_day $a", "$a=3"),
+    (
+        "get_mouse_map_coordinates",
+        "position_set_x pos1 500;position_rotate_z pos1 90;get_mouse_map_coordinates pos1;position_get_x $a pos1;position_get_rotation_around_z $b pos1;get_mouse_map_coordinates 128",
+        "$a=0 $b=90 says",
+    ),
+    (
+        "troop_get_skill_points",
+        "assign $a 7;troop_get_skill_points $a 99;troop_get_skill_points $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "troop_set_skill_points",
+        "troop_set_skill_points 1 5;troop_set_skill_points 1 -1;troop_get_skill_points $a 1;troop_set_skill_points -1 5",
+        "$a=5 says",
+    ),
+    ("troop_get_attribute_points", "assign $a 7;troop_get_attribute_points $a -1", "$a=7 says"),
+    (
+        "troop_set_attribute_points",
+        "troop_set_attribute_points 1 5;troop_set_attribute_points 1 -1;troop_get_attribute_points $a 1;troop_set_attribute_points 4 5",
+        "$a=5 says",
+    ),
+    ("troop_get_proficiency_points", "assign $a 7;troop_get_proficiency_points $a 4", "$a=7 says"),
+    (
+        "troop_set_proficiency_points",
+        "troop_set_proficiency_points 1 5;troop_set_proficiency_points 1 -1;troop_get_proficiency_points $a 1;troop_set_proficiency_points 4 5",
+        "$a=5 says",
+    ),
+    ("troop_has_flag", "troop_has_flag 1 17;troop_has_flag 9 1", "says"),
+    ("troop_has_flag", "troop_has_flag 1 1", "fails"),
+    (
+        "troop_set_skill",
+        "troop_set_skill 1 3 99;store_skill_level $a 3 1;troop_set_skill 1 3 -5;store_skill_level $b 3 1;troop_set_skill 1 42 5;troop_set_skill 9 3 5",
+        "$a=10 $b=0 says",
+    ),
+    (
+        "troop_set_attribute",
+        "troop_set_attribute 1 0 -5;store_attribute_level $a 1 0;troop_set_attribute 1 0 500;store_attribute_level $b 1 0;troop_set_attribute 1 4 9;troop_set_attribute 9 0 9",
+        "$a=0 $b=500 says",
+    ),
+    (
+        "troop_set_proficiency",
+        "troop_set_proficiency 1 0 5000;store_proficiency_level $a 1 0;troop_set_proficiency 1 7 5;troop_set_proficiency 9 0 5",
+        "$a=999 says",
+    ),
+    (
+        "item_set_thrust_damage",
+        "item_set_thrust_damage_type 7 1;item_set_thrust_damage 7 256;item_get_thrust_damage $a 7;item_get_thrust_damage_type $b 7;item_set_thrust_damage 99 1",
+        "$a=0 $b=1 says",
+    ),
+    (
+        "item_set_thrust_damage_type",
+        "item_set_thrust_damage_type 7 6;item_get_thrust_damage_type $a 7;item_set_thrust_damage_type -1 1",
+        "$a=2 says",
+    ),
+    (
+        "item_set_swing_damage",
+        "item_set_swing_damage 7 -1;item_get_swing_damage $a 7;item_set_swing_damage 99 1",
+        "$a=255 says",
+    ),
+    (
+        "item_set_swing_damage_type",
+        "item_set_swing_damage_type 7 4;item_get_swing_damage_type $a 7;item_set_swing_damage_type 99 1",
+        "$a=0 says",
+    ),
+    (
+        "item_set_head_armor",
+        "item_set_head_armor 2 -7;item_get_head_armor $a 2;item_set_head_armor 99 1",
+        "$a=-7 says",
+    ),
+    (
+        "item_set_body_armor",
+        "item_set_body_armor 2 700;item_get_body_armor $a 2;item_set_body_armor 99 1",
+        "$a=700 says",
+    ),
+    (
+        "item_set_leg_armor",
+        "item_set_leg_armor 2 7;item_get_leg_armor $a 2;item_set_leg_armor 99 1",
+        "$a=7 says",
+    ),
+    (
+        "item_set_speed_rating",
+        "item_set_speed_rating 7 107;item_get_speed_rating $a 7;item_set_speed_rating 99 1",
+        "$a=107 says",
+    ),
+    (
+        "item_set_missile_speed",
+        "item_set_missile_speed 7 107;item_get_missile_speed $a 7;item_set_missile_speed 99 1",
+        "$a=107 says",
+    ),
+    ("item_set_horse_blood_particles", "item_set_horse_blood_particles 99 0 0", "says"),
+    ("item_set_horse_blood_color", "item_set_horse_blood_color 99 255", "says"),
+    ("item_set_horse_skeleton_model", "item_set_horse_skeleton_model 99 \"x\"", "says"),
+    ("item_set_horse_skeleton_model", "item_set_horse_skeleton_model 1 s128", "says"),
+    (
+        "item_get_horse_scale",
+        "assign $a 7;item_get_horse_scale $a 99;item_get_horse_scale $b 1;set_fixed_point_multiplier 1000;item_get_horse_scale $c 1",
+        "$a=7 $b=100 $c=1000 says",
+    ),
+    (
+        "item_get_shield_height",
+        "assign $a 7;item_get_shield_height $a 99;item_get_shield_height $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "party_stack_get_experience",
+        "assign $a 7;party_add_members 1 2 5;party_stack_get_experience $a 1 9;party_stack_get_experience $a 77 0;party_stack_get_experience $b 1 0",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "party_stack_get_num_upgradeable",
+        "assign $a 7;party_add_members 1 2 5;party_stack_get_num_upgradeable $a 1 9;party_stack_get_num_upgradeable $a 77 0;party_stack_get_num_upgradeable $b 1 0",
+        "$a=7 $b=0 says",
+    ),
+    ("party_has_flag", "party_has_flag 77 1", "says"),
+    ("party_has_flag", "party_has_flag 1 16", "fails"),
+    (
+        "party_heal_members",
+        "party_add_members 1 2 5;party_wound_members 1 2 4;party_add_prisoners 1 2 3;party_heal_members 1 2 0;party_heal_members 1 2 3;party_stack_get_num_wounded $a 1 1;party_heal_members 1 99 3;party_heal_members 77 2 3",
+        "$a=1 says",
+    ),
+    (
+        "party_switch_stacks",
+        "party_add_members 1 2 5;party_add_members 1 3 5;party_switch_stacks 1 1 2;party_stack_get_troop_id $a 1 1;party_switch_stacks 1 1 3;party_switch_stacks 1 -1 0;party_stack_get_troop_id $b 1 1;party_switch_stacks 77 0 1",
+        "$a=3 $b=3 says",
+    ),
+    (
+        "party_stack_upgrade",
+        "party_add_members 1 2 5;party_stack_upgrade 1 1 5 0;party_stack_upgrade 1 9 5 0;party_stack_upgrade 77 0 5 0;party_stack_get_troop_id $a 1 1",
+        "$a=2 says",
+    ),
+    (
+        "party_stack_set_num_upgradeable",
+        "party_add_members 1 2 5;party_stack_set_num_upgradeable 1 0 99;party_stack_set_num_upgradeable 1 9 1;party_stack_set_num_upgradeable 77 0 1",
+        "says",
+    ),
+    (
+        "party_get_banner_icon",
+        "assign $a 7;party_get_banner_icon $a 77;party_get_banner_icon $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "party_get_extra_icon",
+        "assign $a 7;party_get_extra_icon $a 77;party_get_extra_icon $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "party_get_player_id",
+        "assign $a 7;party_get_player_id $a 77;party_get_player_id $b 1;party_get_player_id $c 0",
+        "$a=7 $b=-1 $c=-1 says",
+    ),
+    ("party_is_non_player", "party_is_non_player 1;party_is_non_player 77", "says"),
+    ("party_is_non_player", "party_is_non_player 0", "fails"),
+    (
+        "party_get_current_terrain_variant",
+        "assign $a 7;party_get_current_terrain_variant $a 77;party_get_current_terrain_variant $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "str_store_item_id",
+        "str_store_string s0 \"old\";str_store_item_id s0 99;str_store_item_id 128 1;str_store_item_id s1 1",
+        "s0=old s1=itm_plain_dress says",
+    ),
+    (
+        "str_store_item_mesh_name",
+        "str_store_string s0 \"old\";str_store_item_mesh_name s0 -1;str_store_item_mesh_name s1 1",
+        "s0=old s1=plain_dress says",
+    ),
+    (
+        "str_store_skill_name",
+        "str_store_skill_name 128 1;str_store_skill_name s0 41",
+        "s0=Some says",
+    ),
+    (
+        "str_store_skill_desc",
+        "str_store_skill_desc 128 1;str_store_skill_desc s0 41",
+        "s0=About_it. says",
+    ),
+    (
+        "str_store_module_setting",
+        "str_store_string s0 \"old\";str_store_module_setting s0 \"a\" s128;str_store_module_setting s1 \"a\" \"b\"",
+        "s0=old s1= says",
+    ),
+    (
+        "str_store_game_variable",
+        "str_store_string s0 \"old\";str_store_game_variable s0 s128;str_store_game_variable s1 \"a\"",
+        "s0=old s1= says",
+    ),
+    // Those of the original that WSE2 has changed.
+    ("entering_town", "entering_town 1", "fails"),
+    ("entering_town", "entering_town 77", "fails"),
+    (
+        "map_get_land_position_around_position",
+        "map_get_land_position_around_position 128 pos1 5;map_get_land_position_around_position pos1 pos1 -1",
+        "says",
+    ),
+    (
+        "map_get_land_position_around_position",
+        "map_get_land_position_around_position pos1 pos2 5",
+        "",
+    ),
+    (
+        "map_get_water_position_around_position",
+        "map_get_water_position_around_position pos1 pos2 5",
+        "fails",
+    ),
+    ("party_ignore_player", "party_ignore_player 77 99999999", "says"),
+    (
+        "party_get_battle_opponent",
+        "assign $a 7;party_get_battle_opponent $a 77;party_get_battle_opponent $b 1",
+        "$a=7 $b=-1 says",
+    ),
+    (
+        "party_get_skill_level",
+        "assign $a 7;party_get_skill_level $a 77 1;assign $b 7;party_get_skill_level $b 1 42",
+        "$a=0 $b=0 says",
+    ),
+    ("store_skill_level", "assign $a 7;store_skill_level $a 1 99", "$a=7 says"),
+    (
+        "store_num_regular_prisoners",
+        "party_add_prisoners 0 2 3;party_add_prisoners 0 1 1;party_add_prisoners 1 2 9;store_num_regular_prisoners $a 1",
+        "$a=3",
+    ),
+    (
+        "store_troop_kind_count",
+        "party_add_members 0 2 4;party_add_prisoners 0 2 3;store_troop_kind_count $a 2",
+        "$a=7",
+    ),
+    (
+        "store_random_party_in_range",
+        "store_random_party_in_range $a 1 2;store_random_party_in_range $b 77 99;store_random_party_in_range $c 3 3",
+        "$a=1 $b=-1 $c=-1",
+    ),
+    ("store01_random_parties_in_range", "store01_random_parties_in_range 1 2", "reg0=1 reg1=1"),
+    ("store01_random_parties_in_range", "store01_random_parties_in_range 50 60", "reg0=-1 reg1=-1"),
+    (
+        "store_num_parties_created",
+        "assign $a 7;store_num_parties_created $a 9;store_num_parties_destroyed $a 9;store_num_parties_destroyed_by_player $a -1;store_num_parties_created $b 1",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "store_random_horse",
+        "store_random_horse $a;store_random_equipment $b;store_random_armor $c",
+        "$a=-1 $b=-1 $c=-1",
+    ),
+    (
+        "troop_inventory_slot_set_item_amount",
+        "troop_inventory_slot_set_item_amount 99 0 5;troop_inventory_slot_set_item_amount 1 999 5;troop_add_item 1 7;troop_inventory_slot_set_item_amount 1 10 0;troop_get_inventory_slot $a 1 10",
+        "$a=-1 says",
+    ),
+    (
+        "troop_set_inventory_slot",
+        "troop_set_inventory_slot 1 10 7;troop_set_inventory_slot 1 10 99;troop_get_inventory_slot $a 1 10;troop_set_inventory_slot 1 10 -1;troop_get_inventory_slot $b 1 10;troop_set_inventory_slot 9 10 7",
+        "$a=7 $b=-1 says",
+    ),
+    ("troop_set_age", "troop_set_age 99 5", "says"),
+    ("set_quest_progression", "set_quest_progression 9 5", "says"),
+    ("start_encounter", "start_encounter 77", "says"),
+    ("encounter_attack", "encounter_attack;add_gold_to_party 100 1;party_get_slot $a 1 0", "$a=0"),
+];
+
+#[test]
+fn troops_items_and_parties() {
+    check(MAP, |row| {
+        let module = Module::default().script("go", &lines(row.1));
+        let (mut machine, global) = open("edges", module);
+        let go = machine.program().named("go").unwrap();
+        let holds = machine.run(go, &[]);
+        let machine = &machine;
+        wrong(row, machine, holds, |name| match row.1.contains(name) {
+            true => global(machine, name),
+            false => panic!("{name} is not in {}", row.1),
+        })
+    });
+}
+
+/// A scene with two doors, the props 1 and 4, a wall, which is 3, and a sword that lies there, 5. The agents are those
+/// of [`PEOPLE`]. See `props::begin`.
+const SCENE: &[Row] = &[
+    ("scene_prop_slot_gt", "scene_prop_set_slot 1 2 5;scene_prop_slot_gt 1 2 4", ""),
+    ("scene_prop_slot_gt", "scene_prop_slot_gt 99 2 -1", "fails says"),
+    ("store_cur_mission_template_no", "store_cur_mission_template_no $a", "$a=0"),
+    (
+        "set_ally_collision_threshold",
+        "set_ally_collision_threshold 101 5;set_ally_collision_threshold 5 -1;set_ally_collision_threshold 60 20",
+        "",
+    ),
+    ("get_spectated_agent_no", "get_spectated_agent_no $a", "$a=-1"),
+    (
+        "prop_instance_set_forced_lod",
+        "prop_instance_set_forced_lod 1 6;prop_instance_set_forced_lod 1 -1;prop_instance_set_forced_lod 99 1",
+        "says",
+    ),
+    (
+        "prop_instance_set_variation_id",
+        "prop_instance_set_variation_id 1 77;prop_instance_get_variation_id $a 1;prop_instance_set_variation_id 99 1",
+        "$a=77 says",
+    ),
+    (
+        "prop_instance_set_variation_id_2",
+        "prop_instance_set_variation_id_2 1 -7;prop_instance_get_variation_id_2 $a 1;prop_instance_set_variation_id_2 99 1",
+        "$a=-7 says",
+    ),
+    ("stop_time", "stop_time 1", ""),
+    ("missile_get_path_point_position", "missile_get_path_point_position pos1 0 99", "says"),
+    ("get_water_level", "get_water_level $a", "$a=0"),
+    ("missile_remove_on_hit", "missile_remove_on_hit", ""),
+    ("missile_is_valid", "missile_is_valid 99", "fails"),
+    (
+        "missile_get_cur_position",
+        "position_set_x pos1 500;missile_get_cur_position pos1 99;position_get_x $a pos1",
+        "$a=500 says",
+    ),
+    (
+        "set_prop_collision_threshold",
+        "set_prop_collision_threshold 4 1 2;set_prop_collision_threshold -1 1 2;set_prop_collision_threshold 0 101 2",
+        "",
+    ),
+    ("get_camera_position", "get_camera_position 128", "says"),
+    (
+        "prop_instance_remove_particle_system",
+        "prop_instance_remove_particle_system 1;prop_instance_remove_particle_system 99 1",
+        "says",
+    ),
+    (
+        "prop_instance_remove_light",
+        "prop_instance_remove_light 1;prop_instance_remove_light 99",
+        "says",
+    ),
+    (
+        "prop_instance_get_sound_progress",
+        "assign $a 7;prop_instance_get_sound_progress $a 99;prop_instance_get_sound_progress $b 1",
+        "$a=7 $b=-1 says",
+    ),
+    ("set_horse_friendly_fire", "set_horse_friendly_fire 5", ""),
+    (
+        "cast_ray_agents",
+        "assign $a 7;assign reg0 5;cast_ray_agents $a pos1 pos2",
+        "fails $a=-1 reg0=5",
+    ),
+    ("cast_ray_agents", "assign $a 7;cast_ray_agents $a pos1 128", "$a=7 says"),
+    (
+        "ai_mesh_face_group_translate",
+        "ai_mesh_face_group_translate 1 pos1;ai_mesh_face_group_translate 1 128",
+        "says",
+    ),
+    ("shift_entry_point", "shift_entry_point 128;shift_entry_point -1", ""),
+    ("missile_remove", "missile_remove 99", "says"),
+    (
+        "scene_prop_remove",
+        "scene_prop_get_num_instances $a 0;scene_prop_remove 1;scene_prop_get_num_instances $b 0;scene_prop_remove 99;scene_prop_remove 5;prop_instance_is_valid 5",
+        "$a=2 $b=1 says",
+    ),
+    ("particle_system_remove", "particle_system_remove", ""),
+    (
+        "prop_instance_get_scene_prop_kind",
+        "assign $a 7;prop_instance_get_scene_prop_kind $a 99;prop_instance_get_scene_prop_kind $b 3",
+        "$a=7 $b=1 says",
+    ),
+    (
+        "prop_instance_receive_damage",
+        "prop_instance_receive_damage 1 -1 -20;scene_prop_get_hit_points $a 1;prop_instance_receive_damage 1 -1 20 1;scene_prop_get_hit_points $b 1;prop_instance_receive_damage 1 99 5;prop_instance_receive_damage 99 -1 5;scene_prop_get_hit_points $c 1",
+        "$a=50 $b=30 $c=30 says",
+    ),
+    (
+        "prop_instance_intersects_with_prop_instance",
+        "prop_instance_intersects_with_prop_instance 99 1;prop_instance_intersects_with_prop_instance 1 99",
+        "says",
+    ),
+    (
+        "prop_instance_intersects_with_prop_instance",
+        "prop_instance_intersects_with_prop_instance 1 1",
+        "fails",
+    ),
+    (
+        "prop_instance_get_current_deform_progress",
+        "assign $a 7;prop_instance_get_current_deform_progress $a 99;prop_instance_get_current_deform_frame $a 99",
+        "$a=7 says",
+    ),
+    ("scene_prop_enable_after_time", "scene_prop_enable_after_time 99 50", "says"),
+    ("cast_ray", "assign $a 7;cast_ray $a pos1 pos2", "fails $a=-1"),
+    ("cast_ray", "assign $a 7;cast_ray $a 128 pos2", "$a=7 says"),
+    (
+        "entry_point_get_position",
+        "position_set_x pos1 500;entry_point_get_position pos1 200;position_get_x $a pos1;entry_point_get_position 128 0",
+        "$a=500 says",
+    ),
+    (
+        "entry_point_get_position",
+        "entry_point_get_position pos1 0;position_get_x $a pos1;shift_entry_point 0;entry_point_get_position pos1 0;position_get_x $b pos1;entry_point_get_position pos1 0 1;position_get_x $c pos1;val_sub $b $a;val_sub $c $a",
+        "$b=0 $c=120",
+    ),
+    (
+        "team_get_hold_fire_order",
+        "team_give_order 1 0 12;team_get_hold_fire_order $a 1 9;assign $b 7;team_get_hold_fire_order $b 99 0",
+        "$a=1 $b=7 says",
+    ),
+    (
+        "team_get_movement_order",
+        "team_give_order 1 0 1;team_get_movement_order $a 1 9;assign $b 7;team_get_movement_order $b -1 0",
+        "$a=1 $b=7 says",
+    ),
+    ("team_get_riding_order", "assign $b 7;team_get_riding_order $b 99 0", "$b=7 says"),
+    ("team_get_weapon_usage_order", "assign $b 7;team_get_weapon_usage_order $b 99 0", "$b=7 says"),
+    (
+        "team_get_gap_distance",
+        "team_get_gap_distance $a 1 0;team_give_order 1 0 7;team_get_gap_distance $b 1 9;assign $c 7;team_get_gap_distance $c 99 0",
+        "$a=4 $b=3 $c=7 says",
+    ),
+    ("set_jump_mission", "set_jump_mission 99", "says"),
+    ("spawn_item_without_refill", "spawn_item_without_refill 99 0", "says"),
+    (
+        "agent_get_bone_position",
+        "position_set_x pos1 500;agent_get_bone_position pos1 0 99;position_get_x $a pos1;agent_get_bone_position pos1 9 1",
+        "$a=500 says",
+    ),
+    ("agent_play_sound", "agent_play_sound 9 0", "says"),
+    (
+        "agent_set_attached_scene_prop",
+        "agent_set_attached_scene_prop 1 4 2 99;agent_get_attached_scene_prop $a 1 2;agent_get_attached_scene_prop $b 1;agent_set_attached_scene_prop 1 -1 2;agent_get_attached_scene_prop $c 1 2",
+        "$a=4 $b=-1 $c=-1",
+    ),
+    ("cur_item_add_mesh", "cur_item_add_mesh \"x\"", ""),
+    ("cur_item_set_material", "cur_item_set_material \"x\" 0", ""),
+    ("cur_item_mesh_set_color", "cur_item_mesh_set_color 0 255", ""),
+    ("cur_item_add_mesh_with_material", "cur_item_add_mesh_with_material \"x\" \"y\"", ""),
+    ("cur_item_add_mesh_with_material", "cur_item_add_mesh_with_material s128 \"y\"", "says"),
+    ("add_point_light", "add_point_light -1 5", ""),
+    ("finish_mission", "finish_mission 99999999999", ""),
+    ("question_box", "question_box s128", "says"),
+    ("context_menu_add_item", "context_menu_add_item s128 1", "says"),
+];
+
+#[test]
+fn props_and_what_else_is_in_a_scene() {
+    check(SCENE, |row| {
+        let module = Module::default().script("go", &lines(row.1));
+        let (mut machine, global) = crate::props::begin("edges", module, &[], &[]);
+        let things = machine.mission.take().unwrap();
+        let mut field = crate::agents::field(things.rules.clone());
+        field.set_entry(0, things.entry(0).unwrap());
+        (field.things, field.template) = (things.things, things.template);
+        machine.mission = Some(Box::new(field));
+        let go = machine.program().named("go").unwrap();
+        let holds = machine.run(go, &[]);
+        let machine = &machine;
+        wrong(row, machine, holds, |name| global(machine, name))
+    });
+}
+
+/// What is asked of the computer of the player, and whether he hears of it. A mistake is written down for the others.
+const WISHES: &[(&str, &str)] = &[
+    ("shell_open_url \"https://example.com/a?b=1\"", "https://example.com/a?b=1"),
+    ("shell_open_url \"HTTP://example.com\"", "HTTP://example.com"),
+    ("shell_open_url \"ts3server://example.com\"", "ts3server://example.com"),
+    ("shell_open_url \"https://\"", ""),
+    ("shell_open_url \"file:///etc/hosts\"", ""),
+    ("shell_open_url \"javascript:alert(1)\"", ""),
+    ("shell_open_url \"example.com https://example.com\"", ""),
+    ("shell_open_url \"https://example.com/a_b\"", "https://example.com/a b"),
+    ("shell_open_url s128", ""),
+    ("make_screenshot 3 \"after the battle\"", "3|after the battle"),
+    ("make_screenshot 4 \"after\"", ""),
+    ("make_screenshot -1 \"after\"", ""),
+    ("make_screenshot 0 \"\"", ""),
+    ("make_screenshot 0 \"../after\"", ""),
+    ("make_screenshot 0 \"a..b\"", ""),
+    ("make_screenshot 0 \"c:after\"", ""),
+    ("make_screenshot 0 s128", ""),
+    ("play_bink_file \"Movies/intro.bik\" 500", "Movies/intro.bik|500"),
+    ("play_bink_file \"../intro.bik\"", ""),
+    ("play_bink_file \"/intro.bik\"", ""),
+    ("play_bink_file \"C:\\intro.bik\"", ""),
+    ("item_set_horse_skeleton_model 1 \"skel_horse\"", "1|skel horse"),
+    ("update_material \"wood\" s128", ""),
+    ("update_material \"wood\" \"stone\"", "wood|stone"),
+];
+
+#[test]
+fn only_what_does_no_harm_is_asked_of_the_computer_of_the_player() {
+    let found = |(script, _): &(&str, &str)| {
+        let (mut machine, _) = open("wishes", Module::default().script("go", script));
+        let go = machine.program().named("go").unwrap();
+        assert!(machine.run(go, &[]), "{script}");
+        let words = |value: &openwarband_script::Handed| match value {
+            openwarband_script::Handed::Number(number) => number.to_string(),
+            openwarband_script::Handed::Text(text) => text.clone(),
+        };
+        let asked = machine.take_events().into_iter().find_map(|event| match event {
+            openwarband_script::Event::Asked { values, .. } => {
+                Some(values.iter().map(words).collect::<Vec<_>>().join("|"))
+            }
+            _ => None,
+        });
+        assert_eq!(asked.is_none(), machine.mistakes().count() == 1, "{script}");
+        asked.unwrap_or_default()
+    };
+    let all: Vec<_> = WISHES.iter().map(found).collect();
+    assert_eq!(all, WISHES.iter().map(|(_, told)| *told).collect::<Vec<_>>());
+}
+
+/// A server at which player 0 plays, with Ada, who is player 1 and leads it as well. Player 2 is Bo.
+const HOSTED: &[Row] = &[
+    ("player_slot_gt", "player_set_slot 1 0 5;player_slot_gt 1 0 4", ""),
+    ("player_slot_gt", "player_slot_gt 9 0 -1", "fails says"),
+    (
+        "player_set_skin",
+        "player_set_skin 2 0;player_get_gender $a 2;player_set_skin 2 9;player_set_skin 9 0",
+        "$a=0 says",
+    ),
+    (
+        "player_stop_controlling_agent",
+        "player_stop_controlling_agent 2;player_stop_controlling_agent 9",
+        "says",
+    ),
+    (
+        "player_set_banner_id",
+        "player_set_banner_id 2 9999;player_get_banner_id $a 2;player_set_banner_id 9 1",
+        "$a=9999 says",
+    ),
+    (
+        "player_set_username",
+        "player_set_username 2 \"Carl\";str_store_player_username s1 2;player_set_username 2 s128",
+        "s1=Carl says",
+    ),
+    (
+        "player_temp_ban",
+        "player_temp_ban 2 0;player_temp_ban 1 60;player_temp_ban 0 60;player_is_active 0;player_is_active 1;player_is_active 2;player_temp_ban 2 1;assign $a 1;try_begin;player_is_active 2;assign $a 2;try_end;player_temp_ban 9 60",
+        "$a=1 says",
+    ),
+    (
+        "player_get_wse2_version",
+        "assign $a 7;player_get_wse2_version $a 9;player_get_wse2_version $b 1",
+        "$a=7 $b=1159 says",
+    ),
+    (
+        "player_get_party_id",
+        "assign $a 7;player_get_party_id $a 9;player_get_party_id $b 2",
+        "$a=7 $b=-1 says",
+    ),
+    (
+        "player_set_party_id",
+        "player_set_party_id 2 1;player_get_party_id $a 2;player_set_party_id 2 99;player_set_party_id 9 1;player_set_party_id 2 -1;player_get_party_id $b 2",
+        "$a=1 $b=-1 says",
+    ),
+    (
+        "player_get_anticheat_stat",
+        "assign $a 7;player_get_anticheat_stat $a 9 0;player_get_anticheat_stat $b 2 99",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "player_anticheat_report",
+        "player_anticheat_report 2 5;player_is_active 2;player_anticheat_report 9 5",
+        "says",
+    ),
+    (
+        "multiplayer_send_chat_message_to_player",
+        "multiplayer_send_chat_message_to_player 0 1 \"x\";multiplayer_send_chat_message_to_player 2 9 \"x\";multiplayer_send_chat_message_to_player 2 1 s128",
+        "says",
+    ),
+    (
+        "multiplayer_send_composite_message_to_player",
+        "multiplayer_send_composite_message_to_player 0 8 3;multiplayer_send_composite_message_to_player 2 8 128;multiplayer_send_composite_message_to_player 9 8 3;multiplayer_send_composite_message_to_player 0 256 3",
+        "$heard=1 $kind=8 says",
+    ),
+    (
+        "multiplayer_send_composite_message_to_server",
+        "multiplayer_send_composite_message_to_server 255 3;multiplayer_send_composite_message_to_server 256 3;multiplayer_send_composite_message_to_server -1 3;multiplayer_send_composite_message_to_server 8 -1",
+        "$heard=1 $kind=255 says",
+    ),
+    ("multiplayer_get_cur_profile", "multiplayer_get_cur_profile $a", "$a=0"),
+    ("multiplayer_get_num_profiles", "multiplayer_get_num_profiles $a", "$a=1"),
+    (
+        "multiplayer_message_init",
+        "multiplayer_message_init 127;multiplayer_message_init 128;multiplayer_message_init -1",
+        "says",
+    ),
+    (
+        "multiplayer_message_put_string",
+        "multiplayer_message_put_string 3 s128;multiplayer_message_put_string 128 \"x\";str_store_string s1 \"ab\";try_for_range :i 0 9;str_store_string s1 \"{s1}{s1}\";try_end;multiplayer_message_put_string 3 s1;multiplayer_send_composite_message_to_server 1 3;str_length $a s60",
+        "$a=299 says",
+    ),
+    (
+        "multiplayer_message_put_int",
+        "multiplayer_message_put_int 3 5 33;multiplayer_message_put_int 3 5 0;multiplayer_message_put_int 3 -1 8;multiplayer_message_put_int 128 5;multiplayer_send_composite_message_to_server 2 3",
+        "$number=255 says",
+    ),
+    (
+        "multiplayer_message_put_position",
+        "position_set_x pos1 1239;position_set_y pos1 -1;multiplayer_message_put_position 3 pos1;multiplayer_send_composite_message_to_server 3 3;position_get_x $a pos60;position_get_y $b pos60;multiplayer_message_put_position 3 128;multiplayer_message_put_position 128 pos1",
+        "$a=1239 $b=-1 says",
+    ),
+    (
+        "multiplayer_message_put_coordinate",
+        "set_fixed_point_multiplier 1000;position_set_x pos1 1239;position_set_y pos1 -1;multiplayer_message_put_coordinate 3 pos1 1;multiplayer_send_composite_message_to_server 4 3;position_get_x $a pos60;position_get_y $b pos60;multiplayer_message_put_coordinate 128 pos1",
+        "$a=1220 $b=-20 says",
+    ),
+    (
+        "multiplayer_cur_message_get_string",
+        "str_store_string s1 \"old\";multiplayer_cur_message_get_string s1;multiplayer_send_composite_message_to_server 1 3",
+        "s1=old s60= says",
+    ),
+    (
+        "multiplayer_cur_message_get_int",
+        "assign $a 7;multiplayer_cur_message_get_int $a;multiplayer_send_composite_message_to_server 2 3",
+        "$a=0 $number=0 says",
+    ),
+    (
+        "multiplayer_cur_message_get_position",
+        "position_set_x pos1 500;multiplayer_cur_message_get_position pos1;position_get_x $a pos1",
+        "$a=500 says",
+    ),
+    (
+        "multiplayer_cur_message_get_coordinate",
+        "position_set_x pos1 500;multiplayer_cur_message_get_coordinate pos1;position_get_x $a pos1",
+        "$a=500 says",
+    ),
+    ("multiplayer_cur_profile_get_skin", "multiplayer_cur_profile_get_skin $a", "$a=0"),
+    (
+        "multiplayer_connect_to_server",
+        "multiplayer_connect_to_server \"\" \"x\";multiplayer_connect_to_server s128 \"x\"",
+        "says",
+    ),
+    ("multiplayer_is_campaign", "multiplayer_is_campaign", "fails"),
+    (
+        "server_set_password_admin",
+        "server_set_password_admin \"good1\";server_set_password_admin \"not_so\";server_set_password_admin \"\";server_set_password_admin s128;str_store_server_password_admin s1",
+        "s1= says",
+    ),
+    (
+        "server_set_password_private",
+        "server_set_password_private \"good1\";server_set_password_private \"n-o\";server_set_password_private \"01234567890123456789012345678901234567890123456789\";str_store_server_password_private s1",
+        "s1=good1",
+    ),
+    ("str_store_server_password_admin", "str_store_server_password_admin 128", "says"),
+    ("str_store_server_password_private", "str_store_server_password_private 128", "says"),
+    ("server_map_rotation_get_count", "server_map_rotation_get_count $a", "$a=-1"),
+    ("server_map_rotation_get_index", "server_map_rotation_get_index $a", "$a=-1"),
+    (
+        "server_map_rotation_set_index",
+        "server_map_rotation_set_index 9;server_map_rotation_get_index $a",
+        "$a=-1",
+    ),
+    ("server_map_rotation_get_map", "server_map_rotation_get_map $a 9", "$a=-1"),
+    (
+        "server_map_rotation_add_map",
+        "server_map_rotation_add_map 1;server_map_rotation_get_count $a;server_map_rotation_add_map 9",
+        "$a=-1 says",
+    ),
+    (
+        "server_map_rotation_remove_map",
+        "server_map_rotation_remove_map;server_map_rotation_get_count $a",
+        "$a=-1",
+    ),
+    ("server_get_horse_friendly_fire", "server_get_horse_friendly_fire $a", "$a=0"),
+    (
+        "server_set_horse_friendly_fire",
+        "server_set_horse_friendly_fire 5;server_get_horse_friendly_fire $a",
+        "$a=1",
+    ),
+    ("server_get_show_crosshair", "server_get_show_crosshair $a", "$a=1"),
+    (
+        "server_set_show_crosshair",
+        "server_set_show_crosshair 0;server_get_show_crosshair $a",
+        "$a=0",
+    ),
+    ("get_server_option_at_connect", "assign $a 7;get_server_option_at_connect $a 1", "$a=7"),
+    (
+        "server_set_password_rcon",
+        "server_set_password_rcon \"x\";server_set_password_rcon s128",
+        "says",
+    ),
+    (
+        "str_store_server_password_rcon",
+        "str_store_string s1 \"old\";str_store_server_password_rcon s1;str_store_server_password_rcon 128",
+        "s1=old says",
+    ),
+    (
+        "execute_server_console_command",
+        "str_store_string s1 \"old\";execute_server_console_command s1 \"help\"",
+        "s1=old",
+    ),
+    (
+        "add_anonymous_player",
+        "player_get_unique_id $a 2;add_anonymous_player $a \"Nobody\";str_store_player_username s1 2;str_store_player_username s2 2 1;add_anonymous_player $a s128",
+        "s1=Nobody s2=Bo says",
+    ),
+    (
+        "remove_anonymous_player",
+        "remove_anonymous_player 77;player_get_unique_id $a 2;add_anonymous_player $a \"Nobody\";remove_anonymous_player $a;str_store_player_username s1 2",
+        "s1=Bo",
+    ),
+    (
+        "clear_anonymous_players",
+        "player_get_unique_id $a 2;add_anonymous_player $a \"Nobody\";clear_anonymous_players;str_store_player_username s1 2",
+        "s1=Bo",
+    ),
+    ("server_set_ghost_mode_advanced", "server_set_ghost_mode_advanced 1 1 0 0 1", ""),
+    (
+        "server_set_anticheat_option",
+        "server_set_anticheat_option 0 9;server_get_anticheat_option $a 0;server_set_anticheat_option 33 0;server_get_anticheat_option $b 33;server_set_anticheat_option 99 5;server_get_anticheat_option $c 99",
+        "$a=2 $b=1 $c=0",
+    ),
+    ("server_get_anticheat_option", "server_get_anticheat_option $a -5", "$a=0"),
+    (
+        "str_store_player_ip",
+        "str_store_string s1 \"old\";str_store_player_ip s1 9;str_store_player_ip 128 1",
+        "s1=old says",
+    ),
+    (
+        "str_store_multiplayer_profile_face_keys",
+        "str_store_string s1 \"old\";str_store_multiplayer_profile_face_keys s1 9;str_store_multiplayer_profile_face_keys 128 0",
+        "s1=old says",
+    ),
+];
+
+#[test]
+fn players_servers_and_messages_that_are_put_together() {
+    let skins = "skins_file version 1\n2\n".to_owned()
+        + &"man 0\n body calf hand\n head 0 \n0\n 0\n 0  0  0  0  skel 1.0 \n0 0\n0\n".repeat(2);
+    let reads = "val_add $heard 1\nstore_script_param $kind 2\ntry_begin\neq $kind 1\nmultiplayer_cur_message_get_string s60\nelse_try\neq $kind 2\nmultiplayer_cur_message_get_int $number 8\nelse_try\neq $kind 3\nmultiplayer_cur_message_get_position pos60\nelse_try\neq $kind 4\nmultiplayer_cur_message_get_coordinate pos60 1\ntry_end";
+    check(HOSTED, |row| {
+        let skins = skins.clone();
+        let module = crate::sites::scenes(Module::default())
+            .file("skins.txt", move |_| skins.clone())
+            .script("go", &lines(row.1))
+            .script("wse_multiplayer_message_received", reads);
+        let (mut machine, global) = open("hosted", module);
+        let named = |name: &str, is_admin| openwarband_script::Newcomer {
+            name: name.into(),
+            identity: name.into(),
+            is_admin,
+            gender: 1,
+            ..Default::default()
+        };
+        machine.host(Some(named("Host", true)));
+        machine.join(named("Ada", true)).unwrap();
+        machine.join(named("Bo", false)).unwrap();
+        let go = machine.program().named("go").unwrap();
+        let holds = machine.run(go, &[]);
+        let machine = &machine;
+        wrong(row, machine, holds, |name| global(machine, name))
+    });
+}
+
+const FIRST_CODE: &str = "0x0000000030081763000589620000338e00004f2c00005cfb";
+
+/// Scene 1 and its terrain code after a script, which is [`FIRST_CODE`] before it.
+const GROUNDS: &[Row] = &[
+    ("scene_set_flags", "scene_set_flags 1 -1;scene_set_flags 3 1", "says"),
+    ("scene_set_water_level", "scene_set_water_level 3 1", "says"),
+    ("scene_set_bounds", "scene_set_bounds 1 5 5 1 1;scene_set_bounds -1 1 1 2 2", "says"),
+    (
+        "scene_set_outer_terrain",
+        "scene_set_outer_terrain 1 s128;scene_set_outer_terrain 3 \"x\"",
+        "says",
+    ),
+    (
+        "scene_set_terrain_seed",
+        "scene_set_terrain_seed 1 -1;scene_set_terrain_seed 3 1",
+        "s2=7fffffff says",
+    ),
+    ("scene_set_river_seed", "scene_set_river_seed 1 2147483648", "s3=00000000"),
+    ("scene_set_flora_seed", "scene_set_flora_seed 1 2147483649", "s4=00000001"),
+    ("scene_set_deep_water", "scene_set_deep_water 1 9", "s3=80004f2c"),
+    (
+        "scene_set_place_river",
+        "scene_set_place_river 1 -5;scene_set_place_river 1 2",
+        "s5=80058962",
+    ),
+    ("scene_set_disable_grass", "scene_set_disable_grass 1 9", "s7=00000008"),
+    (
+        "scene_set_valley_size",
+        "scene_set_valley_size 1 0;scene_set_valley_size 1 120",
+        "s6=30081763",
+    ),
+    ("scene_set_hill_height", "scene_set_hill_height 1 999", "s6=30083fe3"),
+    ("scene_set_ruggedness", "scene_set_ruggedness 1 -1", "s6=30081763 says"),
+    ("scene_set_ruggedness", "scene_set_ruggedness 1 999", "s6=301fd763"),
+    ("scene_set_vegetation", "scene_set_vegetation 1 -3;scene_set_vegetation 1 127", "s6=3c681763"),
+    ("scene_set_size", "scene_set_size 1 -1 5", "s5=00058962 says"),
+    ("scene_set_size", "scene_set_size 1 5000 0", "s5=000003ff"),
+    ("scene_set_region_type", "scene_set_region_type 1 16", "s6=00081763"),
+    ("scene_set_region_type", "scene_set_region_type 1 -1", "s6=30081763 says"),
+    ("scene_set_region_detail", "scene_set_region_detail 1 9", "s7=00000003"),
+    ("scene_set_region_detail", "scene_set_region_detail 1 -1", "says"),
+    (
+        "scene_set_region_variant",
+        "scene_set_region_variant 1 200;scene_set_region_variant 3 1",
+        "s7=7f000000 says",
+    ),
+    (
+        "scene_set_region_variant",
+        "scene_set_region_variant 1 5;scene_set_region_variant 1 -1",
+        "s7=00000000",
+    ),
+];
+
+#[test]
+fn what_the_ground_of_a_scene_is_made_from() {
+    check(GROUNDS, |row| {
+        let module = crate::sites::scenes(Module::default()).script("go", &lines(row.1));
+        let (mut machine, global) = open("grounds", module);
+        let go = machine.program().named("go").unwrap();
+        let holds = machine.run(go, &[]);
+        // The numbers of the code, from the one behind, in the registers from the second one on.
+        let code = machine.scene_change(1).terrain.unwrap_or_else(|| FIRST_CODE.into());
+        for (at, start) in (2..8).zip((2..code.len()).step_by(8).collect::<Vec<_>>().iter().rev()) {
+            machine.state.strings[at] = code[*start..start + 8].to_owned();
+        }
+        let machine = &machine;
+        wrong(row, machine, holds, |name| global(machine, name))
+    });
+}
+
+/// The same scene as of [`SCENE`], which is being changed. On the presentation 0 stand a slider, a text, a button, a
+/// combo box of two lines and a text that scrolls.
+const SHOWN: &[Row] = &[
+    (
+        "overlay_get_val",
+        "overlay_set_val 0 7;overlay_get_val $a 0;overlay_get_val $b 1;assign $c 7;overlay_get_val $c 9",
+        "$a=7 $b=-1 $c=7 says",
+    ),
+    ("presentation_activate", "presentation_activate 0;presentation_activate 9", "says"),
+    (
+        "overlay_button_set_type",
+        "overlay_button_set_type 2 1 1;overlay_button_set_type 1 1 1;overlay_button_set_type 9 1 1",
+        "says",
+    ),
+    (
+        "overlay_get_scroll_pos",
+        "overlay_get_scroll_pos $a 1;overlay_get_scroll_pos $b 4;overlay_get_scroll_pos $c 4 1;assign $d 7;overlay_get_scroll_pos $d 9",
+        "$a=-1 $b=0 $c=-1 $d=7 says",
+    ),
+    (
+        "overlay_set_scroll_pos",
+        "overlay_set_scroll_pos 4 25;overlay_get_scroll_pos $a 4;overlay_set_scroll_pos 4 -5;overlay_get_scroll_pos $b 4;overlay_set_scroll_pos 1 25;overlay_set_scroll_pos 9 25",
+        "$a=25 $b=0 says",
+    ),
+    ("overlay_enable", "overlay_enable 2 0;overlay_enable 9 1", "says"),
+    (
+        "overlay_item_set_text",
+        "overlay_item_set_text 3 1 \"x\";overlay_item_set_text 3 2 \"x\";overlay_item_set_text 1 0 \"x\";overlay_item_set_text 3 0 s128;overlay_item_set_text 9 0 \"x\"",
+        "says",
+    ),
+    (
+        "str_store_overlay_text",
+        "str_store_string s0 \"old\";str_store_overlay_text s0 9;str_store_overlay_text s1 1",
+        "s0=old s1=words says",
+    ),
+    (
+        "start_conversation_presentation",
+        "start_conversation_presentation 0;start_conversation_presentation 9",
+        "says",
+    ),
+    (
+        "menu_create_new",
+        "assign $a 7;menu_create_new $a s128 \"none\";menu_create_new $b \"x\" \"none\" 0 999999",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "menu_add_item",
+        "menu_create_new $b \"x\" \"none\";menu_add_item $b s128;menu_add_item 99 \"x\"",
+        "$b=0 says",
+    ),
+    ("menu_clear_items", "menu_clear_items 99", "says"),
+    (
+        "menu_clear_generated",
+        "menu_create_new $b \"x\" \"none\";menu_clear_generated;menu_add_item $b \"x\"",
+        "$b=0 says",
+    ),
+    (
+        "edit_mode_get_num_selected_prop_instances",
+        "edit_mode_get_num_selected_prop_instances $a",
+        "$a=0",
+    ),
+    (
+        "edit_mode_get_selected_prop_instance",
+        "edit_mode_select_prop_instance 1;edit_mode_get_selected_prop_instance $a 0;edit_mode_get_selected_prop_instance $b 1;edit_mode_get_selected_prop_instance $c -1",
+        "$a=1 $b=-1 $c=-1",
+    ),
+    (
+        "edit_mode_select_prop_instance",
+        "edit_mode_select_prop_instance 1;edit_mode_select_prop_instance 1;edit_mode_select_prop_instance 99;edit_mode_get_num_selected_prop_instances $a",
+        "$a=1 says",
+    ),
+    (
+        "edit_mode_deselect_prop_instance",
+        "edit_mode_select_prop_instance 1;edit_mode_set_highlighted_prop_instance 1;edit_mode_deselect_prop_instance 1;edit_mode_get_highlighted_prop_instance $a;edit_mode_deselect_prop_instance 99",
+        "$a=-1 says",
+    ),
+    (
+        "edit_mode_get_highlighted_prop_instance",
+        "edit_mode_get_highlighted_prop_instance $a",
+        "$a=-1",
+    ),
+    (
+        "edit_mode_set_highlighted_prop_instance",
+        "edit_mode_select_prop_instance 1;edit_mode_set_highlighted_prop_instance 1;edit_mode_get_highlighted_prop_instance $a;edit_mode_set_highlighted_prop_instance 4;edit_mode_get_highlighted_prop_instance $b",
+        "$a=1 $b=-1",
+    ),
+    ("edit_mode_set_enabled", "edit_mode_set_enabled 5;is_edit_mode_enabled", ""),
+    ("edit_mode_in_edit_objects_mode", "edit_mode_in_edit_objects_mode", "fails"),
+    ("edit_mode_get_mode", "edit_mode_get_mode $a", "$a=0"),
+    ("edit_mode_window_open", "edit_mode_window_open", "fails"),
+    ("reload_item_kinds", "reload_item_kinds 1 s128;reload_item_kinds 1 \"../x\"", "says"),
+    ("reload_troops", "reload_troops 1 s128;reload_troops 1 \"..\"", "says"),
+    ("reload_parties", "reload_parties 1 \"c:x\"", "says"),
+];
+
+#[test]
+fn screens_menus_and_tables_that_are_read_again() {
+    let opens = "create_slider_overlay $x 0 100\ncreate_text_overlay $x \"words\"\ncreate_game_button_overlay $x \"press\"\ncreate_combo_button_overlay $x\noverlay_add_item $x \"one\"\noverlay_add_item $x \"two\"\ncreate_text_overlay $x \"long\" 8192\nposition_set_x pos9 10\nposition_set_y pos9 10\noverlay_set_area_size $x pos9";
+    check(SHOWN, |row| {
+        let module = Module::default().script("opens", opens).script("go", &lines(row.1)).file(
+            "presentations.txt",
+            |module| {
+                let opens = module.operations("opens");
+                format!("presentationsfile version 1\n1\nprsnt_one 0 0 1\n-60.000000  {opens}\n\n")
+            },
+        );
+        let (mut machine, global) = crate::props::begin("shown", module, &[], &[]);
+        machine.editing.is_on = true;
+        machine.screens.open(crate::screens::opened(0)).unwrap();
+        crate::shown::call(&mut machine, "opens");
+        let go = machine.program().named("go").unwrap();
+        let holds = machine.run(go, &[]);
+        let machine = &machine;
+        wrong(row, machine, holds, |name| global(machine, name))
     });
 }

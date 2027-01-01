@@ -57,8 +57,13 @@ fn chosen<'a>(plants: &'a [PlantKind], scene: &Scene) -> Vec<&'a PlantKind> {
     let (climate, forest) = scene.region().unwrap_or((Climate::Plain, false));
     let grows =
         |kind: &&PlantKind| kind.is_grass() && kind.grows_in(climate, forest) && kind.density() > 0;
-    let (mut always, mut others): (Vec<_>, Vec<_>) =
-        plants.iter().filter(grows).partition(|kind| kind.is_guaranteed());
+    // The plants of a variant take the place of all others, if it has any.
+    let wanted = scene.code().map_or(0, |code| code.variant());
+    let has_own = plants.iter().filter(grows).any(|kind| kind.variant() == wanted);
+    let variant = if has_own { wanted } else { 0 };
+    let (mut always, mut others): (Vec<_>, Vec<_>) = (plants.iter().filter(grows))
+        .filter(|kind| kind.variant() == variant)
+        .partition(|kind| kind.is_guaranteed());
     let seed = scene.code().map_or(0, |code| code.plant_seed());
     for n in 0..OTHERS.min(others.len()) {
         let pick = chance(n as i32, 0, seed) * others.len() as f32;

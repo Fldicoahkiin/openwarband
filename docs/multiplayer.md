@@ -92,7 +92,7 @@ openwarband-server --game "/path/to/MountBlade Warband" --module Native --setup 
 <a id="authors"></a>
 ## For authors
 
-Multiplayer modules work as they are. `multiplayer_is_server`, `player_…` and `try_for_players` mean what they do in the module system, and messages between scripts arrive in `game_receive_network_message`. The operations with several values, texts and positions in one message are those of [WSE2](compatibility.md).
+Multiplayer modules work as they are. `multiplayer_is_server`, `player_…` and `try_for_players` mean what they do in the module system, and messages between scripts arrive in `game_receive_network_message`. A message that is put together with `multiplayer_message_put_…` of [WSE2](compatibility.md) arrives in `wse_multiplayer_message_received`, with the number of the player who has sent it and the kind of message. It has room for 4,095 bits, and coordinates come in steps of a centimetre.
 
 The engine itself brings to everybody: people with their places, movements, weapons and hit points, blows and shots, things that scripts put up, move, paint or throw, and the points of players and teams. It also makes up for the way that messages take: a strike meets the others where the player has seen them, up to 0.3 seconds back.
 

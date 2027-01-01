@@ -745,7 +745,7 @@
 1955 set_position_delta - value value value
 1960 add_point_light - flicker_magnitude? flicker_interval? range?
 1961 add_point_light_to_entity - flicker_magnitude? flicker_interval? range?
-1964 cur_item_add_mesh - mesh_name_string_no lod_begin? lod_end?
+1964 cur_item_add_mesh - mesh_name_string_no lod_begin? lod_end? color?
 1965 particle_system_add_new - par_sys_id position_no?
 1968 particle_system_emit - par_sys_id value_num_particles value_period
 1969 particle_system_burst - par_sys_id position_no percentage_burst_strength?

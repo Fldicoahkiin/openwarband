@@ -714,6 +714,7 @@ impl Mission {
         let progress = self.agents.doing[by].channels[1].progress;
         let [from, until] = self.fighting.prop;
         let until = if way == Way::Over { self.fighting.prop_until_over } else { until };
+        let [from, until] = self.meets_props[way as usize].unwrap_or([from, until]);
         if !(from..=until).contains(&progress) || !self.may_strike(at) {
             return;
         }

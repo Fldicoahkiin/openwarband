@@ -169,13 +169,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let own = mission.agents.frame(id);
         let place = usize::try_from(bone).ok().and_then(|bone| bones.get(bone).copied());
         m.look(count);
-        let Some(place) = place else {
-            m.wrong(say!(
-                "there is no bone {bone}; the skeleton has {count}",
-                "没有 {bone} 号骨头，骨架一共 {count} 块"
-            ));
-            return true;
-        };
+        // One that the skeleton does not have is passed over.
+        let Some(place) = place else { return true };
         let place = match is_global {
             true => place,
             false => glam::Affine3A::from_mat3_translation(own.axes, own.at).inverse() * place,

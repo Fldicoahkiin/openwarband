@@ -2,9 +2,10 @@
 
 use crate::{
     campaign::{Party, Stack},
-    machine::{Does, Given, Machine},
-    state::Position,
+    machine::{Does, Given, MOST_NAME, Machine},
+    state::{Kind, Position},
     steps::{FASTEST_REST, USUAL_REST},
+    text::within,
     travel::Rest,
 };
 use openwarband_words::say;
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 
 /// Effects that a party may have at once, and lines of the menu that opens at a party on the map.
 const MOST_EFFECTS: usize = 64;
-const MOST_LINES: usize = 32;
+const MOST_LINES: usize = 100;
 
 /// So many units of `get_campaign_time` are one hour.
 const HOUR: f64 = 100_000.0;
@@ -39,18 +40,42 @@ impl Machine {
     /// no heroes.
     pub fn party_skill(&mut self, party: i64, skill: i64) -> Option<i64> {
         let campaign = &self.state.campaign;
-        let members = campaign.party(party).into_iter().flat_map(|party| &party.members);
-        let heroes: Vec<_> = (members.map(|stack| stack.troop))
-            .filter(|troop| campaign.troop(*troop).is_some_and(|troop| troop.is_hero()))
-            .collect();
-        let level = |hero: i64| {
-            let own = usize::try_from(skill)
-                .ok()
-                .and_then(|skill| self.state.campaign.troop(hero)?.skills.get(skill).copied());
-            let more = self.consult("game_get_skill_modifier_for_troop", &[hero, skill]);
-            own.unwrap_or(0) + more.unwrap_or(0)
+        let (main, player) = (campaign.main_party, campaign.player_troop);
+        let about = usize::try_from(skill).ok().and_then(|at| self.data().skills.get(at))?;
+        let of_party = about.flags & EFFECTS_PARTY != 0;
+        let members = &campaign.party(party)?.members;
+        let leader = members.first().map(|stack| (stack.troop, stack.wounded > 0));
+        let is_hero = |troop: i64| campaign.troop(troop).is_some_and(|own| own.is_hero());
+        let free =
+            members.iter().skip(1).filter(|stack| stack.wounded == 0 && is_hero(stack.troop));
+        let others: Vec<_> = free.map(|stack| stack.troop).collect();
+        let own = |machine: &Self, troop: i64| {
+            let skills = machine.state.campaign.troop(troop).map(|own| &own.skills);
+            skills.map_or(0, |skills| skills.get(skill as usize).copied().unwrap_or(0))
         };
-        heroes.into_iter().map(level).max()
+        // Only the player has what a script adds, such as for a book that he carries.
+        let leads = leader.map_or(0, |(troop, is_wounded)| match is_wounded {
+            true => 0,
+            false => {
+                let level = own(self, troop);
+                match party == main && troop == player {
+                    true => self.with_modifier(troop, skill, level),
+                    false => level,
+                }
+            }
+        });
+        let best = others.into_iter().map(|troop| own(self, troop)).max().unwrap_or(0);
+        let more = [2, 5, 8, 10].iter().filter(|level| of_party && leads >= **level).count();
+        Some(best.max(leads) + more as i64)
+    }
+
+    /// The level of a skill with what a script of the module adds for somebody. Neither of them is beyond what the
+    /// skill can have.
+    pub(crate) fn with_modifier(&mut self, troop: i64, skill: i64, level: i64) -> i64 {
+        let about = usize::try_from(skill).ok().and_then(|at| self.data().skills.get(at));
+        let most = about.map_or(i64::MAX, |about| about.most.max(0));
+        let more = self.consult("game_get_skill_modifier_for_troop", &[troop, skill]);
+        level.min(most).saturating_add(more.unwrap_or(0)).clamp(0, most)
     }
 
     /// Everybody of a party and of those attached to it, members and prisoners, with their wounded.
@@ -146,6 +171,9 @@ fn any_party(m: &mut Machine, fits: impl Fn(&Party, i64) -> bool) -> Option<i64>
 }
 
 fn count(m: &mut Machine, v: Given, which: usize) -> bool {
+    if !m.has(Kind::Template, v, 1) {
+        return true;
+    }
     let counts = m.state.campaign.template_counts.get(&m.get(v, 1));
     let count = counts.map_or(0, |counts| counts[which]);
     store(m, v, count)
@@ -218,10 +246,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_get_battle_opponent", |m, v| {
         m.look(m.state.campaign.battles.len());
-        store(m, v, m.opponent(m.get(v, 1)))
+        !m.has(Kind::Party, v, 1) || store(m, v, m.opponent(m.get(v, 1)))
     }),
     ("context_menu_add_item", |m, v| {
-        let (text, value) = (m.short_text(v, 0), m.get(v, 1));
+        let (Some(text), value) = (m.known_text(v, 0), m.get(v, 1)) else { return true };
+        let text = within(&text, MOST_NAME).to_owned();
         if m.context_lines.len() < MOST_LINES {
             m.context_lines.push((text, value));
         }
@@ -259,6 +288,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("party_ignore_player", |m, v| {
+        m.has(Kind::Party, v, 0);
         let until = m.state.campaign.hours + m.get(v, 1) as f64;
         change(m, v, |party| party.ignores_player_until = until)
     }),
@@ -308,13 +338,17 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("store_random_party_in_range", |m, v| {
         let range = m.get(v, 1)..m.get(v, 2);
-        let party = any_party(m, |_, number| range.contains(&number));
+        let met = m.state.campaign.shown.met.party;
+        let party = any_party(m, |_, number| range.contains(&number) && number != met);
         store(m, v, party.unwrap_or(-1))
     }),
     ("store01_random_parties_in_range", |m, v| {
         let range = m.get(v, 0)..m.get(v, 1);
-        let one = any_party(m, |_, number| range.contains(&number));
-        let other = any_party(m, |_, number| range.contains(&number) && Some(number) != one);
+        let met = m.state.campaign.shown.met.party;
+        let fits = |number: i64| range.contains(&number) && number != met;
+        let one = any_party(m, |_, number| fits(number));
+        // If there is only one, it is both.
+        let other = any_party(m, |_, number| fits(number) && Some(number) != one).or(one);
         (m.state.registers[0], m.state.registers[1]) = (one.unwrap_or(-1), other.unwrap_or(-1));
         true
     }),
@@ -331,43 +365,73 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_stack_upgrade", |m, v| {
         let at = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
-        let (count, way) = (m.get(v, 2).max(0), usize::from(m.get(v, 3) == 1));
+        let (count, way) = (m.get(v, 2), usize::from(m.get(v, 3) != 0));
+        if !m.has(Kind::Party, v, 0) || count < 1 {
+            return true;
+        }
+        let (ready, needed) = m.upgradeable(m.get(v, 0), at);
         let stack = party(m, v, 0).and_then(|party| party.members.get(at)).copied();
         let Some(stack) = stack else { return true };
         let ways = m.state.campaign.troop(stack.troop).map_or([0; 2], |troop| troop.upgrades);
-        if ways[way] <= 0 {
+        let (better, count) = (ways[way], count.min(ready).min(stack.count));
+        if better <= 0 || count < 1 {
             return true;
         }
-        let count = count.min(stack.count);
         change(m, v, |party| {
-            party.members[at].count -= count;
-            party.members[at].wounded = party.members[at].wounded.min(stack.count - count);
-            Party::add(&mut party.members, ways[way], count);
+            let is_known = party.members.iter().any(|stack| stack.troop == better);
+            if count == stack.count && !is_known {
+                (party.members[at].troop, party.members[at].experience) = (better, 0);
+                return;
+            }
+            // Those who are well go first.
+            let own = &mut party.members[at];
+            own.count -= count;
+            own.experience = (own.experience - needed.saturating_mul(count)).max(0);
+            let hurt = (own.wounded - own.count).max(0);
+            own.wounded -= hurt;
+            Party::add(&mut party.members, better, count);
+            if let Some(new) = party.members.iter_mut().find(|stack| stack.troop == better) {
+                new.wounded += hurt;
+            }
             party.members.retain(|stack| stack.count > 0);
         })
     }),
     ("party_stack_set_num_upgradeable", |m, v| {
         let (at, count) = (usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX), m.get(v, 2).max(0));
-        let troop = party(m, v, 0).and_then(|party| Some(party.members.get(at)?.troop));
-        let Some(troop) = troop else { return true };
+        m.has(Kind::Party, v, 0);
+        let stack = party(m, v, 0).and_then(|party| party.members.get(at)).copied();
+        let Some(Stack { troop, count: all, .. }) = stack else { return true };
         let needed = m.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
         change(m, v, |party| {
             // The script may have changed the party.
             if let Some(stack) = party.members.get_mut(at).filter(|stack| stack.troop == troop) {
-                stack.experience = needed.saturating_mul(count);
+                stack.experience = needed.saturating_mul(count.min(all));
             }
         })
     }),
-    ("party_get_banner_icon", |m, v| store(m, v, party(m, v, 1).map_or(0, |party| party.banner))),
+    ("party_get_banner_icon", |m, v| {
+        !m.has(Kind::Party, v, 1) || { store(m, v, party(m, v, 1).map_or(0, |party| party.banner)) }
+    }),
     ("party_get_extra_icon", |m, v| {
-        store(m, v, party(m, v, 1).and_then(|party| party.extra_icon).map_or(0, |icon| icon[0]))
+        !m.has(Kind::Party, v, 1) || {
+            let icon = party(m, v, 1).and_then(|party| party.extra_icon);
+            store(m, v, icon.map_or(0, |icon| icon[0]))
+        }
     }),
-    // There is one player.
     ("party_get_player_id", |m, v| {
-        store(m, v, if m.get(v, 1) == m.state.campaign.main_party { 0 } else { -1 })
+        let number = m.get(v, 1);
+        !m.has(Kind::Party, v, 1) || { store(m, v, m.online.leader_of(number).unwrap_or(-1)) }
     }),
-    ("party_is_non_player", |m, v| m.get(v, 0) != m.state.campaign.main_party),
+    ("party_is_non_player", |m, v| {
+        let number = m.get(v, 0);
+        !m.has(Kind::Party, v, 0) || {
+            number != m.state.campaign.main_party && m.online.leader_of(number).is_none()
+        }
+    }),
     ("party_get_current_terrain_variant", |m, v| {
+        if !m.has(Kind::Party, v, 1) {
+            return true;
+        }
         let place = party(m, v, 1).map(|party| [party.place[0], party.place[1]]);
         let ground = place.and_then(|place| m.data().map.ground(place));
         store(m, v, ground.map_or(0, |ground| ground.variant))

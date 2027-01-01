@@ -147,6 +147,11 @@ impl Screen {
         self.write(number, name, |part| Some(&mut part.material))
     }
 
+    /// Whether there is a part with this number.
+    pub fn has(&self, number: i64) -> bool {
+        usize::try_from(number).is_ok_and(|number| number < self.parts.len())
+    }
+
     /// Changes one of the things to choose from. They count from 0.
     pub fn set_item(&mut self, number: i64, item: i64, text: &str) -> Result<(), Words> {
         self.write(number, text, |part| part.items.get_mut(usize::try_from(item).ok()?))

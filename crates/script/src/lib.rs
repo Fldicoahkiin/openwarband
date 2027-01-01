@@ -38,6 +38,7 @@ mod ground;
 mod guest;
 mod hooks;
 mod hours;
+mod idle;
 mod items;
 mod laws;
 mod letters;
@@ -85,6 +86,7 @@ mod travel;
 mod triggers;
 mod troops;
 mod visit;
+mod wishes;
 mod words;
 mod world;
 
@@ -125,13 +127,15 @@ pub use scenes::Touching;
 pub use shown::{Making, Met, Shown};
 pub use sight::{Burst, Eye, Flow, Hanging, Holder, Hung, Sight, Skies, Weather};
 pub use state::{Kind, Position, Slots, State};
+pub use tableaus::{Added, Dress, Repainted};
 pub use talks::{Answer, Speaker, Talk};
 pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 pub use visit::Question;
+pub use wishes::{is_address, is_file_name};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 40] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 41] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
     armies::OPERATIONS,
@@ -170,6 +174,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 40] = [
     troops::OPERATIONS,
     shots::OPERATIONS,
     visit::OPERATIONS,
+    wishes::OPERATIONS,
     words::OPERATIONS,
     world::OPERATIONS,
 ];

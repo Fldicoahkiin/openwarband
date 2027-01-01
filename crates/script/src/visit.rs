@@ -72,8 +72,13 @@ impl Machine {
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[("question_box", |m, v| {
-    let mut text = |at: usize| if at < v.count { m.text(v, at) } else { String::new() };
-    let question = Question { text: text(0), yes: text(1), no: text(2) };
+    let Some(text) = m.known_text(v, 0).filter(|_| m.question.is_none()) else { return true };
+    // Without words for the answers, they are those of the game.
+    let mut answer = |at: usize, usual: &str| match at < v.count && m.raw(v, at) > 0 {
+        true => m.text(v, at),
+        false => m.words.text(usual).unwrap_or_default().to_owned(),
+    };
+    let question = Question { text, yes: answer(1, "ui_yes"), no: answer(2, "ui_no") };
     let words = [&question.text, &question.yes, &question.no].map(|own| Handed::Text(own.clone()));
     let bytes = question.text.len() + question.yes.len() + question.no.len();
     m.question = Some(question);

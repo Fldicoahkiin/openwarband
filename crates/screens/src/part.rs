@@ -187,6 +187,33 @@ pub struct Part {
 }
 
 impl Part {
+    /// The number that it stands for: where a slider is, what a box holds, and which line of a list is chosen. Nothing
+    /// else has one.
+    pub fn number(&self) -> Option<i64> {
+        let has_one = matches!(
+            self.kind,
+            Kind::Slider
+                | Kind::NumberBox
+                | Kind::WideNumber
+                | Kind::Combo
+                | Kind::ComboLabel
+                | Kind::ListBox
+        );
+        has_one.then(|| self.value.round() as i64)
+    }
+
+    /// Whether a button can stay down.
+    pub fn is_button(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Button(_)
+                | Kind::GameButton
+                | Kind::InGameButton
+                | Kind::ImageButton { .. }
+                | Kind::TableauButton { .. }
+        )
+    }
+
     pub fn new(kind: Kind) -> Self {
         Self {
             kind,

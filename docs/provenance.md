@@ -4,7 +4,14 @@
 
 OpenWarband is written anew from the rules of the original, and whoever contributes code has to be able to say where each rule comes from.
 
-**Where the original and WSE2 behave differently, WSE2 1.1.5.9 decides.**
+**Where the original and WSE2 behave differently, WSE2 1.1.5.9 decides.** These operations follow the original, since modules count on what it does:
+
+| Operation | What it does here |
+|---|---|
+| `entering_town` (36) | Holds while the party of the player is on its way to the town and all but there, or has just come to it. In WSE2 it holds while the party is still far away. |
+| `set_quest_progression` (1285) | Sets how much of the quest is done. WSE2 writes the number into the flags of the quest. |
+| `team_get_hold_fire_order`, `team_get_movement_order`, `team_get_riding_order`, `team_get_weapon_usage_order` (1784–1787) | A division above 8, such as `grc_everyone`, asks for division 0. WSE2 asks for division 8, which mostly has nobody in it. |
+| `team_get_gap_distance` (1828) | Gives the gap in steps from 1 to 6, which is 4 at the beginning. WSE2 gives the rank of the last soldier. |
 
 <a id="sources"></a>
 ## Where rules come from

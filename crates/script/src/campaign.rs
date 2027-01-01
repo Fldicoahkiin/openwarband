@@ -4,7 +4,6 @@
 use crate::{
     armies::Override,
     faces::Face,
-    items::ItemPart,
     map::Map,
     shown::Shown,
     travel::{Aim, Battle, Rest},
@@ -226,6 +225,9 @@ pub struct Quest {
     pub concluded: bool,
     /// It has been completed.
     pub finished: bool,
+    /// How much of it is done, in hundredths, as a script has said.
+    #[serde(default)]
+    pub progression: i64,
     /// The player can read about it.
     pub known: bool,
 }
@@ -455,15 +457,11 @@ pub struct Campaign {
     pub notes: Notes,
     /// How likely merchants have an item, in hundredths.
     pub offered: Vec<i64>,
-    /// The best price of anything that merchants get, or 0, and how good their things are: 100 is as usual.
-    pub dearest_goods: i64,
+    /// How good the things are that merchants get: 100 is as usual.
     pub goods_quality: i64,
     /// Hundredths of the usual price. The first number is 0 for an item, and 1 for a kind of items.
     #[serde(with = "pairs")]
     pub price_rates: BTreeMap<(i64, i64), i64>,
-    /// What scripts have changed about items.
-    #[serde(with = "pairs")]
-    pub changed_items: BTreeMap<(i64, ItemPart), i64>,
     /// The party that the player leads.
     pub main_party: i64,
     /// Troops that scripts have put into scenes, by the scene and the record of its mission template.
@@ -605,6 +603,8 @@ pub struct Data {
     pub icons: Vec<String>,
     /// The names of the sounds of `sounds.txt`.
     pub sounds: Vec<String>,
+    /// How many there are in `skins.txt`.
+    pub skins: usize,
     pub missions: Vec<crate::battle::Template>,
     /// Where each troop lives: a scene, and from the 17th bit on an entry point there.
     pub sites: Vec<i64>,
@@ -913,6 +913,10 @@ impl Campaign {
             sounds: match folder.has("sounds.txt") {
                 true => names("sounds.txt", "sounds", "id")?,
                 false => vec![],
+            },
+            skins: match folder.has("skins.txt") {
+                true => names("skins.txt", "skins", "id")?.len(),
+                false => 0,
             },
             settings: {
                 let mut both = settings("module_config.ini");

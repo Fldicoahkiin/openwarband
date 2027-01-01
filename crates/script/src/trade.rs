@@ -206,8 +206,7 @@ impl Machine {
         let Some((troop, _)) = own(self) else { return Err(nothing_there(stack)) };
         let ways = self.state.campaign.troop(troop).map_or([0; 2], |troop| troop.upgrades);
         let better = ways.get(way).copied().filter(|better| *better > 0);
-        let ready = self.upgradeable(self.state.campaign.main_party, stack);
-        let needed = self.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
+        let (ready, needed) = self.upgradeable(self.state.campaign.main_party, stack);
         let price = self.upgrade_cost(troop).saturating_mul(count.max(0));
         // The scripts may have changed the party, so it is looked at once more.
         let there = own(self).filter(|(now, _)| *now == troop).map_or(0, |(_, there)| there);

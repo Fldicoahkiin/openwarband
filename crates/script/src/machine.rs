@@ -19,6 +19,8 @@ use crate::{
     editing::Editing,
     guest::Struck,
     hooks::{Enter, Hooks},
+    idle,
+    items::ItemPart,
     laws::CampaignLaws,
     letters::Letters,
     lua::{Lua, LuaValue},
@@ -37,7 +39,7 @@ use crate::{
     shown::Tables,
     sight::Sight,
     state::{Kind, State},
-    tableaus::{self, Easel},
+    tableaus::{self, Dress, Easel},
     talks,
     text::{MOST_TEXT, fill, within},
     triggers::{Happening, Triggers},
@@ -78,6 +80,8 @@ enum How {
     Ask,
     /// The engine does not have it, but a plugin wants to know about it.
     Miss,
+    /// It does nothing, and holds.
+    Idle,
 }
 
 /// Values that may wait for a function of Lua.
@@ -256,8 +260,8 @@ pub struct Machine {
     pub pages: Pages,
     /// The tableau that a script puts things on.
     pub(crate) easel: Option<Easel>,
-    /// The tableau and its value that the thing wears which is just being made.
-    pub(crate) worn_tableau: Option<(i64, i64)>,
+    /// What the thing looks like that is just being made.
+    pub(crate) made: Option<Dress>,
     /// Presses on screens of the engine that somebody else takes, see [`Self::touch`].
     pub takes: BTreeSet<String>,
     /// The texts of the module and of the game in the language of the player. The words of the engine are among
@@ -282,6 +286,8 @@ pub struct Machine {
     pub(crate) offers: BTreeMap<(i64, i64), f64>,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
+    /// What those did before that do nothing now.
+    idled: Vec<(usize, Option<How>)>,
     pub(crate) hooks: Hooks,
     pub(crate) rule_scripts: RuleScripts,
     pub(crate) tables: Arc<Tables>,
@@ -310,6 +316,10 @@ pub struct Machine {
     pub touching: Touching,
     /// How much nearer everything looks when the player looks closely.
     pub zoom: f64,
+    /// The files that scripts have last read tables from again, by the usual one.
+    pub(crate) reloaded: BTreeMap<&'static str, String>,
+    /// What scripts have changed about kinds of items.
+    pub(crate) changed_items: BTreeMap<(i64, ItemPart), i64>,
     /// Rules that a game may exchange.
     pub laws: CampaignLaws,
     /// The other people in the game, if there are any.
@@ -376,6 +386,16 @@ impl fmt::Debug for Machine {
     }
 }
 
+/// Whether an operation that is only told takes a text in the place with this name.
+fn is_text(name: &str) -> bool {
+    const TEXTS: [&str; 3] = ["url", "file", "path_from_module_directory"];
+    name != "string_register"
+        && (name.starts_with("string_")
+            || name.ends_with("string_id")
+            || name.ends_with("_name")
+            || TEXTS.contains(&name))
+}
+
 impl Machine {
     pub fn new(program: Program, texts: Texts, state: State) -> Self {
         let mut does = vec![(None, false); operations().len()];
@@ -388,9 +408,12 @@ impl Machine {
         for name in ASKED {
             does[places[name]].0 = Some(How::Ask);
         }
+        for name in idle::EVERYWHERE {
+            does[places[name]].0 = Some(How::Idle);
+        }
         let mut program = program;
         let rule_scripts = rule_scripts(&program);
-        Self {
+        let mut machine = Self {
             values: std::mem::take(&mut program.values),
             given_texts: vec![],
             program: Arc::new(program),
@@ -411,7 +434,7 @@ impl Machine {
             pages: Pages::default(),
             takes: BTreeSet::new(),
             easel: None,
-            worn_tableau: None,
+            made: None,
             words: Translation::default(),
             mission: None,
             armies: Armies::default(),
@@ -440,8 +463,11 @@ impl Machine {
             editing: Editing::default(),
             touching: Touching::default(),
             zoom: 1.0,
+            reloaded: BTreeMap::new(),
+            changed_items: BTreeMap::new(),
             laws: CampaignLaws::default(),
             online: Online::default(),
+            idled: vec![],
             fighting: HashSet::new(),
             guests: None,
             regions: None,
@@ -475,6 +501,19 @@ impl Machine {
             too_much: None,
             complaint: None,
             stopped: None,
+        };
+        machine.idle(&idle::FOR_PLAYERS);
+        machine
+    }
+
+    /// Lets these operations do nothing, and all others what they do.
+    pub(crate) fn idle(&mut self, names: &[&str]) {
+        for (place, how) in std::mem::take(&mut self.idled) {
+            self.does[place].0 = how;
+        }
+        for place in names.iter().filter_map(|name| crate::operation::place_of(name)) {
+            let before = self.does[place].0.replace(How::Idle);
+            self.idled.push((place, before));
         }
     }
 
@@ -567,7 +606,11 @@ impl Machine {
     /// Whether an operation is only told to whoever shows the game, see [`Event::Asked`].
     pub fn tells(&self, code: u32) -> bool {
         let place = crate::operation::place(code);
-        place.is_some_and(|place| matches!(self.does[place].0, Some(How::Ask)))
+        place.is_some_and(|place| {
+            let is_wish = |(name, _): &(&str, Does)| *name == operations()[place].name;
+            matches!(self.does[place].0, Some(How::Ask))
+                || crate::wishes::OPERATIONS.iter().any(is_wish)
+        })
     }
 
     /// What was passed over so far.
@@ -812,22 +855,27 @@ impl Machine {
     /// Asks whoever shows the game for something. Texts are filled in now, since registers change.
     fn ask(&mut self, which: usize, given: Given) -> bool {
         let operation = &operations()[which];
-        let value = |at: usize| {
-            let name = operation.takes.get(at).map_or("", |taken| taken.name);
-            match name.starts_with("string_")
-                || name.ends_with("string_id")
-                || name.ends_with("_name")
-            {
-                // A number below 0 in place of a text asks for something else, such as to close a window.
-                true if self.raw(given, at) >= 0 => Handed::Text(self.text(given, at)),
-                _ => Handed::Number(self.get(given, at)),
-            }
-        };
         // Whatever else stands behind them in a file means nothing.
         let count = given.count.min(operation.takes.len());
-        let values: Vec<_> = (0..count).map(value).collect();
+        let mut values = Vec::with_capacity(count);
+        for (at, taken) in operation.takes[..count].iter().enumerate() {
+            let is_text = is_text(taken.name);
+            // A number below 0 in place of a text asks for something else, such as to close a window.
+            values.push(match is_text && self.raw(given, at) >= 0 {
+                true => match self.known_text(given, at) {
+                    Some(text) => Handed::Text(text),
+                    None => return true,
+                },
+                false => Handed::Number(self.get(given, at)),
+            });
+        }
         let bytes = values.iter().map(Handed::bytes).sum();
         self.tell(Event::Asked { operation: operation.name, values }, bytes)
+    }
+
+    /// The same for an operation that has looked at its values before.
+    pub(crate) fn wish(&mut self, operation: &str, given: Given) -> bool {
+        crate::operation::place_of(operation).is_none_or(|which| self.ask(which, given))
     }
 
     /// Runs a script that the engine itself looks for, and gives its result. There is none if the module has
@@ -1010,6 +1058,23 @@ impl Machine {
         let frame = self.frames.last()?;
         let at = usize::try_from(number).ok()?.checked_sub(1)?;
         self.given[frame.given as usize..].get(at).copied()
+    }
+
+    /// Whether there is a thing of a kind with the number that a value gives. Otherwise that is written down.
+    pub(crate) fn has(&mut self, kind: Kind, given: Given, at: usize) -> bool {
+        let number = if at < given.count { self.get(given, at) } else { -1 };
+        let count = match kind {
+            Kind::Troop => self.state.campaign.troops.len(),
+            Kind::Item => self.data.items.len(),
+            _ => self.state.slots(kind).things(),
+        };
+        let is_there = usize::try_from(number).is_ok_and(|at| at < count)
+            && (kind != Kind::Party || self.state.campaign.party(number).is_some());
+        if !is_there {
+            let (en, zh) = kind.names();
+            self.wrong(say!("there is no {en} {number}", "没有编号是 {number} 的{zh}"));
+        }
+        is_there
     }
 
     /// The agent of a troop in the present mission, the first one if there are several.
@@ -1293,6 +1358,7 @@ impl Machine {
                 self.miss(operations()[which].code, at);
                 true
             }
+            How::Idle => true,
         }
     }
 

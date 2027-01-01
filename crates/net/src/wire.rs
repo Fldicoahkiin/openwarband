@@ -364,13 +364,15 @@ impl Wire for MailPart {
                 to.push(100);
                 text.put(to);
             }
-            Self::Position(position) => {
+            Self::Position(position, is_near) => {
                 to.push(101);
                 position.put(to);
+                is_near.put(to);
             }
-            Self::Place(place) => {
+            Self::Place(place, is_near) => {
                 to.push(102);
                 place.put(to);
+                is_near.put(to);
             }
         }
     }
@@ -379,8 +381,8 @@ impl Wire for MailPart {
         match u8::take(from)? {
             bits @ 1..=32 => Some(Self::Number(Wire::take(from)?, bits)),
             100 => Some(Self::Text(Wire::take(from)?)),
-            101 => Some(Self::Position(Wire::take(from)?)),
-            102 => Some(Self::Place(Wire::take(from)?)),
+            101 => Some(Self::Position(Wire::take(from)?, Wire::take(from)?)),
+            102 => Some(Self::Place(Wire::take(from)?, Wire::take(from)?)),
             _ => None,
         }
     }
@@ -403,7 +405,7 @@ mod tests {
         same((Some("王 hello".to_owned()), vec![1.5f32, -0.0]));
         assert_eq!(written(&-64i64).len(), 1);
         let part =
-            [MailPart::Number(-5, 32), MailPart::Text("a".into()), MailPart::Place([1.0; 3])];
+            [MailPart::Number(-5, 32), MailPart::Text("a".into()), MailPart::Place([1.0; 3], true)];
         same(part.to_vec());
         same(Gear { held: [Some(3), None], ..Gear::default() });
     }

@@ -26,8 +26,8 @@ fn deformed(mission: &Mission, thing: ThingId) -> (f32, f32) {
 
 fn about(m: &mut Machine, v: Given, get: impl FnOnce(&Mission, ThingId) -> i64) -> bool {
     let thing = m.prop(v, 1);
-    let value = m.mission.as_ref().zip(thing).map_or(0, |(mission, thing)| get(mission, thing));
-    m.put(v, 0, value);
+    let value = m.mission.as_ref().zip(thing).map(|(mission, thing)| get(mission, thing));
+    value.into_iter().for_each(|value| m.put(v, 0, value));
     true
 }
 
@@ -104,8 +104,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("prop_instance_intersects_with_prop_instance", |m, v| {
         let one = m.prop(v, 0);
         let other = if m.get(v, 1) < 0 { None } else { Some(m.prop(v, 1)) };
-        // A second one that is not there meets nothing.
-        let (Some(one), false) = (one, other == Some(None)) else { return false };
+        // Without one of them it holds.
+        let (Some(one), false) = (one, other == Some(None)) else { return true };
         let Some((ground, mission)) = m.ground.clone().zip(m.mission.as_ref()) else {
             return false;
         };

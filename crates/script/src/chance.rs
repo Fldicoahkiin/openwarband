@@ -12,7 +12,7 @@ const ATTRIBUTES: i64 = 20;
 const SKILLS: i64 = 3;
 
 /// What merchants may have, by `header_items.py`.
-const MERCHANDISE: i64 = 0x1_0000;
+pub(crate) const MERCHANDISE: i64 = 0x1_0000;
 
 /// Prisoners in a template, by `header_parties.py`.
 const PRISONER: i64 = 1;
@@ -188,14 +188,13 @@ impl Machine {
         let Wanted { kind, faction, count } = wanted;
         let data = self.data.clone();
         let campaign = &self.state.campaign;
-        let (most, quality) = (campaign.dearest_goods, campaign.goods_quality);
+        let quality = campaign.goods_quality;
         let weights: Vec<_> = (data.items.iter().zip(0..))
             .map(|(item, number)| {
                 let theirs = |faction| item.factions.is_empty() || item.factions.contains(&faction);
                 let fits = item.kind() == kind
                     && item.flags & MERCHANDISE != 0
-                    && faction.is_none_or(theirs)
-                    && (most <= 0 || item.value <= most);
+                    && faction.is_none_or(theirs);
                 let offered = campaign.offered.get(number).copied().unwrap_or(100);
                 if fits { (item.abundance.max(0) * offered.max(0)) as f64 } else { 0.0 }
             })

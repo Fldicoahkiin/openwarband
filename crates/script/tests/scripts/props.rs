@@ -284,7 +284,7 @@ fn what_a_scene_does_not_have_is_told() {
     );
     let (mut machine, _) = begin("lacking", module, &[], &[]);
     run(&mut machine, "go");
-    assert_eq!(machine.state.registers[1..5], [-1, -1, 0, 0]);
+    assert_eq!(machine.state.registers[1..5], [5, -1, 0, 0]);
     let told = [
         "there is no prop instance 99 in this scene",
         "there is no scene prop 44",
@@ -421,8 +421,10 @@ fn a_prop_that_is_struck_breaks_and_its_triggers_say_what_that_does() {
         )
         .script("destroyed", "store_trigger_param_2 $breaker\nval_add $broken 1");
     let (mut machine, global) = begin("struck", module, &[], &[(-42, "hit"), (-43, "destroyed")]);
+    machine.mission.as_mut().unwrap().arrive(soldier(0, 0, Vec3::ZERO, &[])).unwrap();
+    machine.mission.as_mut().unwrap().arrive(soldier(0, 0, Vec3::ZERO, &[])).unwrap();
     let strike = |machine: &mut Machine, damage: i64| {
-        let values = [1, 7, damage, 1].map(openwarband_script::Handed::Number);
+        let values = [1, 1, damage, 1].map(openwarband_script::Handed::Number);
         machine.call("prop_instance_receive_damage", &values).unwrap();
         machine.mission.as_ref().unwrap().things.get(1).unwrap().clone()
     };
@@ -430,10 +432,10 @@ fn a_prop_that_is_struck_breaks_and_its_triggers_say_what_that_does() {
     let door = strike(&mut machine, 30);
     assert_eq!((door.hit_points, door.solid), (40.0, true));
     let told = ["$prop", "$damage", "$by", "$attacker"].map(|name| global(&machine, name));
-    assert_eq!(told, [1, 30, 7, 7]);
+    assert_eq!(told, [1, 30, 1, 1]);
     let door = strike(&mut machine, 45);
     assert_eq!((door.hit_points, door.solid), (-5.0, false));
-    assert_eq!((global(&machine, "$broken"), global(&machine, "$breaker")), (1, 7));
+    assert_eq!((global(&machine, "$broken"), global(&machine, "$breaker")), (1, 1));
     // What is broken cannot be broken again.
     strike(&mut machine, 45);
     assert_eq!(global(&machine, "$broken"), 1);
@@ -484,11 +486,12 @@ fn a_prop_that_strikes_itself_is_struck_again_in_the_next_step() {
         .script(
             "hit",
             "val_add $hits 1
-             prop_instance_receive_damage 1 7 1 1
-             prop_instance_receive_damage 1 7 1 1",
+             prop_instance_receive_damage 1 0 1 1
+             prop_instance_receive_damage 1 0 1 1",
         )
-        .script("go", "scene_prop_set_hit_points 1 1000000\nprop_instance_receive_damage 1 7 1 1");
+        .script("go", "scene_prop_set_hit_points 1 1000000\nprop_instance_receive_damage 1 0 1 1");
     let (mut machine, global) = begin("again", module, &[], &[(-42, "hit")]);
+    machine.mission.as_mut().unwrap().arrive(soldier(0, 0, Vec3::ZERO, &[])).unwrap();
     run(&mut machine, "go");
     assert_eq!(global(&machine, "$hits"), 1);
     // Two come out of each.
@@ -574,10 +577,10 @@ fn what_breaks_because_something_else_has_waits_for_the_next_step() {
              val_mul $order 10
              val_add $order :door
              eq :door 1
-             prop_instance_receive_damage 4 7 100
+             prop_instance_receive_damage 4 -1 100
              scene_prop_get_hit_points $left 4",
         )
-        .script("go", "prop_instance_receive_damage 1 7 100");
+        .script("go", "prop_instance_receive_damage 1 -1 100");
     let (mut machine, global) = begin("chain", module, &[], &[(-43, "broken")]);
     run(&mut machine, "go");
     // The other door is broken at once, and its triggers run later.

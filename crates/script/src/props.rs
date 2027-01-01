@@ -4,6 +4,7 @@
 
 use crate::{
     Position,
+    extras::MOST_LEVEL,
     machine::{Does, Event, Given, Machine, Next, Source},
     online::Role,
     state::Kind,
@@ -287,15 +288,15 @@ impl Machine {
     }
 }
 
-/// Writes a number that belongs to the thing in the second place.
-fn number(m: &mut Machine, v: Given, otherwise: i64, get: fn(&Mission, &Thing) -> i64) -> bool {
+/// Writes a number that belongs to the thing in the second place. Without that, nothing is written.
+fn number(m: &mut Machine, v: Given, get: fn(&Mission, &Thing) -> i64) -> bool {
     let thing = m.prop(v, 1);
     let found = m
         .mission
         .as_ref()
         .zip(thing)
         .and_then(|(mission, thing)| Some(get(mission, mission.things.get(thing)?)));
-    m.put(v, 0, found.unwrap_or(otherwise));
+    found.into_iter().for_each(|found| m.put(v, 0, found));
     true
 }
 
@@ -332,6 +333,23 @@ fn count(m: &mut Machine, v: Given, sort: Sort) -> bool {
     let count = m.mission.as_ref().map_or(0, |mission| mission.things.of(sort, kind).len());
     m.put(v, 0, count as i64);
     true
+}
+
+/// Puts an item where `set_spawn_position` has said. A used one has lost a shot, or all that a shield can take.
+fn spawn_item(m: &mut Machine, v: Given, is_used: bool) -> bool {
+    let (kind, modifier) = (m.get(v, 0), m.get(v, 1) as i32);
+    let seconds = if v.count > 2 { m.get(v, 2) as f32 } else { 0.0 };
+    let kinds = m.mission.as_ref().map(|mission| &mission.rules.items);
+    let known = u32::try_from(kind).ok().zip(kinds);
+    let item = known.filter(|(kind, kinds)| kinds.get(*kind as usize).is_some());
+    let Some(mut item) = item.map(|(kind, kinds)| Item::new(kinds, kind, modifier)) else {
+        m.wrong(say!("there is no item {kind}", "没有编号是 {kind} 的物品"));
+        return true;
+    };
+    if is_used {
+        (item.ammo, item.hit_points) = ((item.ammo - 1).max(0), 0);
+    }
+    m.spawn_thing(|mission, at| mission.drop_item(item, at, seconds))
 }
 
 /// Counts those of the kind of the thing that comes first as looked at, since their list is gone through.
@@ -407,9 +425,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let number = m.get(v, 0);
         m.mission.as_ref().is_some_and(|mission| mission.things.find(number).is_some())
     }),
-    ("prop_instance_get_scene_prop_kind", |m, v| number(m, v, -1, |_, thing| thing.kind)),
-    ("prop_instance_get_variation_id", |m, v| number(m, v, 0, |_, t| t.variations[0].into())),
-    ("prop_instance_get_variation_id_2", |m, v| number(m, v, 0, |_, t| t.variations[1].into())),
+    ("prop_instance_get_scene_prop_kind", |m, v| number(m, v, |_, thing| thing.kind)),
+    ("prop_instance_get_variation_id", |m, v| number(m, v, |_, t| t.variations[0].into())),
+    ("prop_instance_get_variation_id_2", |m, v| number(m, v, |_, t| t.variations[1].into())),
     ("prop_instance_set_variation_id", |m, v| {
         let value = m.get(v, 1) as i32;
         change(m, v, |thing| thing.variations[0] = value)
@@ -455,13 +473,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("prop_instance_initialize_rotation_angles", |m, v| change(m, v, |thing| thing.rolled = 0.0)),
     ("prop_instance_stop_animating", |m, v| change(m, v, |thing| thing.moves = None)),
-    ("prop_instance_is_animating", |m, v| number(m, v, 0, |_, t| t.moves.is_some().into())),
+    ("prop_instance_is_animating", |m, v| number(m, v, |_, t| t.moves.is_some().into())),
     // How they are.
     ("prop_instance_enable_physics", |m, v| {
         let solid = m.get(v, 1) != 0;
         change(m, v, |thing| thing.solid = solid)
     }),
-    ("scene_prop_get_visibility", |m, v| number(m, v, 0, |_, thing| thing.visible.into())),
+    ("scene_prop_get_visibility", |m, v| number(m, v, |_, thing| thing.visible.into())),
     ("scene_prop_set_visibility", |m, v| {
         let visible = m.get(v, 1) != 0;
         change(m, v, |thing| {
@@ -483,15 +501,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             mission.fade_thing(thing, 1.0, seconds);
         })
     }),
-    ("scene_prop_get_team", |m, v| number(m, v, -1, |_, thing| thing.team.into())),
+    ("scene_prop_get_team", |m, v| number(m, v, |_, thing| thing.team.into())),
     ("scene_prop_set_team", |m, v| {
         let team = m.get(v, 1) as i32;
         change(m, v, |thing| thing.team = team)
     }),
-    ("scene_prop_get_hit_points", |m, v| number(m, v, 0, |_, thing| thing.hit_points as i64)),
-    ("scene_prop_get_max_hit_points", |m, v| {
-        number(m, v, 0, |_, thing| thing.most_hit_points as i64)
-    }),
+    ("scene_prop_get_hit_points", |m, v| number(m, v, |_, thing| thing.hit_points as i64)),
+    ("scene_prop_get_max_hit_points", |m, v| number(m, v, |_, thing| thing.most_hit_points as i64)),
     ("scene_prop_set_hit_points", |m, v| {
         let points = points(m, v, 1);
         change(m, v, |thing| (thing.hit_points, thing.most_hit_points) = (points, points))
@@ -506,7 +522,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("prop_instance_receive_damage", |m, v| {
         let (by, damage) = (m.get(v, 1), m.get(v, 2) as f32);
         let Some(thing) = m.prop(v, 0) else { return true };
-        if v.count < 4 || m.get(v, 3) == 0 {
+        if by >= 0 && m.whom(v, 1).is_none() || damage < 0.0 {
+            return true;
+        }
+        if m.get(v, 3) == 0 || by < 0 {
             m.break_prop(thing, by, damage);
             return true;
         }
@@ -535,18 +554,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         m.spawn_thing(|mission, at| mission.spawn(Sort::SpawnedProp, kind, at))
     }),
-    ("spawn_item", |m, v| {
-        let (kind, modifier) = (m.get(v, 0), m.get(v, 1) as i32);
-        let seconds = if v.count > 2 { m.get(v, 2) as f32 } else { 0.0 };
-        let kinds = m.mission.as_ref().map(|mission| &mission.rules.items);
-        let known = u32::try_from(kind).ok().zip(kinds);
-        let item = known.filter(|(kind, kinds)| kinds.get(*kind as usize).is_some());
-        let Some(item) = item.map(|(kind, kinds)| Item::new(kinds, kind, modifier)) else {
-            m.wrong(say!("there is no item {kind}", "没有编号是 {kind} 的物品"));
-            return true;
-        };
-        m.spawn_thing(|mission, at| mission.drop_item(item, at, seconds))
-    }),
+    ("spawn_item", |m, v| spawn_item(m, v, false)),
+    ("spawn_item_without_refill", |m, v| spawn_item(m, v, true)),
     ("replace_scene_props", |m, v| replace_all(m, v, Sort::Prop)),
     ("replace_scene_items_with_scene_props", |m, v| replace_all(m, v, Sort::Item)),
     ("replace_prop_instance", |m, v| {
@@ -559,7 +568,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("scene_prop_remove", |m, v| {
         look_at_kind(m, v);
-        does(m, v, |mission, thing| mission.things.remove(thing))
+        // What lies there and is no prop stays, and only the server takes anything away.
+        let is_guest = m.online.role == crate::online::Role::Guest;
+        does(m, v, |mission, thing| {
+            let is_prop = mission.things.get(thing).is_some_and(|own| own.sort.is_prop());
+            if is_prop && !is_guest {
+                mission.things.remove(thing);
+            }
+        })
     }),
     // Sounds in the scene.
     ("play_sound_at_position", |m, v| {
@@ -572,6 +588,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("prop_instance_stop_sound", |m, v| {
         m.prop(v, 0).is_none_or(|thing| m.sound(None, Source::Prop(thing), 0))
+    }),
+    // The engine plays no sounds of a module yet, so no prop has one that goes on.
+    ("prop_instance_get_sound_progress", |m, v| number(m, v, |_, _| -1)),
+    ("prop_instance_set_forced_lod", |m, v| {
+        let level = u8::try_from(m.get(v, 1)).ok().filter(|level| *level <= MOST_LEVEL);
+        change(m, v, |thing| thing.level = level.unwrap_or(thing.level))
     }),
     ("agent_play_sound", |m, v| {
         let sound = m.get(v, 1);

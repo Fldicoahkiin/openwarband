@@ -179,6 +179,11 @@ impl PlantKind {
         self.flags & 0x40_0000 != 0
     }
 
+    /// The variant of a country that it grows in and no other one, or 0. See [`Code::variant`].
+    pub fn variant(&self) -> u32 {
+        (self.flags >> 48 & 0x7f) as u32
+    }
+
     /// A share without a unit. Kinds of the game range from 0 to 1,500.
     pub fn density(&self) -> u32 {
         (self.flags >> 32 & 0xffff) as u32

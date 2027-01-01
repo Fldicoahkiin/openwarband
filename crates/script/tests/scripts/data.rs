@@ -104,7 +104,7 @@ fn items_tell_their_numbers() {
 }
 
 #[test]
-fn what_scripts_change_about_items_is_part_of_the_game() {
+fn what_scripts_change_about_items_lasts_and_is_in_no_saved_game() {
     let (mut machine, global) = after(
         "changed_items",
         goods(Module::default()),
@@ -116,9 +116,18 @@ fn what_scripts_change_about_items_is_part_of_the_game() {
     );
     assert_eq!(machine.mistakes().count(), 1);
     let file = machine.save();
-    machine.state.campaign.changed_items.clear();
     machine.load(&file).unwrap();
-    assert_eq!(machine.item_part(1, openwarband_script::ItemPart::BodyArmor), 77);
+    let armor = openwarband_script::ItemPart::BodyArmor;
+    assert_eq!(machine.item_part(1, armor), 77);
+    // Otherwise a script that adds something each time would add more and more.
+    let (mut other, _) = after(
+        "unchanged",
+        goods(Module::default()),
+        "assign $a 1\nassign $b 1\nassign $c 1\nassign $d 1\nassign $e 1",
+    );
+    let usual = other.item_part(1, armor);
+    other.load(&file).unwrap();
+    assert!(usual != 77 && other.item_part(1, armor) == usual);
 }
 
 /// Hair 1 and age 6, as in Native.
@@ -163,7 +172,7 @@ fn experience_makes_levels_and_levels_bring_points() {
         "points",
         Module::default(),
         "add_xp_to_troop 5000 trp_2\nstore_character_level $a trp_2\ntroop_set_skill_points trp_1 4\ntroop_set_skill_points trp_1 -1\ntroop_get_skill_points $b trp_1\ntroop_set_skill trp_1 3 12\nstore_skill_level $c 3 trp_1\ntroop_set_attribute trp_1 0 99\nstore_attribute_level $d trp_1 0\ntroop_set_proficiency trp_1 0 5000\nstore_proficiency_level $e trp_1 0",
-        [("$a", 3), ("$b", 4), ("$c", 12), ("$d", 99), ("$e", 1000)],
+        [("$a", 3), ("$b", 4), ("$c", 10), ("$d", 99), ("$e", 999)],
     );
 }
 
@@ -316,9 +325,6 @@ fn merchants_get_what_the_module_lets_them_have() {
 
     let with_faction = format!("{clear}troop_add_merchandise_with_faction trp_1 fac_0 3 20");
     let (machine, _) = after("theirs", goods(Module::default()), &with_faction);
-    assert!(of(&machine).iter().all(|(item, _)| *item == 1));
-    let cheap = format!("{clear}set_merchandise_max_value 500\ntroop_add_merchandise trp_1 3 20");
-    let (machine, _) = after("cheap", goods(Module::default()), &cheap);
     assert!(of(&machine).iter().all(|(item, _)| *item == 1));
     let chosen = format!(
         "{clear}reset_item_probabilities 0\nset_item_probability_in_merchandise itm_2 50\ntroop_add_merchandise trp_1 3 20\ntroop_add_merchandise trp_1 13 5"

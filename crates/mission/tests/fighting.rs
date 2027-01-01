@@ -869,7 +869,7 @@ fn a_bone_that_a_script_turns_takes_along_what_hangs_from_it() {
     let after = foot(&mission);
     assert!((before.y - 0.7).abs() < 1e-3 && (after.x + 0.7).abs() < 1e-3, "{before} {after}");
     let hit = mission.first_on(Vec3::new(-3.0, 0.0, 1.0), Vec3::new(3.0, 0.0, 1.0), 100).0;
-    assert!(hit.is_some_and(|(id, at)| id == 0 && at.x < -0.2), "{hit:?}");
+    assert!(hit.is_some_and(|(id, at, _)| id == 0 && at.x < -0.2), "{hit:?}");
 }
 
 #[test]

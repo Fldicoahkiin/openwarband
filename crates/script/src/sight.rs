@@ -4,6 +4,7 @@
 //! since scripts ask for that too.
 
 use crate::{
+    extras::MOST_LEVEL,
     machine::{Does, Given, Machine},
     online::Role,
     state::Position,
@@ -555,19 +556,24 @@ pub(crate) fn take_from(m: &mut Machine, from: Holder, which: Option<i64>) {
     });
 }
 
-/// Hangs something onto the thing whose trigger runs, or puts it at a place.
-fn hang(m: &mut Machine, what: Hung, at: Option<Position>) -> bool {
+/// The prop or the item that the trigger belongs to which runs.
+fn holder(m: &Machine) -> Option<Holder> {
     let happening = &m.happening;
     let prop = happening.thing.map(|prop| prop as i64);
-    let first = prop.or(happening.values.first().copied());
-    let holder = match (at, happening.place, first) {
-        (Some(at), ..) => Some(Holder::Place(at)),
-        (None, Some(Place::Prop(_)), Some(prop)) => Some(Holder::Prop(prop)),
-        (None, Some(Place::Item(kind)), Some(agent)) if happening.kind == ON_INIT_ITEM => {
-            Some(Holder::Item { agent, kind })
+    let first = prop.or(happening.values.first().copied())?;
+    match happening.place? {
+        Place::Prop(_) => Some(Holder::Prop(first)),
+        Place::Item(kind) if happening.kind == ON_INIT_ITEM => {
+            Some(Holder::Item { agent: first, kind })
         }
         _ => None,
-    };
+    }
+}
+
+/// Hangs something onto the thing whose trigger runs, or puts it at a place.
+fn hang(m: &mut Machine, what: Hung, at: Option<Position>) -> bool {
+    let holder = at.map(Holder::Place).or_else(|| holder(m));
+    let happening = &m.happening;
     let (offset, color) = (happening.offset, happening.color);
     let thing = |mission: &Mission| Some(mission.things.get(happening.thing?)?.sort);
     let sort = m.mission.as_deref().and_then(thing);
@@ -763,6 +769,36 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let (system, count) = (m.get(v, 0), m.get(v, 1).max(0));
         let seconds = m.get(v, 2).max(0) as f32 / 100.0;
         hang(m, Hung::Particles { system, flow: Flow::Some { count, seconds } }, None)
+    }),
+    // WSE2 reads the level from a second value, of which its header knows nothing, and only looks at the first one.
+    ("set_forced_lod", |m, v| {
+        let (first, last) = (m.get(v, 0), m.get(v, v.count.saturating_sub(1)));
+        if !(0..=i64::from(MOST_LEVEL)).contains(&first) {
+            return true;
+        }
+        let level = last.clamp(0, MOST_LEVEL.into()) as u8;
+        match holder(m) {
+            Some(Holder::Prop(prop)) => {
+                let mission = m.mission.as_mut();
+                let prop = mission.and_then(|own| Some((own.things.find(prop)?, own)));
+                prop.into_iter().for_each(|(prop, own)| {
+                    own.things.change(prop, |thing| thing.level = level);
+                });
+            }
+            Some(Holder::Item { .. }) => {
+                m.made.iter_mut().for_each(|made| made.level = level);
+            }
+            _ => {}
+        }
+        true
+    }),
+    // From whatever the trigger belongs to that runs.
+    ("particle_system_remove", |m, v| {
+        let system = if v.count > 0 { m.get(v, 0) } else { -1 };
+        if let Some(holder) = holder(m) {
+            take_from(m, holder, Some(system).filter(|system| *system != -1));
+        }
+        true
     }),
     ("particle_system_burst", burst),
     ("particle_system_burst_no_sync", burst),

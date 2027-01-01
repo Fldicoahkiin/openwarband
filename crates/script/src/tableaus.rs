@@ -3,8 +3,9 @@
 use crate::{
     Place, Position,
     campaign::{AT_HAND, Data, Thing, whole},
-    machine::{Does, Given, Machine},
+    machine::{Does, Given, MOST_NAME, Machine},
     program::{Part, Program},
+    text::within,
 };
 use openwarband_module::Table;
 use openwarband_screens::{Action, Lamp, Lens, Painted, Painting, Paintings, Stand, View, Worn};
@@ -40,6 +41,102 @@ pub(crate) fn read(program: &mut Program, table: &Table) -> Vec<TableauKind> {
         }
     };
     table.rows("tableaus").iter().map(kind).collect()
+}
+
+/// What scripts do to a thing when it is made.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dress {
+    /// The tableau that it wears, and its value.
+    pub tableau: Option<(i64, i64)>,
+    /// Meshes that it gets besides its own.
+    pub more: Vec<Added>,
+    /// Other materials for its meshes, in the order in which they were given.
+    pub materials: Vec<Repainted>,
+    /// The level of detail that it is always drawn at, or 0.
+    pub level: u8,
+    /// Colours for all corners of one of its meshes, as red, green, blue and how much it covers.
+    pub colors: Vec<(usize, u32)>,
+}
+
+/// A mesh that a thing gets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Added {
+    pub mesh: String,
+    /// The material that it has instead of its own.
+    pub material: Option<String>,
+    /// For which levels of detail, from the first one up to before the second one.
+    pub levels: [u32; 2],
+    pub color: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repainted {
+    /// One of its meshes, or all of them.
+    pub part: Option<usize>,
+    pub material: String,
+    pub levels: [u32; 2],
+}
+
+/// Changes of one thing of each kind.
+const MOST_CHANGES: usize = 64;
+/// Levels of detail that a mesh can have.
+const LEVELS: u32 = 16;
+
+/// The levels of detail that two values name. Without them, or with 0 for the end, all are meant.
+fn levels(m: &Machine, v: Given, at: usize) -> Option<[u32; 2]> {
+    let [first, end] = [m.get(v, at), m.get(v, at + 1)];
+    let first = u32::try_from(first).ok().filter(|first| *first < LEVELS)?;
+    let end = u32::try_from(end).ok().filter(|end| *end > 0).unwrap_or(LEVELS);
+    Some([first, end.min(LEVELS)])
+}
+
+/// A name as it stands in the resources.
+fn name(m: &mut Machine, v: Given, at: usize) -> Option<String> {
+    let text = m.known_text(v, at)?;
+    Some(within(&text, MOST_NAME).replace(' ', "_"))
+}
+
+/// Adds a mesh to the item that is being made, if one is.
+fn add_mesh(m: &mut Machine, v: Given, has_material: bool) -> bool {
+    let after = 1 + usize::from(has_material);
+    let Some(mesh) = name(m, v, 0) else { return true };
+    let material = if has_material { Some(name(m, v, 1)) } else { None };
+    if material == Some(None) {
+        return true;
+    }
+    // A colour that covers half or more of what is there is no colour in WSE2.
+    let color = (v.count > after + 2).then(|| m.get(v, after + 2));
+    let color = color.filter(|color| (0..1 << 31).contains(color)).map(|color| color as u32);
+    let (levels, material) = (levels(m, v, after), material.flatten());
+    if let (Some(levels), Some(made)) = (levels, m.made.as_mut())
+        && made.more.len() < MOST_CHANGES
+    {
+        made.more.push(Added { mesh, material, levels, color });
+    }
+    true
+}
+
+fn set_material(m: &mut Machine, v: Given) -> bool {
+    let Some(material) = name(m, v, 0) else { return true };
+    let part = m.get(v, 1);
+    let (part, all) = (usize::try_from(part).ok(), part == -1);
+    if let (Some(levels), Some(made)) = (levels(m, v, 2), m.made.as_mut())
+        && (part.is_some() || all)
+        && made.materials.len() < MOST_CHANGES
+    {
+        made.materials.push(Repainted { part, material, levels });
+    }
+    true
+}
+
+fn set_color(m: &mut Machine, v: Given) -> bool {
+    let (part, color) = (usize::try_from(m.get(v, 0)), m.get(v, 1) as u32);
+    if let (Ok(part), Some(made)) = (part, m.made.as_mut())
+        && made.colors.len() < MOST_CHANGES
+    {
+        made.colors.push((part, color));
+    }
+    true
 }
 
 /// What a script is painting, and what it has said about the next people on it.
@@ -351,6 +448,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             }
         })
     }),
+    ("cur_item_add_mesh", |m, v| add_mesh(m, v, false)),
+    ("cur_item_add_mesh_with_material", |m, v| add_mesh(m, v, true)),
+    ("cur_item_set_material", set_material),
+    ("cur_item_mesh_set_color", set_color),
     ("cur_item_set_tableau_material", |m, v| m.wear(v)),
     ("cur_scene_prop_set_tableau_material", |m, v| m.wear(v)),
     ("cur_map_icon_set_tableau_material", |m, v| m.wear(v)),
@@ -371,22 +472,28 @@ impl Machine {
     fn wear(&mut self, given: Given) -> bool {
         // Banners have the number of the troop that they stand for, and no value of their own.
         let value = if given.count > 1 { self.get(given, 1) } else { 0 };
-        self.worn_tableau = Some((self.get(given, 0), value));
+        let tableau = Some((self.get(given, 0), value));
+        self.made.get_or_insert_default().tableau = tableau;
         true
     }
 
     /// Runs what a thing does when it is made, and gives the tableau that it wears then and its value. `values` are
     /// what its trigger is told: for an item who has it, by the number of the agent and of the troop.
     pub fn tableau_of(&mut self, thing: Place, values: &[i64]) -> Option<(i64, i64)> {
+        self.dress_of(thing, values).tableau
+    }
+
+    /// The same with everything else that scripts do to how it looks.
+    pub fn dress_of(&mut self, thing: Place, values: &[i64]) -> Dress {
         // `ti_on_init_item`, `ti_on_init_scene_prop` and `ti_on_init_map_icon`.
         let begins = match thing {
             Place::Item(_) => -50,
             Place::Prop(_) => -40,
             Place::Icon(_) => -70,
-            _ => return None,
+            _ => return Dress::default(),
         };
-        self.worn_tableau = None;
+        let outside = self.made.replace(Dress::default());
         self.event(thing, begins, values);
-        self.worn_tableau.take()
+        std::mem::replace(&mut self.made, outside).unwrap_or_default()
     }
 }

@@ -20,6 +20,10 @@ use std::{collections::BTreeMap, f32::consts::TAU, sync::Arc};
 const EYES: f32 = 1.6;
 /// Metres that a ray goes if nobody says how far.
 const FAR: f32 = 1000.0;
+/// Metres that a ray for people goes at most, and if nobody says how far.
+const MOST_FAR: f32 = 10_000.0;
+/// Points of the path of a missile that scripts can ask for.
+const POINTS: usize = 500;
 /// Levels of detail are counted from 1 up to this one.
 pub(crate) const MOST_LEVEL: u8 = 5;
 
@@ -492,24 +496,20 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         // The way that he looks does not belong to it.
         place.is_none_or(|place| m.put_position(v, 0, Frame::upright(place.at, 0.0).into()))
     }),
-    ("team_get_gap_distance", |m, v| {
-        look_at_all(m);
-        let (team, division) = (m.get(v, 1), m.get(v, 2));
-        let gap = m.mission.as_ref().map_or(0.0, |mission| mission.gap(team, division));
-        m.put(v, 0, (gap * 100.0).round() as i64);
-        true
-    }),
     ("cast_ray_agents", |m, v| {
-        let ray = Frame::from(m.position(v, 2));
-        let far = if v.count > 3 { m.values(v).real(3) } else { FAR };
-        let to = ray.at + ray.axes.y_axis.normalize_or_zero() * far.clamp(-FAR, FAR);
+        let Some([_, ray]) = m.known_positions(v, [1, 2]) else { return true };
+        let ray = Frame::from(ray);
+        let far = m.values(v).real(3);
+        let far = if far == 0.0 { MOST_FAR } else { far };
+        let to = ray.at + ray.axes.y_axis.normalize_or_zero() * far.clamp(-MOST_FAR, MOST_FAR);
         look_at_all(m);
         let most = m.steps_left();
         let found = m.mission.as_ref().map(|mission| mission.first_on(ray.at, to, most));
         let (found, cost) = found.unwrap_or((None, 0));
         m.look(cost as usize);
-        let Some((id, at)) = found else { return false };
-        m.put(v, 0, id as i64);
+        m.put(v, 0, found.map_or(-1, |(id, ..)| id as i64));
+        let Some((_, at, bone)) = found else { return false };
+        m.state.registers[0] = bone as i64;
         m.put_position(v, 1, Position::from(Frame { at, axes: ray.axes }))
     }),
     ("position_align_to_ground", |m, v| {
@@ -546,12 +546,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("missile_get_path_point_position", |m, v| {
-        let (point, number) = (m.get(v, 1).clamp(0, 499) as usize, m.get(v, 2));
-        m.look(m.mission.as_ref().map_or(0, |mission| mission.missiles.len()));
-        let mission = m.mission.as_ref();
-        let at = mission.and_then(|own| Some(own.path_point(own.missile(number)?, point)));
+        let point = usize::try_from(m.get(v, 1)).ok().filter(|point| *point < POINTS);
+        let (Some(missile), Some(point)) = (m.known_missile(v, 2), point) else { return true };
         m.look(point);
-        at.is_none_or(|at| m.put_position(v, 0, Frame::upright(at, 0.0).into()))
+        let Some(mission) = &m.mission else { return true };
+        let [from, to] = [point, point + 1].map(|point| mission.path_point(&missile, point));
+        m.put_position(v, 0, crate::shots::along(from, to - from))
     }),
     ("missile_remove_on_hit", |m, _| {
         m.removes_missile = true;

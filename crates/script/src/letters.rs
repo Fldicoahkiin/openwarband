@@ -5,15 +5,24 @@
 
 use crate::{
     machine::{Does, Given, Machine},
-    shown::or,
     state::Position,
-    text::{MOST_TEXT, REGISTERS, within},
+    text::{REGISTERS, within},
 };
 use openwarband_words::say;
 use std::collections::VecDeque;
 
 /// Parts of one message.
-pub(crate) const MOST_PARTS: usize = 512;
+pub(crate) const MOST_PARTS: usize = 4095;
+/// Bits of a whole message, and of them those of its head.
+const MOST_BITS: usize = 4095;
+const HEAD: usize = 24;
+/// Bytes of one text in it.
+const LONGEST_PART: usize = 299;
+/// Bits of a turn, which has four parts.
+const TURN: usize = 4 * 12;
+/// Metres from one step of a coordinate to the next, and its bits: for a place in the scene and for one that is near
+/// another.
+const STEPS: [(f32, usize); 2] = [(0.01, 17), (0.02, 10)];
 
 /// Something in a message.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,12 +30,35 @@ pub enum MailPart {
     /// So many bits of a number, 32 at most.
     Number(i64, u8),
     Text(String),
-    Position(Position),
+    /// Whether it is near another one, which takes fewer bits.
+    Position(Position, bool),
     /// Only the place of a position.
-    Place([f32; 3]),
+    Place([f32; 3], bool),
+}
+
+/// How many bits the coordinates of a place have.
+fn bits_of(is_near: bool) -> usize {
+    3 * STEPS[usize::from(is_near)].1
+}
+
+/// A place as it arrives: cut down to the step below.
+fn in_steps(place: [f32; 3], is_near: bool) -> [f32; 3] {
+    let step = f64::from(STEPS[usize::from(is_near)].0);
+    // What lies on a step stays there, although it has no exact number.
+    place.map(|at| ((f64::from(at) / step + 1e-4).floor() * step) as f32)
 }
 
 impl MailPart {
+    /// What it takes of a message of WSE2, which modules have been made for.
+    fn bits(&self) -> usize {
+        match self {
+            Self::Number(_, bits) => (*bits).into(),
+            Self::Text(text) => 16 + 8 * text.len(),
+            Self::Position(_, is_near) => bits_of(*is_near) + TURN,
+            Self::Place(_, is_near) => bits_of(*is_near),
+        }
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         size_of::<Self>() + if let Self::Text(text) = self { text.len() } else { 0 }
     }
@@ -38,7 +70,7 @@ impl MailPart {
                 let bits = bits.clamp(1, 32);
                 Self::Number(low_bits(number, bits), bits)
             }
-            Self::Text(text) => Self::Text(within(&text, MOST_TEXT).to_owned()),
+            Self::Text(text) => Self::Text(within(&text, LONGEST_PART).to_owned()),
             part => part,
         }
     }
@@ -48,12 +80,13 @@ impl MailPart {
 #[derive(Clone, Debug)]
 pub(crate) struct Letters {
     written: Vec<Vec<MailPart>>,
-    pub(crate) read: VecDeque<MailPart>,
+    /// Nothing while no message is handled.
+    pub(crate) read: Option<VecDeque<MailPart>>,
 }
 
 impl Default for Letters {
     fn default() -> Self {
-        Self { written: vec![vec![]; REGISTERS], read: VecDeque::new() }
+        Self { written: vec![vec![]; REGISTERS], read: None }
     }
 }
 
@@ -62,40 +95,59 @@ fn low_bits(number: i64, bits: u8) -> i64 {
     if bits >= 32 { i64::from(number as i32) } else { number & ((1 << bits) - 1) }
 }
 
-fn bits(m: &Machine, v: Given, at: usize) -> u8 {
-    or(m, v, at, 32).clamp(1, 32) as u8
+/// How many bits a value says, or nothing if a number cannot have so many.
+fn bits(m: &Machine, v: Given, at: usize) -> Option<u8> {
+    let bits = if at < v.count { m.get(v, at) } else { 32 };
+    u8::try_from(bits).ok().filter(|bits| (1..=32).contains(bits))
 }
 
 impl Machine {
-    /// The parts in a message register.
-    pub(crate) fn letter(&self, register: i64) -> Vec<MailPart> {
-        let register = usize::try_from(register).ok();
-        register.and_then(|at| self.letters.written.get(at)).cloned().unwrap_or_default()
-    }
-
-    fn write_part(&mut self, register: i64, part: MailPart) -> bool {
-        self.spend(part.bytes());
-        let letter = usize::try_from(register).ok().and_then(|at| self.letters.written.get_mut(at));
-        match letter {
-            None => self.wrong(say!(
+    /// The parts in the message register that a value names. If there is none, that is written down.
+    pub(crate) fn letter(&mut self, given: Given, at: usize) -> Option<&mut Vec<MailPart>> {
+        let register = self.get(given, at);
+        let place = usize::try_from(register).ok().filter(|at| *at < self.letters.written.len());
+        if place.is_none() {
+            self.wrong(say!(
                 "there is no message register {register}",
                 "没有编号是 {register} 的消息寄存器"
-            )),
-            Some(letter) if letter.len() >= MOST_PARTS => {
-                self.wrong(say!(
-                    "a message has {MOST_PARTS} parts at most",
-                    "一条消息最多 {MOST_PARTS} 段"
-                ));
-            }
-            Some(letter) => letter.push(part),
+            ));
+        }
+        self.letters.written.get_mut(place?)
+    }
+
+    fn write_part(&mut self, given: Given, part: MailPart) -> bool {
+        self.spend(part.bytes());
+        let Some(letter) = self.letter(given, 0) else { return true };
+        let bits: usize = letter.iter().map(MailPart::bits).sum();
+        let fits = HEAD + bits + part.bits() <= MOST_BITS;
+        if fits {
+            letter.push(part);
+        } else {
+            self.wrong(say!(
+                "a message has {MOST_BITS} bits at most, and {HEAD} of them are its head",
+                "一条消息最多 {MOST_BITS} 位，其中 {HEAD} 位是开头"
+            ));
         }
         true
     }
 
+    /// Hands a message to the script of the module that reads what others have put together.
+    pub(crate) fn read_letter(&mut self, from: i64, kind: i64, parts: Vec<MailPart>) {
+        let Some(script) = self.program().named("wse_multiplayer_message_received") else { return };
+        let outer = self.letters.read.replace(parts.into());
+        self.run(script, &[from, kind]);
+        self.letters.read = outer;
+    }
+
     /// The next part of the message that has arrived, if it is what the script takes it for.
     fn read_part<T>(&mut self, is: impl FnOnce(MailPart) -> Option<T>) -> Option<T> {
-        let part = self.letters.read.pop_front();
-        let found = part.and_then(is);
+        let Some(parts) = &mut self.letters.read else {
+            self.wrong(say!("no message is being read", "现在没有在读的消息"));
+            return None;
+        };
+        // At its end there is nothing more.
+        let part = parts.pop_front()?;
+        let found = is(part);
         if found.is_none() {
             self.wrong(say!(
                 "the message has nothing of this kind here; read its parts in the order in which they were put in, with the same number of bits",
@@ -108,54 +160,71 @@ impl Machine {
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("multiplayer_message_init", |m, v| {
-        let register = usize::try_from(m.get(v, 0)).ok();
-        if let Some(letter) = register.and_then(|at| m.letters.written.get_mut(at)) {
-            letter.clear();
-        }
+        m.letter(v, 0).into_iter().for_each(Vec::clear);
         true
     }),
     ("multiplayer_message_put_string", |m, v| {
-        let text = m.text(v, 1);
-        m.write_part(m.get(v, 0), MailPart::Text(text))
+        let Some(text) = m.known_text(v, 1) else { return true };
+        m.write_part(v, MailPart::Text(within(&text, LONGEST_PART).to_owned()))
     }),
     ("multiplayer_message_put_int", |m, v| {
-        let bits = bits(m, v, 2);
-        m.write_part(m.get(v, 0), MailPart::Number(low_bits(m.get(v, 1), bits), bits))
+        let Some(bits) = bits(m, v, 2) else { return true };
+        m.write_part(v, MailPart::Number(low_bits(m.get(v, 1), bits), bits))
     }),
     ("multiplayer_message_put_position", |m, v| {
-        let position = m.position(v, 1);
-        m.write_part(m.get(v, 0), MailPart::Position(position))
+        let (Some([position]), is_near) = (m.known_positions(v, [1]), m.get(v, 2) != 0) else {
+            return true;
+        };
+        let place = in_steps(position.place, is_near);
+        m.write_part(v, MailPart::Position(Position { place, ..position }, is_near))
     }),
     ("multiplayer_message_put_coordinate", |m, v| {
-        let place = m.position(v, 1).place;
-        m.write_part(m.get(v, 0), MailPart::Place(place))
+        let (Some([position]), is_near) = (m.known_positions(v, [1]), m.get(v, 2) != 0) else {
+            return true;
+        };
+        m.write_part(v, MailPart::Place(in_steps(position.place, is_near), is_near))
     }),
     ("multiplayer_cur_message_get_string", |m, v| {
+        let is_read = m.letters.read.is_some();
+        if m.known_register(v, 0).is_none() {
+            return true;
+        }
         let text =
             m.read_part(|part| if let MailPart::Text(text) = part { Some(text) } else { None });
-        m.put_text(v, 0, text.unwrap_or_default());
+        if is_read {
+            m.put_text(v, 0, text.unwrap_or_default());
+        }
         true
     }),
     ("multiplayer_cur_message_get_int", |m, v| {
-        let wanted = bits(m, v, 1);
-        let number = m.read_part(|part| match part {
-            MailPart::Number(number, bits) if bits == wanted => Some(number),
-            _ => None,
+        // None at all stand for all of them.
+        let wanted = if m.get(v, 1) == 0 { Some(32) } else { bits(m, v, 1) };
+        let number = wanted.and_then(|wanted| {
+            m.read_part(|part| match part {
+                MailPart::Number(number, bits) if bits == wanted => Some(number),
+                _ => None,
+            })
         });
         m.put(v, 0, number.unwrap_or(0));
         true
     }),
     ("multiplayer_cur_message_get_position", |m, v| {
-        let position = m.read_part(|part| match part {
-            MailPart::Position(position) => Some(position),
-            _ => None,
+        let (known, is_near) = (m.known_positions(v, [0]), m.get(v, 1) != 0);
+        let position = known.and_then(|_| {
+            m.read_part(|part| match part {
+                MailPart::Position(position, near) if near == is_near => Some(position),
+                _ => None,
+            })
         });
-        m.put_position(v, 0, position.unwrap_or_default())
+        position.is_none_or(|position| m.put_position(v, 0, position))
     }),
     ("multiplayer_cur_message_get_coordinate", |m, v| {
-        let place =
-            m.read_part(|part| if let MailPart::Place(place) = part { Some(place) } else { None });
-        let position = m.position(v, 0);
-        m.put_position(v, 0, Position { place: place.unwrap_or_default(), ..position })
+        let is_near = m.get(v, 1) != 0;
+        let Some([position]) = m.known_positions(v, [0]) else { return true };
+        let place = m.read_part(|part| match part {
+            MailPart::Place(place, near) if near == is_near => Some(place),
+            _ => None,
+        });
+        place.is_none_or(|place| m.put_position(v, 0, Position { place, ..position }))
     }),
 ];

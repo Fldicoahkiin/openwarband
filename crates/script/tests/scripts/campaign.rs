@@ -386,7 +386,7 @@ fn how_a_quest_has_ended_is_known_until_it_is_given_again() {
 fn visitors_wait_in_their_scene_and_do_not_say_where_the_player_goes() {
     let machine = gives(
         "visitors",
-        "modify_visitors_at_site 4\nset_visitor 2 trp_1\nset_visitors 3 trp_2 5\nmodify_visitors_at_site 6\nset_visitor 2 trp_3 77\nset_visitor 256 trp_3\njump_to_scene 9 30\nset_jump_mission 8\nset_jump_entry 12\nmodify_visitors_at_site 4\nset_visitor 1 trp_1\nmodify_visitors_at_site 7\nset_visitor 0 trp_1\nreset_visitors",
+        "modify_visitors_at_site 4\nset_visitor 2 trp_1\nset_visitors 3 trp_2 5\nmodify_visitors_at_site 6\nset_visitor 2 trp_3 77\nset_visitor 256 trp_3\njump_to_scene 9 30\nset_jump_entry 12\nmodify_visitors_at_site 4\nset_visitor 1 trp_1\nmodify_visitors_at_site 7\nset_visitor 0 trp_1\nreset_visitors",
         [],
     );
     let campaign = &machine.state.campaign;
@@ -397,7 +397,7 @@ fn visitors_wait_in_their_scene_and_do_not_say_where_the_player_goes() {
         [(4, 1, 1, 1, None), (4, 2, 1, 1, None), (4, 3, 2, 5, None), (6, 2, 3, 1, Some(77))];
     assert_eq!(visitors, wanted);
     let next = campaign.next;
-    assert_eq!((next.scene, next.mission, next.entry), (9, 8, 12));
+    assert_eq!((next.scene, next.entry), (9, 12));
 }
 
 #[test]

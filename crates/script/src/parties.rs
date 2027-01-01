@@ -176,7 +176,11 @@ impl Machine {
 
 /// A place around another one. It fails if there is none, such as water where there is only land.
 fn around(m: &mut Machine, v: Given, needs: Needs) -> bool {
-    let mut position = m.position(v, 1);
+    // It holds without one of the registers, and for a radius below 0.
+    let Some([_, mut position]) = m.known_positions(v, [0, 1]) else { return true };
+    if m.get(v, 2) < 0 {
+        return true;
+    }
     if let Some(answers) = &mut m.answers {
         let Some(place) = answers.place() else { return false };
         let unit = m.state.multiplier as f32;
@@ -468,19 +472,31 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("party_stack_get_experience", |m, v| {
-        store(m, v, stack(m, v, false).map(|stack| stack.experience))
+        if m.has(Kind::Party, v, 1)
+            && let Some(stack) = stack(m, v, false)
+        {
+            m.put(v, 0, stack.experience);
+        }
+        true
     }),
     ("party_stack_get_num_upgradeable", |m, v| {
-        let count = m.upgradeable(m.get(v, 1), stack_at(m, v, 2));
-        store(m, v, Some(count))
+        if m.has(Kind::Party, v, 1) && stack(m, v, false).is_some() {
+            let (count, _) = m.upgradeable(m.get(v, 1), stack_at(m, v, 2));
+            m.put(v, 0, count);
+        }
+        true
     }),
     ("party_has_flag", |m, v| {
-        let flag = m.get(v, 1);
-        party(m, v, 0).is_some_and(|party| party.flags & flag == flag)
+        let flags = m.get(v, 1);
+        !m.has(Kind::Party, v, 0) || party(m, v, 0).is_some_and(|own| own.flags & flags != 0)
     }),
     ("party_heal_members", |m, v| {
         let (troop, mut left) = (m.get(v, 1), m.get(v, 2).max(0));
-        let stacks = party_mut(m, v, 0).map(|party| &mut party.members).into_iter().flatten();
+        if !m.has(Kind::Party, v, 0) || !m.has(Kind::Troop, v, 1) {
+            return true;
+        }
+        let Some(party) = party_mut(m, v, 0) else { return true };
+        let stacks = party.members.iter_mut().chain(&mut party.prisoners);
         for stack in stacks.filter(|stack| stack.troop == troop) {
             let healed = stack.wounded.min(left);
             stack.wounded -= healed;
@@ -488,12 +504,18 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         true
     }),
+    // Prisoners are counted on behind the members.
     ("party_switch_stacks", |m, v| {
         let (one, other) = (stack_at(m, v, 1), stack_at(m, v, 2));
-        if let Some(party) = party_mut(m, v, 0)
-            && one.max(other) < party.members.len()
-        {
+        m.has(Kind::Party, v, 0);
+        let Some(party) = party_mut(m, v, 0) else { return true };
+        let members = party.members.len();
+        if one.max(other) < members {
             party.members.swap(one, other);
+        } else if let Some((one, other)) = one.checked_sub(members).zip(other.checked_sub(members))
+            && one.max(other) < party.prisoners.len()
+        {
+            party.prisoners.swap(one, other);
         }
         true
     }),
@@ -501,13 +523,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let party = m.get(v, 0);
         if !m.answered(party) {
             m.fill_party(party, m.get(v, 1), m.get(v, 2) != 0);
-        }
-        true
-    }),
-    ("add_gold_to_party", |m, v| {
-        let more = m.get(v, 0);
-        if let Some(party) = party_mut(m, v, 1) {
-            party.gold = party.gold.saturating_add(more).max(0);
         }
         true
     }),
@@ -572,7 +587,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_prisoner_stack_get_troop_dna", |m, v| dna(m, v, true)),
     // The best hero counts. A script of the module may change the level of each.
     ("party_get_skill_level", |m, v| {
-        let level = m.party_skill(m.get(v, 1), m.get(v, 2));
+        let is_there = m.has(Kind::Party, v, 1);
+        let level = m.party_skill(m.get(v, 1), m.get(v, 2)).filter(|_| is_there);
         store(m, v, level)
     }),
     ("distribute_party_among_party_group", |m, v| {
@@ -585,11 +601,18 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("store_party_size", |m, v| size(m, v, true)),
     ("store_party_size_wo_prisoners", |m, v| size(m, v, false)),
     // It has nowhere to put its answer.
-    ("store_troop_kind_count", |_, _| true),
+    ("store_troop_kind_count", |m, v| {
+        let (troop, own) = (m.get(v, 1), m.state.campaign.main_party);
+        let party = m.state.campaign.party(own);
+        let stacks = party.into_iter().flat_map(|own| own.members.iter().chain(&own.prisoners));
+        let count = stacks.filter(|stack| stack.troop == troop).map(|stack| stack.count).sum();
+        store(m, v, Some(count))
+    }),
     ("store_num_regular_prisoners", |m, v| {
         let campaign = &m.state.campaign;
         let is_hero = |troop: i64| campaign.troop(troop).is_some_and(|troop| troop.is_hero());
-        let count = campaign.party(m.get(v, 1)).map(|party| {
+        // Whichever party is named, it is that of the player.
+        let count = campaign.party(campaign.main_party).map(|party| {
             let regular = party.prisoners.iter().filter(|stack| !is_hero(stack.troop));
             regular.map(|stack| stack.count).sum()
         });

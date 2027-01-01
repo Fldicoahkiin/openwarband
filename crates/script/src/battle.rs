@@ -65,10 +65,10 @@ const DEFENDERS: i64 = 0x40;
 const ATTACKERS: i64 = 0x80;
 const START_ALARMED: i64 = 0x10;
 
-/// Metres between people who come in at the same entry point, and how many of them stand side by side. How the
-/// original spreads them is not known.
-pub(crate) const APART: f32 = 1.0;
-pub(crate) const ROW: i64 = 10;
+/// Metres between those who come in beside each other, and between their rows, and how many are in a row.
+pub(crate) const APART: f32 = 1.2;
+pub(crate) const ROWS_APART: f32 = 1.8;
+pub(crate) const ROW: i64 = 11;
 /// Metres from the feet of somebody to the top of the body that walks.
 const HIGH: f32 = 1.635;
 
@@ -209,6 +209,7 @@ impl Machine {
         mission.water =
             self.scene_water(next.scene).map_or(f32::NEG_INFINITY, |level| level as f32);
         mission.paths = stage.paths.clone();
+        mission.meets_props = self.touching.of_props();
         for (number, frame) in &stage.entries {
             mission.set_entry(*number, Entry { frame: *frame, generated: false });
         }

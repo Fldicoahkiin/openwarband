@@ -156,7 +156,6 @@ impl State {
         self.timers.resize(REGISTERS, 0.0);
         self.twister = self.twister.take().filter(Twister::is_whole);
         self.objects.repair();
-        self.campaign.shown.count_made();
         self.multiplier = if self.multiplier == 0 { 100 } else { self.multiplier };
         // Without a number to begin with there would be no others.
         self.random = self.random.max(1);
@@ -224,6 +223,7 @@ impl Machine {
             return Err(problem);
         }
         found.state.repair(&self.begun);
+        found.state.campaign.shown.take_made(&mut self.state.campaign.shown);
         self.state = found.state;
         Ok(())
     }

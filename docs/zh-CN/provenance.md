@@ -4,7 +4,14 @@
 
 OpenWarband 照原版的规则重新写成，贡献代码的人要说得清每条规则从哪里来。
 
-**原版和 WSE2 的行为不一致时，以 WSE2 1.1.5.9 为准。**
+**原版和 WSE2 的行为不一致时，以 WSE2 1.1.5.9 为准。** 下面这些操作照原版，因为剧本依赖原版的结果：
+
+| 操作 | 在这里做什么 |
+|---|---|
+| `entering_town`（36） | 玩家的部队正前往这座城镇、已经快到了，或者刚刚到达时成立。WSE2 在部队还离得很远时成立。 |
+| `set_quest_progression`（1285） | 设定任务完成了多少。WSE2 把数值写进任务的标志。 |
+| `team_get_hold_fire_order`、`team_get_movement_order`、`team_get_riding_order`、`team_get_weapon_usage_order`（1784–1787） | 大于 8 的兵团编号（例如 `grc_everyone`）读 0 号兵团的命令。WSE2 读 8 号兵团，那里通常没有人。 |
+| `team_get_gap_distance`（1828） | 给出间隔的档次，1 到 6，开始时是 4。WSE2 给出最后一名士兵站在第几排。 |
 
 <a id="sources"></a>
 ## 规则从哪里取

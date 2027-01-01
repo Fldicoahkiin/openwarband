@@ -1,10 +1,11 @@
-//! Operations with kinds of items. What scripts change about them counts for this game only.
+//! Operations with kinds of items. What scripts change about them counts for as long as the module is open, whatever
+//! campaign is played, and is in no saved game.
 
 use crate::{
     campaign::Item,
     machine::{Does, Given, Machine},
+    state::Kind,
 };
-use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 
 /// The damage, and above it how it hurts.
@@ -44,7 +45,7 @@ impl Item {
 impl Machine {
     /// A number of an item as it is now. One that is not there has 0.
     pub fn item_part(&self, item: i64, part: ItemPart) -> i64 {
-        if let Some(changed) = self.state.campaign.changed_items.get(&(item, part)) {
+        if let Some(changed) = self.changed_items.get(&(item, part)) {
             return *changed;
         }
         let item = usize::try_from(item).ok().and_then(|item| self.data().items.get(item));
@@ -52,11 +53,9 @@ impl Machine {
     }
 
     fn change_item(&mut self, given: Given, part: ItemPart, value: i64) -> bool {
-        let item = self.get(given, 0);
-        if usize::try_from(item).is_ok_and(|item| item < self.data().items.len()) {
-            self.state.campaign.changed_items.insert((item, part), value);
-        } else {
-            self.wrong(say!("there is no item {item}", "没有编号是 {item} 的物品"));
+        if self.has(Kind::Item, given, 0) {
+            let item = self.get(given, 0);
+            self.changed_items.insert((item, part), value);
         }
         true
     }
@@ -66,22 +65,29 @@ fn item(m: &Machine, v: Given, at: usize) -> Option<&Item> {
     usize::try_from(m.get(v, at)).ok().and_then(|at| m.data().items.get(at))
 }
 
-/// Stores something that the table says.
+/// Stores something that the table says. Of an item that is not there, nothing is stored.
 fn get(m: &mut Machine, v: Given, of: fn(&Item) -> i64) -> bool {
-    let value = item(m, v, 1).map_or(0, of);
-    m.put(v, 0, value);
+    if m.has(Kind::Item, v, 1) {
+        let value = item(m, v, 1).map_or(0, of);
+        m.put(v, 0, value);
+    }
     true
 }
 
-/// The same for what is given in hundredths there.
-fn get_real(m: &mut Machine, v: Given, of: fn(&Item) -> f64) -> bool {
-    let value = item(m, v, 1).map_or(0.0, of);
-    m.put_real(v, 0, value)
+/// The same for what is given in hundredths there. What is less than a unit of the script is cut off.
+fn get_hundredths(m: &mut Machine, v: Given, of: fn(&Item) -> i64) -> bool {
+    if m.has(Kind::Item, v, 1) {
+        let value = item(m, v, 1).map_or(0, of);
+        m.put(v, 0, value.saturating_mul(m.state.multiplier) / 100);
+    }
+    true
 }
 
 fn now(m: &mut Machine, v: Given, part: ItemPart, of: fn(i64) -> i64) -> bool {
-    let value = m.item_part(m.get(v, 1), part);
-    m.put(v, 0, of(value));
+    if m.has(Kind::Item, v, 1) {
+        let value = m.item_part(m.get(v, 1), part);
+        m.put(v, 0, of(value));
+    }
     true
 }
 
@@ -90,16 +96,21 @@ fn set(m: &mut Machine, v: Given, part: ItemPart) -> bool {
     m.change_item(v, part, value)
 }
 
-/// Changes the damage, or how it hurts.
+/// Changes the damage, or how it hurts. Only the lowest bits of both count.
 fn set_damage(m: &mut Machine, v: Given, part: ItemPart, kind: bool) -> bool {
     let (old, value) = (m.item_part(m.get(v, 0), part), m.get(v, 1));
-    let new =
-        if kind { (old & DAMAGE) | (value << 8) } else { (old & !DAMAGE) | value.clamp(0, DAMAGE) };
+    let new = match kind {
+        true => (old & DAMAGE) | (value & 3) << 8,
+        false => (old & !DAMAGE) | (value & DAMAGE),
+    };
     m.change_item(v, part, new)
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
-    ("item_get_weight", |m, v| get_real(m, v, |item| item.weight)),
+    ("item_get_weight", |m, v| {
+        let weight = item(m, v, 1).map(|item| item.weight);
+        !m.has(Kind::Item, v, 1) || m.put_real(v, 0, weight.unwrap_or(0.0))
+    }),
     ("item_get_value", |m, v| get(m, v, |item| item.value)),
     ("store_item_value", |m, v| get(m, v, |item| item.value)),
     ("item_get_difficulty", |m, v| get(m, v, |item| item.difficulty)),
@@ -113,8 +124,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("item_get_max_ammo", |m, v| get(m, v, |item| item.ammo)),
     // Some places of the table mean something else for shields, horses, food and what shoots.
     ("item_get_accuracy", |m, v| now(m, v, ItemPart::LegArmor, |accuracy| accuracy)),
-    ("item_get_shield_height", |m, v| get_real(m, v, |item| item.missile_speed as f64 / 100.0)),
-    ("item_get_horse_scale", |m, v| get_real(m, v, |item| item.length as f64 / 100.0)),
+    ("item_get_shield_height", |m, v| get_hundredths(m, v, |item| item.missile_speed)),
+    ("item_get_horse_scale", |m, v| {
+        get_hundredths(m, v, |item| if item.length > 0 { item.length } else { 100 })
+    }),
     ("item_get_horse_speed", |m, v| now(m, v, ItemPart::MissileSpeed, |speed| speed)),
     ("item_get_horse_maneuver", |m, v| now(m, v, ItemPart::Speed, |maneuver| maneuver)),
     ("item_get_food_quality", |m, v| now(m, v, ItemPart::HeadArmor, |quality| quality)),
@@ -164,10 +177,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("set_price_rate_for_item_type", |m, v| rate(m, v, 1)),
     ("set_merchandise_modifier_quality", |m, v| {
         m.state.campaign.goods_quality = m.get(v, 0);
-        true
-    }),
-    ("set_merchandise_max_value", |m, v| {
-        m.state.campaign.dearest_goods = m.get(v, 0);
         true
     }),
     ("str_store_item_name", |m, v| name(m, v, |item| item.name.clone())),

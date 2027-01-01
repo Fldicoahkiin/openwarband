@@ -1,8 +1,10 @@
 //! Operations with factions, quests and notes, and with where the player goes next.
 
 use crate::{
-    campaign::{About, Data, Faction, Note, Quest, Visitor},
+    campaign::{About, Data, Faction, Item, Note, Quest, Visitor},
+    chance::MERCHANDISE,
     machine::{Does, Event, Given, Machine},
+    state::Kind,
 };
 use openwarband_words::say;
 use std::mem::take;
@@ -105,10 +107,14 @@ fn between(m: &mut Machine, v: Given) -> bool {
 }
 
 /// Any item of these kinds, or -1.
-fn any_item(m: &mut Machine, v: Given, kinds: &[i64]) -> bool {
+/// One of the things that merchants sell, by chance. Nothing if there is none of these.
+fn any_item(m: &mut Machine, v: Given, fits: fn(&Item) -> bool) -> bool {
     let items = m.data().items.iter().zip(0i64..);
-    let fitting: Vec<_> =
-        items.filter(|(item, _)| kinds.contains(&item.kind())).map(|(_, number)| number).collect();
+    let fitting: Vec<_> = items
+        .filter(|(item, _)| item.flags & MERCHANDISE != 0 && fits(item))
+        .map(|(_, number)| number)
+        .collect();
+    m.look(m.data().items.len());
     let drawn = m.state.random_between(0, fitting.len() as i64);
     m.put(v, 0, fitting.get(drawn as usize).copied().unwrap_or(-1));
     true
@@ -161,7 +167,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     // Nobody can see how far a quest is, and who gives it is said when it begins.
-    ("set_quest_progression", |_, _| true),
+    ("set_quest_progression", |m, v| {
+        let progression = m.get(v, 1).clamp(0, 100);
+        m.has(Kind::Quest, v, 0);
+        put_quest(m, v, |quest| quest.progression = progression)
+    }),
     ("setup_quest_giver", |_, _| true),
     ("store_partner_quest", |m, v| {
         let campaign = &m.state.campaign;
@@ -175,9 +185,19 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("store_random_quest_in_range", between),
     ("store_random_troop_to_raise", between),
     ("store_random_troop_to_capture", between),
-    ("store_random_horse", |m, v| any_item(m, v, &[1])),
-    ("store_random_equipment", |m, v| any_item(m, v, &[2, 3, 4, 5, 6, 7, 8, 9, 10])),
-    ("store_random_armor", |m, v| any_item(m, v, &[12, 13, 14, 15])),
+    ("store_random_horse", |m, v| any_item(m, v, |item| item.kind() == 1)),
+    // Weapons for one hand, for two, and polearms that do some damage.
+    ("store_random_equipment", |m, v| {
+        any_item(m, v, |item| {
+            (2..=4).contains(&item.kind()) && (item.swing & 0xff).max(item.thrust & 0xff) > 10
+        })
+    }),
+    ("store_random_armor", |m, v| {
+        any_item(m, v, |item| {
+            let armor = item.head_armor + item.body_armor + item.leg_armor;
+            (12..=15).contains(&item.kind()) && armor >= 5
+        })
+    }),
     // Quests have kept these in slots since Warband.
     ("store_quest_number", nothing),
     ("store_quest_item", nothing),
@@ -295,6 +315,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("set_jump_mission", |m, v| {
         let mission = m.get(v, 0);
+        if !usize::try_from(mission).is_ok_and(|at| at < m.data().missions.len()) {
+            m.wrong(say!(
+                "there is no mission template {mission}",
+                "没有编号是 {mission} 的 mission template"
+            ));
+            return true;
+        }
         m.state.campaign.next.mission = mission;
         // What scripts have changed in a template counts until it is chosen the next time.
         m.look(m.state.campaign.overrides.len());

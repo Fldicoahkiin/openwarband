@@ -12,6 +12,7 @@ use crate::{
 };
 use openwarband_mission::ThingId;
 use openwarband_module::{Problem, Row, Table};
+use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -384,8 +385,25 @@ fn value(m: &mut Machine, v: Given, number: i64) -> bool {
     true
 }
 
+/// Values that a trigger or a script can have.
+const MOST_VALUES: i64 = 16;
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
-    ("store_trigger_param", |m, v| value(m, v, m.get(v, 1))),
+    // In a script that no trigger has called, its own values are meant.
+    ("store_trigger_param", |m, v| {
+        let number = m.get(v, 1);
+        if !(1..=MOST_VALUES).contains(&number) {
+            m.wrong(say!("there is no parameter {number}", "没有第 {number} 个参数"));
+            return true;
+        }
+        if m.happening.kind == 0
+            && let Some(own) = m.parameter(number)
+        {
+            m.put(v, 0, own);
+            return true;
+        }
+        value(m, v, number)
+    }),
     ("store_trigger_param_1", |m, v| value(m, v, 1)),
     ("store_trigger_param_2", |m, v| value(m, v, 2)),
     ("store_trigger_param_3", |m, v| value(m, v, 3)),

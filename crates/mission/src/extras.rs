@@ -249,9 +249,14 @@ impl Mission {
         }
     }
 
-    /// The first person whom a line meets, and where. Those near it cost as much as they have bones, and it stops
+    /// The first person whom a line meets, where, and with which bone. Those near it cost as much as they have bones, and it stops
     /// when there is nothing left of `most`. The second answer is what it has cost.
-    pub fn first_on(&self, from: Vec3, to: Vec3, most: u64) -> (Option<(AgentId, Vec3)>, u64) {
+    pub fn first_on(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        most: u64,
+    ) -> (Option<(AgentId, Vec3, usize)>, u64) {
         /// Metres from the middle of somebody to the end of his longest limb.
         const LARGE: f32 = 3.0;
         let agents = &self.agents;
@@ -271,9 +276,9 @@ impl Mission {
             // Where it goes in, and not where it is deepest.
             let back = figure.capsules[which].radius.min(from.distance(at));
             let at = at - (to - from).normalize_or_zero() * back;
-            Some((from.distance(at), id, at))
+            Some((from.distance(at), id, at, figure.capsules[which].bone))
         });
         let nearest = hits.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        (nearest.map(|(_, id, at)| (id, at)), cost.get())
+        (nearest.map(|(_, id, at, bone)| (id, at, bone)), cost.get())
     }
 }

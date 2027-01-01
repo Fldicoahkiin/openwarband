@@ -92,7 +92,7 @@ openwarband-server --game "/path/to/MountBlade Warband" --module Native --setup 
 <a id="authors"></a>
 ## 给作者
 
-联机模组不用改。`multiplayer_is_server`、`player_…` 和 `try_for_players` 的意思和模组系统里一样，脚本之间的消息由 `game_receive_network_message` 收到。一条消息带多个数、文字和位置的操作，就是 [WSE2](compatibility.md) 的那些。
+联机模组不用改。`multiplayer_is_server`、`player_…` 和 `try_for_players` 的意思和模组系统里一样，脚本之间的消息由 `game_receive_network_message` 收到。用 [WSE2](compatibility.md) 的 `multiplayer_message_put_…` 拼成的消息由 `wse_multiplayer_message_received` 收到，参数是发送者的玩家编号和消息类型。一条消息最多 4,095 位，坐标以 1 厘米为一步。
 
 下面这些由引擎送到每个人那里：人物的位置、动作、武器和生命值，打击和射击，脚本放上、移动、换材质或抛出的物件，玩家和队伍的得分。消息在路上的时间也由引擎补上：玩家出手时，按他当时看到的位置判断打中了谁，最多回看 0.3 秒。
 

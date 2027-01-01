@@ -6,6 +6,7 @@ use crate::{
     machine::{Does, Given, Machine},
     parameters::Rules,
     shown::or,
+    state::Kind,
 };
 use openwarband_mission::Able;
 
@@ -60,6 +61,7 @@ const CLASSES: i64 = 9;
 
 /// A skill has four bits in the files.
 const HIGHEST_SKILL: i64 = 15;
+const MOST_PROFICIENCY: i64 = 999;
 
 impl Troop {
     /// How many places it has, those at hand included.
@@ -96,6 +98,17 @@ impl Troop {
     pub fn most_health(&self, rules: &Rules) -> i64 {
         let strength = self.attributes.first().copied().unwrap_or(0).min(rules.health_strength);
         rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
+    }
+
+    /// How much somebody can still take.
+    fn health(&self, rules: &Rules) -> i64 {
+        let most = self.most_health(rules);
+        (most * (100 - self.hurt) + 50).div_euclid(100).clamp(0, most.max(0))
+    }
+
+    fn set_health(&mut self, health: i64, rules: &Rules) {
+        let most = self.most_health(rules).max(1);
+        self.hurt = ((most - health.min(most)) * 100 + most / 2) / most;
     }
 
     /// Whether the kind of soldier is said to ride.
@@ -220,10 +233,23 @@ fn change(m: &mut Machine, v: Given, how: impl FnOnce(&mut Troop)) -> bool {
     true
 }
 
+/// The same for what WSE has added, which writes down that there is no such troop.
+fn learns(m: &mut Machine, v: Given, how: impl FnOnce(&mut Troop)) -> bool {
+    !m.has(Kind::Troop, v, 0) || change(m, v, how)
+}
+
+fn points(m: &mut Machine, v: Given, which: usize) -> bool {
+    if m.has(Kind::Troop, v, 1) {
+        let points = troop(m, v, 1).map(|troop| troop.points[which]);
+        store(m, v, points);
+    }
+    true
+}
+
 fn set_points(m: &mut Machine, v: Given, which: usize) -> bool {
     // A number below 0 changes nothing.
     let points = m.get(v, 1);
-    change(m, v, |troop| {
+    learns(m, v, |troop| {
         if points >= 0 {
             troop.points[which] = points;
         }
@@ -420,9 +446,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put(v, 0, boundary);
         true
     }),
-    ("troop_get_attribute_points", |m, v| store(m, v, troop(m, v, 1).map(|t| t.points[0]))),
-    ("troop_get_skill_points", |m, v| store(m, v, troop(m, v, 1).map(|t| t.points[1]))),
-    ("troop_get_proficiency_points", |m, v| store(m, v, troop(m, v, 1).map(|t| t.points[2]))),
+    ("troop_get_attribute_points", |m, v| points(m, v, 0)),
+    ("troop_get_skill_points", |m, v| points(m, v, 1)),
+    ("troop_get_proficiency_points", |m, v| points(m, v, 2)),
     ("troop_set_attribute_points", |m, v| set_points(m, v, 0)),
     ("troop_set_skill_points", |m, v| set_points(m, v, 1)),
     ("troop_set_proficiency_points", |m, v| set_points(m, v, 2)),
@@ -430,21 +456,34 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let more = m.get(v, 1);
         change(m, v, |troop| troop.points[2] = troop.points[2].saturating_add(more).max(0))
     }),
+    // What he can still take stays as much as it was, unless it is more than he can have now.
     ("troop_set_attribute", |m, v| {
-        let (which, value) = (m.get(v, 1), m.get(v, 2).max(0));
-        change(m, v, |troop| set(&mut troop.attributes, which, value))
+        let (which, value, rules) = (m.get(v, 1), m.get(v, 2).max(0), m.rules);
+        learns(m, v, |troop| {
+            let health = troop.health(&rules);
+            set(&mut troop.attributes, which, value);
+            troop.set_health(health, &rules);
+        })
     }),
     ("troop_set_skill", |m, v| {
-        let (which, value) = (m.get(v, 1), m.get(v, 2).clamp(0, HIGHEST_SKILL));
-        change(m, v, |troop| set(&mut troop.skills, which, value))
+        let (which, rules) = (m.get(v, 1), m.rules);
+        let most = usize::try_from(which).ok().and_then(|at| m.data().skills.get(at));
+        let value = m.get(v, 2).clamp(0, most.map_or(HIGHEST_SKILL, |skill| skill.most.max(0)));
+        learns(m, v, |troop| {
+            let (health, before) = (troop.health(&rules), troop.most_health(&rules));
+            set(&mut troop.skills, which, value);
+            // Somebody who can take more can also take it now.
+            let more = (troop.most_health(&rules) - before).max(0);
+            troop.set_health(health + more, &rules);
+        })
     }),
     ("troop_set_proficiency", |m, v| {
-        let (which, value) = (m.get(v, 1), m.get(v, 2).clamp(0, 1000));
-        change(m, v, |troop| set(&mut troop.proficiencies, which, value))
+        let (which, value) = (m.get(v, 1), m.get(v, 2).clamp(0, MOST_PROFICIENCY));
+        learns(m, v, |troop| set(&mut troop.proficiencies, which, value))
     }),
     ("troop_has_flag", |m, v| {
-        let flag = m.get(v, 1);
-        troop(m, v, 0).is_some_and(|troop| troop.flags & flag == flag)
+        let flags = m.get(v, 1);
+        !m.has(Kind::Troop, v, 0) || troop(m, v, 0).is_some_and(|own| own.flags & flags != 0)
     }),
     ("troop_set_type", |m, v| {
         let kind = m.get(v, 1) & TYPE;
@@ -637,6 +676,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("troop_set_inventory_slot", |m, v| {
         let item = m.get(v, 2);
+        if !m.has(Kind::Troop, v, 0) || item >= 0 && !m.has(Kind::Item, v, 2) {
+            return true;
+        }
         let thing = Thing { item, modifier: 0, amount: 0 };
         put_place(m, v, |place| *place = (item >= 0).then_some(thing))
     }),
@@ -647,8 +689,16 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("troop_inventory_slot_set_item_amount", |m, v| {
-        let amount = m.get(v, 2);
-        put_place(m, v, |place| place.iter_mut().for_each(|thing| thing.amount = amount))
+        // More than there can be is all of it, and none of it leaves the place empty.
+        let (at, left) = (m.get(v, 1), m.get(v, 2));
+        let thing = troop(m, v, 0).and_then(|own| *own.things.get(usize::try_from(at).ok()?)?);
+        let item = thing.and_then(|thing| m.data().items.get(usize::try_from(thing.item).ok()?));
+        let most = item.map_or(i64::MAX, |item| item.ammo.max(0));
+        m.has(Kind::Troop, v, 0);
+        put_place(m, v, |place| match left {
+            ..=0 => *place = None,
+            left => place.iter_mut().for_each(|thing| thing.amount = left.min(most)),
+        })
     }),
     ("troop_get_inventory_slot_modifier", |m, v| {
         m.put(v, 0, place(m, v).map_or(0, |thing| thing.modifier));
@@ -662,7 +712,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("troop_set_age", |m, v| {
-        let age = m.get(v, 1).clamp(0, 100);
+        let age = m.get(v, 1).clamp(0, 99);
+        m.has(Kind::Troop, v, 0);
         if let Some(troop) = troop_mut(m, v, 0) {
             troop.age = age;
         }
@@ -684,8 +735,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         store(m, v, troop_or_player(m, v, 2).map(count))
     }),
     ("store_skill_level", |m, v| {
-        let skill = m.get(v, 1);
-        store(m, v, troop_or_player(m, v, 2).map(|troop| list(&troop.skills, skill)))
+        if v.count > 2 && !m.has(Kind::Troop, v, 2) {
+            return true;
+        }
+        let (skill, number) = (m.get(v, 1), if v.count > 2 { m.get(v, 2) } else { 0 });
+        let own = troop_or_player(m, v, 2).map_or(0, |troop| list(&troop.skills, skill));
+        let level = m.with_modifier(number, skill, own);
+        store(m, v, Some(level))
     }),
     ("store_character_level", |m, v| {
         store(m, v, troop_or_player(m, v, 1).map(|troop| troop.level))

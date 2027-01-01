@@ -2,7 +2,7 @@
 
 use crate::{
     campaign::{whole, words},
-    machine::{Does, Given, Machine},
+    machine::{Does, Given, MOST_NAME, Machine},
     program::{Part, Program},
     shown::{MOST_CHOICES, Shown, or, too_many},
     state::Position,
@@ -110,8 +110,7 @@ pub(crate) fn read(program: &mut Program, table: &Table) -> Vec<MenuKind> {
 }
 
 /// A menu that a script has made, or what it has done to one of the module.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MadeMenu {
     text: String,
     picture: String,
@@ -131,7 +130,7 @@ impl Default for MadeMenu {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 struct MadeOption {
     text: String,
     condition: i64,
@@ -140,9 +139,10 @@ struct MadeOption {
 }
 
 impl Shown {
-    /// Counts anew what the menus of scripts take.
-    pub(crate) fn count_made(&mut self) {
-        self.made_bytes = self.made.values().map(MadeMenu::bytes).sum();
+    /// Takes over the menus of scripts from the campaign that was played before.
+    pub(crate) fn take_made(&mut self, before: &mut Self) {
+        self.made = std::mem::take(&mut before.made);
+        self.made_bytes = std::mem::take(&mut before.made_bytes);
     }
 }
 
@@ -170,11 +170,10 @@ impl Machine {
 
     /// Runs a script by its number for a menu that was made. None is as good as one that does not fail.
     fn run_made(&mut self, script: i64, menu: i64, value: i64) -> bool {
-        if script < 0 {
-            return true;
-        }
-        let part = usize::try_from(script).ok().and_then(|script| self.program().script(script));
-        part.is_some_and(|part| self.run(part, &[menu, value]))
+        // The first script of a module counts as none as well.
+        let script = usize::try_from(script).ok().filter(|script| *script > 0);
+        let part = script.and_then(|script| self.program().script(script));
+        part.is_none_or(|part| self.run(part, &[menu, value]))
     }
 
     fn run_part(&mut self, part: Option<Part>) -> bool {
@@ -276,8 +275,8 @@ fn made(m: &mut Machine, v: Given, at: usize) -> Option<&mut MadeMenu> {
     m.state.campaign.shown.made.get_mut(&number)
 }
 
-fn line(m: &mut Machine, v: Given, at: usize) -> String {
-    within(&m.text(v, at), MOST_TEXT).to_owned()
+fn line(m: &mut Machine, v: Given, at: usize) -> Option<String> {
+    Some(within(&m.known_text(v, at)?, MOST_TEXT).to_owned())
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
@@ -298,7 +297,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     // Conditions have taken its place, and it does nothing any more.
     ("disable_menu_option", |_, _| true),
     ("menu_create_new", |m, v| {
-        let (text, picture) = (line(m, v, 1), m.short_text(v, 2));
+        let Some(text) = line(m, v, 1) else { return true };
+        let picture = if v.count > 2 { m.known_text(v, 2) } else { Some(String::new()) };
+        // `none` is the word for no picture, and a text has spaces where its file has underscores.
+        let Some(picture) = picture.map(|name| within(&name, MOST_NAME).replace(' ', "_")) else {
+            return true;
+        };
+        let picture = if picture == "none" { String::new() } else { picture };
         let (flags, script, value) = (m.get(v, 3), or(m, v, 4, -1), m.get(v, 5));
         let own = m.tables.menus.len() as i64;
         let made = &mut m.state.campaign.shown.made;
@@ -318,7 +323,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("menu_add_item", |m, v| {
-        let (text, value) = (line(m, v, 1), m.get(v, 4));
+        let (Some(text), value) = (line(m, v, 1), m.get(v, 4)) else { return true };
         let (condition, consequence) = (or(m, v, 2, -1), or(m, v, 3, -1));
         // A menu of the module that nothing was added to yet takes room for itself.
         let is_new = !m.state.campaign.shown.made.contains_key(&m.get(v, 0));

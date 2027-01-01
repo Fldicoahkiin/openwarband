@@ -330,6 +330,8 @@ impl Object {
             rolled: self.rolled,
             scale: self.scale,
             variations: self.variations,
+            // Each machine decides for itself how finely it draws.
+            level: 0,
             there,
             visible,
             opacity: self.opacity,
@@ -513,7 +515,7 @@ pub struct Letter {
     pub kind: i64,
     pub values: Vec<i64>,
     pub text: Option<String>,
-    pub parts: Vec<MailPart>,
+    pub parts: Option<Vec<MailPart>>,
 }
 
 impl From<Mail> for Letter {

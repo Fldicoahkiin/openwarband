@@ -783,6 +783,31 @@ impl Machine {
         self.state.campaign.shown.encounter(party, attacks);
     }
 
+    /// Lets one party meet another one, or the party that this one is attached to. Nobody, or a number that is none,
+    /// stands for the player.
+    pub(crate) fn bring_together(&mut self, who: i64, party: i64) {
+        let (main, party) = (self.state.campaign.main_party, self.host_of(party));
+        if who > 0 && who != main {
+            self.collide(who, party);
+        } else {
+            self.state.campaign.shown.encounter(party, false);
+        }
+    }
+
+    /// Whether the player is on his way to a party and all but there, or has just come to it.
+    pub(crate) fn enters(&self, party: i64) -> bool {
+        /// As far from its middle as the original counts, in the radius that every party has.
+        const ENTERS: f32 = 2.3 * 0.15;
+        let campaign = &self.state.campaign;
+        if campaign.shown.met.party == party {
+            return true;
+        }
+        let Some((own, other)) = campaign.main().zip(campaign.party(party)) else { return false };
+        let goes = campaign.aim == Some(Aim::Party(party)) || own.acts() == (does::TO_PARTY, party);
+        let [x, y, _] = [0, 1, 2].map(|n: usize| own.place[n] - other.place[n]);
+        goes && x.hypot(y) <= ENTERS
+    }
+
     /// Takes a party off the map, with everything that has to do with it.
     pub(crate) fn remove_party(&mut self, number: i64) {
         if self.state.campaign.party(number).is_none() {

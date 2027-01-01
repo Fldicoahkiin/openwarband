@@ -2,12 +2,11 @@
 
 use crate::{
     armies::SCENE_SOURCE,
-    battle::{APART, Comes, ROW, Record},
+    battle::{APART, Comes, ROW, ROWS_APART, Record},
     machine::{Does, Given, Machine},
 };
 use glam::Vec3;
 use openwarband_mission::{Entry, Frame};
-use openwarband_words::say;
 use std::collections::BTreeMap;
 
 /// Troops that may live in all scenes together.
@@ -38,11 +37,19 @@ pub(crate) struct SceneState {
     shifted: BTreeMap<i64, (Frame, i64)>,
 }
 
-/// The place beside or behind the first one where the next one of a group stands.
+impl SceneState {
+    /// Where an entry point stood before it was moved on, if it was.
+    pub(crate) fn begun(&self, entry: i64) -> Option<Frame> {
+        self.shifted.get(&entry).map(|(first, _)| *first)
+    }
+}
+
+/// Where the one with this number of a group stands: to the right of the first one, and behind him once the row is full.
+/// Every other row begins half a place to the left.
 pub(crate) fn in_group(first: Frame, number: i64) -> Frame {
-    let (column, back) = (number % ROW, number / ROW);
-    let side = (column + 1) / 2 * if column % 2 == 0 { 1 } else { -1 };
-    let offset = Vec3::new(side as f32, -(back as f32), 0.0) * APART;
+    let (column, row) = (number % ROW, number / ROW);
+    let right = column as f32 - if row % 2 == 1 { 0.5 } else { 0.0 };
+    let offset = Vec3::new(right * APART, -(row as f32) * ROWS_APART, 0.0);
     Frame { at: first.at + first.axes * offset, ..first }
 }
 
@@ -86,9 +93,21 @@ fn store(m: &mut Machine, v: Given, value: i64) -> bool {
 }
 
 /// Two shares of an animation, the lower one first.
-fn band(m: &Machine, v: Given, at: usize) -> [i64; 2] {
-    let ends = [m.get(v, at), m.get(v, at + 1)].map(|end| end.clamp(0, 100));
-    [ends[0].min(ends[1]), ends[0].max(ends[1])]
+/// Two shares in hundredths, or nothing if one of them is none.
+fn band(m: &Machine, v: Given, at: usize) -> Option<[i64; 2]> {
+    let ends = [m.get(v, at), m.get(v, at + 1)];
+    ends.iter().all(|end| (0..=100).contains(end)).then_some(ends)
+}
+
+impl Touching {
+    /// For which shares of a strike it meets props, where that is not as usual.
+    pub(crate) fn of_props(&self) -> [Option<[f32; 2]>; 4] {
+        let usual = Self::default().props;
+        std::array::from_fn(|way| {
+            let own = self.props[way];
+            (own != usual[way]).then(|| own.map(|end| end as f32 / 100.0))
+        })
+    }
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
@@ -118,11 +137,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         store(m, v, m.mission.as_ref().map_or(-1, |mission| mission.template.into()))
     }),
     // As long as the player lives, the camera is with him.
-    ("get_spectated_agent_no", |m, v| {
-        let mission = m.mission.as_ref();
-        let player = mission.and_then(|own| own.player.filter(|id| own.agents.is_alive(*id)));
-        store(m, v, player.map_or(-1, |id| id as i64))
-    }),
+    // Whoever has fallen looks at himself, and the camera goes to nobody else.
+    ("get_spectated_agent_no", |m, v| store(m, v, -1)),
     ("stop_time", |m, v| {
         let stops = m.get(v, 0) != 0;
         if m.online.role == crate::Role::Alone && m.may_cheat() {
@@ -150,17 +166,17 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("set_ally_collision_threshold", |m, v| {
-        m.touching.allies = band(m, v, 0);
+        m.touching.allies = band(m, v, 0).unwrap_or(m.touching.allies);
         true
     }),
     ("set_prop_collision_threshold", |m, v| {
-        let (direction, band) = (m.get(v, 0), band(m, v, 1));
-        match usize::try_from(direction).ok().and_then(|at| m.touching.props.get_mut(at)) {
-            Some(own) => *own = band,
-            None => m.wrong(say!(
-                "there is no direction {direction} for blows, only 0 to 3",
-                "攻击方向只有 0 到 3，没有 {direction}"
-            )),
+        let (direction, band) = (usize::try_from(m.get(v, 0)), band(m, v, 1));
+        let own = direction.ok().and_then(|at| m.touching.props.get_mut(at));
+        if let Some((own, band)) = own.zip(band) {
+            *own = band;
+        }
+        if let Some(mission) = &mut m.mission {
+            mission.meets_props = m.touching.of_props();
         }
         true
     }),

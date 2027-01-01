@@ -98,12 +98,12 @@ fn an_answer_from_a_page_goes_to_the_script_that_has_asked() {
 
 #[test]
 fn scripts_know_what_is_selected_in_the_editor() {
-    let module = Module::default().script("test", "edit_mode_select_prop_instance 7\nedit_mode_select_prop_instance 9\nedit_mode_select_prop_instance 7\nedit_mode_get_num_selected_prop_instances $count\nedit_mode_get_selected_prop_instance $second 1\nedit_mode_deselect_prop_instance 7\nedit_mode_get_selected_prop_instance $first 0\nedit_mode_get_selected_prop_instance $none 5\nedit_mode_set_highlighted_prop_instance 4\nedit_mode_get_highlighted_prop_instance $lit\nedit_mode_set_highlighted_prop_instance\nedit_mode_get_highlighted_prop_instance $dark\nedit_mode_set_enabled 1\nassign $on 0\ntry_begin\nis_edit_mode_enabled\nassign $on 1\ntry_end\nassign $open 0\ntry_begin\nedit_mode_window_open\nassign $open 1\ntry_end");
-    let (mut machine, global) = open("editor", module);
-    machine.editing.window_open = true;
+    let module = Module::default().script("test", "edit_mode_select_prop_instance 1\nedit_mode_select_prop_instance 4\nedit_mode_select_prop_instance 1\nedit_mode_get_num_selected_prop_instances $count\nedit_mode_get_selected_prop_instance $second 1\nedit_mode_deselect_prop_instance 1\nedit_mode_get_selected_prop_instance $first 0\nedit_mode_get_selected_prop_instance $none 5\nedit_mode_set_highlighted_prop_instance 4\nedit_mode_get_highlighted_prop_instance $lit\nedit_mode_set_highlighted_prop_instance\nedit_mode_get_highlighted_prop_instance $dark\nedit_mode_set_enabled 1\nassign $on 0\ntry_begin\nis_edit_mode_enabled\nassign $on 1\ntry_end\nassign $open 0\ntry_begin\nedit_mode_window_open\nassign $open 1\ntry_end");
+    let (mut machine, global) = crate::props::begin("editor", module, &[], &[]);
+    (machine.editing.is_on, machine.editing.window_open) = (true, true);
     call(&mut machine, "test");
     let names = ["$count", "$second", "$first", "$none", "$lit", "$dark", "$on", "$open"];
-    assert_eq!(globals(&machine, &global, names), [2, 9, 9, -1, 4, -1, 1, 1]);
+    assert_eq!(globals(&machine, &global, names), [2, 4, 4, -1, 4, -1, 1, 1]);
 }
 
 #[test]
@@ -123,7 +123,8 @@ fn tables_are_read_again_while_the_game_goes_on() {
         .file("item_kinds1.txt", move |_| items(10))
         .script("asks", "store_item_value $value itm_3")
         .script("again", "reload_item_kinds 1 \"other.txt\"")
-        .script("troops", "troop_add_gold trp_1 90\ntroop_raise_attribute trp_1 0 5\nreload_troops\nstore_troop_gold $gold trp_1\nstore_attribute_level $strength trp_1 0")
+        .script("troops", "troop_add_gold trp_1 90\ntroop_raise_attribute trp_1 0 5\ntroop_set_slot trp_1 3 5\nreload_troops\ntroop_get_slot $slot trp_1 3\nstore_troop_gold $gold trp_1\nstore_attribute_level $strength trp_1 0")
+        .script("parties", "party_set_slot 1 3 5\nspawn_around_party 1 1\nparty_set_faction 1 0\nreload_parties\nparty_get_slot $slot 1 3\nstore_faction_of_party $faction 1\nassign $there 0\ntry_begin\nparty_is_active reg0\nassign $there 1\ntry_end")
         .script("outside", "reload_item_kinds 1 \"../troops.txt\"\nreload_item_kinds 1 \"lost.txt\"");
     let folder = std::env::temp_dir().join(format!("openwarband-reload-{}", std::process::id()));
     module.write(&folder);
@@ -138,9 +139,14 @@ fn tables_are_read_again_while_the_game_goes_on() {
     call(&mut machine, "again");
     call(&mut machine, "asks");
     assert_eq!((global(&machine, "$value"), machine.mistakes().count()), (25, 0));
-    // The strength comes from the table again, and the money was earned.
+    // Nothing that he has earned or learned stays.
     call(&mut machine, "troops");
-    assert_eq!((global(&machine, "$gold"), global(&machine, "$strength")), (90, 7));
+    let of_troop = ["$gold", "$strength", "$slot"].map(|name| global(&machine, name));
+    assert_eq!(of_troop, [0, 7, 0]);
+    // The band that has come since is gone.
+    call(&mut machine, "parties");
+    let of_party = ["$slot", "$faction", "$there"].map(|name| global(&machine, name));
+    assert_eq!(of_party, [0, 1, 0]);
     call(&mut machine, "outside");
     assert_eq!(machine.mistakes().count(), 2);
     // A shorter table would leave numbers without a meaning.
@@ -167,7 +173,7 @@ fn troops_that_live_in_a_scene_are_there_when_the_player_comes() {
 
 #[test]
 fn a_scene_can_stand_still_and_its_entry_points_move_on() {
-    let module = Module::default().script("test", "shift_entry_point 5\nentry_point_get_position pos1 5\nposition_get_x $one pos1\nshift_entry_point 5\nentry_point_get_position pos1 5\nposition_get_x $two pos1\nstore_cur_mission_template_no $mission\nget_spectated_agent_no $seen\nset_ally_collision_threshold 70 30\nset_prop_collision_threshold 3 10 20\nset_prop_collision_threshold 9 10 20\nstop_time 1");
+    let module = Module::default().script("test", "shift_entry_point 5\nentry_point_get_position pos1 5 1\nposition_get_x $one pos1\nshift_entry_point 5\nentry_point_get_position pos1 5 1\nposition_get_x $two pos1\nstore_cur_mission_template_no $mission\nget_spectated_agent_no $seen\nset_ally_collision_threshold 70 30\nset_prop_collision_threshold 3 10 20\nset_prop_collision_threshold 9 10 20\nstop_time 1");
     let (mut machine, global) = open("still", battle(module, &[]));
     let mut mission = Mission::new(rules(), 0, 0);
     mission.set_entry(5, Entry { frame: Frame::upright(Vec3::ZERO, 0.0), generated: false });
@@ -175,10 +181,10 @@ fn a_scene_can_stand_still_and_its_entry_points_move_on() {
     call(&mut machine, "test");
     assert_eq!(
         globals(&machine, &global, ["$one", "$two", "$mission", "$seen"]),
-        [-100, 100, 0, -1]
+        [120, 240, 0, -1]
     );
-    assert_eq!((machine.touching.allies, machine.touching.props[3]), ([30, 70], [10, 20]));
-    assert_eq!(machine.mistakes().count(), 1);
+    assert_eq!((machine.touching.allies, machine.touching.props[3]), ([70, 30], [10, 20]));
+    assert_eq!(machine.mistakes().count(), 0);
     // Only a player who may cheat stops time, and nobody does so on a server.
     let level = &openwarband_mission::Level;
     let time = |machine: &Machine| machine.mission.as_ref().unwrap().time;

@@ -7,8 +7,9 @@
 use crate::{
     battle::Comes,
     faces::Face,
+    idle,
     letters::{MOST_PARTS, MailPart},
-    machine::{Does, Given, Machine},
+    machine::{Does, Given, MOST_NAME, Machine},
     shown::or,
     state::Kind,
     teams::look_at_all,
@@ -47,6 +48,21 @@ const ENTRIES: i64 = 32;
 
 /// `multi_team_unassigned` in `header_common.py`.
 const NO_TEAM: i64 = 3;
+
+/// The options of `aco_` in the additions of WSE2 to `header_common.py`.
+const CHEAT_OPTIONS: [std::ops::RangeInclusive<i64>; 9] =
+    [0..=4, 10..=12, 20..=24, 30..=33, 40..=42, 50..=53, 60..=67, 70..=77, 80..=86];
+
+/// The least and the most of one of them.
+fn limits_of(option: i64) -> [i64; 2] {
+    match option {
+        0 => [0, 2],
+        3 | 4 => [0, i64::MAX],
+        12 | 23 | 32 | 65 | 67 | 75 | 77 => [1, i64::MAX],
+        33 | 41 | 61 | 71 | 83 => [1, 64],
+        _ => [i64::MIN, i64::MAX],
+    }
+}
 
 /// Places for things: four at hand, four for clothes, the horse, and food.
 const PLACES: usize = 10;
@@ -285,8 +301,9 @@ pub struct Mail {
     pub values: Vec<i64>,
     /// It is in `s0` when the message arrives.
     pub text: Option<String>,
-    /// What `multiplayer_cur_message_…` reads.
-    pub parts: Vec<MailPart>,
+    /// What `multiplayer_cur_message_…` reads. `wse_multiplayer_message_received` gets a message that has been put
+    /// together so, and `game_receive_network_message` every other one.
+    pub parts: Option<Vec<MailPart>>,
 }
 
 impl Mail {
@@ -297,15 +314,17 @@ impl Mail {
             text.truncate(within(text, MOST_TEXT).len());
             text.shrink_to_fit();
         }
-        self.parts.truncate(MOST_PARTS);
-        self.parts = self.parts.into_iter().map(MailPart::cut).collect();
+        self.parts = self.parts.map(|mut parts| {
+            parts.truncate(MOST_PARTS);
+            parts.into_iter().map(MailPart::cut).collect()
+        });
         self
     }
 
     /// What it takes in memory.
     pub fn bytes(&self) -> usize {
         let text = self.text.as_ref().map_or(0, String::len);
-        let parts: usize = self.parts.iter().map(MailPart::bytes).sum();
+        let parts: usize = self.parts.iter().flatten().map(MailPart::bytes).sum();
         size_of::<Self>() + self.values.len() * size_of::<i64>() + text + parts
     }
 }
@@ -365,6 +384,17 @@ impl Online {
     /// All who are there.
     pub(crate) fn players(&mut self) -> impl Iterator<Item = &mut Player> {
         self.players.iter_mut().flatten()
+    }
+
+    /// The number of the player who leads a party on a map that several people share.
+    pub(crate) fn leader_of(&self, party: i64) -> Option<i64> {
+        let leads = |player: &Option<Player>| player.as_ref().is_some_and(|own| own.party == party);
+        self.players.iter().position(leads).map(|number| number as i64)
+    }
+
+    /// The scenes that a server plays in turn. Only one that nobody plays at has them.
+    fn rotation(&mut self) -> Option<&mut Hosting> {
+        (self.role == Role::Dedicated).then_some(&mut self.hosting)
     }
 
     /// Whether whoever has got this seat still sits there.
@@ -476,11 +506,27 @@ impl Online {
 }
 
 impl Machine {
+    /// The player that a value names. If there is none, that is written down.
+    fn known_player(&mut self, given: Given, at: usize) -> Option<i64> {
+        let player = self.get(given, at);
+        let is_there = self.online.player(player).is_some();
+        if !is_there {
+            self.wrong(say!("there is no player {player}", "没有编号是 {player} 的玩家"));
+        }
+        is_there.then_some(player)
+    }
+
+    /// Whether this is the server and the first value names a player.
+    fn leads(&mut self, given: Given) -> bool {
+        self.online.is_server() && self.known_player(given, 0).is_some()
+    }
+
     /// Opens a game for several people on this machine. Whoever plays at it is player 0. Without anybody, that
     /// number stays free, because modules mean the server by it.
     pub fn host(&mut self, player: Option<Newcomer>) {
         let role = if player.is_some() { Role::Host } else { Role::Dedicated };
         let me = player.as_ref().map(|_| 0);
+        self.idle(if player.is_some() { &idle::FOR_PLAYERS } else { &idle::ON_SERVERS });
         self.online = Online { role, me, ..self.online.lasting() };
         self.online.players.push(player.map(|player| Player::new(player, 0)));
         self.state.slots_mut(Kind::Player).begin(0, 1);
@@ -520,6 +566,7 @@ impl Machine {
 
     /// Ends the game among several people. What the server has set stays, and so do the bans that are for ever.
     pub fn close(&mut self) {
+        self.idle(&idle::FOR_PLAYERS);
         self.online = self.online.lasting();
     }
 
@@ -539,10 +586,13 @@ impl Machine {
             if let Some(text) = mail.text {
                 self.state.strings[0] = text;
             }
+            if let Some(parts) = mail.parts {
+                self.read_letter(from, mail.kind, parts);
+                continue;
+            }
             let Some(script) = self.program().named("game_receive_network_message") else {
                 continue;
             };
-            self.letters.read = mail.parts.into();
             let values: Vec<_> = [from, mail.kind].into_iter().chain(mail.values).collect();
             self.run(script, &values);
         }
@@ -597,13 +647,25 @@ impl Machine {
             (To::Player(player), _) => self.online.me == Some(player),
         };
         let mut mail =
-            Mail { to, kind: self.get(v, first), values: vec![], text: None, parts: vec![] };
+            Mail { to, kind: self.get(v, first), values: vec![], text: None, parts: None };
         match holds {
             Holds::Numbers => {
                 mail.values = (first + 1..v.count).map(|at| self.get(v, at)).collect()
             }
             Holds::Text => mail.text = Some(self.text(v, first + 1)),
-            Holds::Parts => mail.parts = self.letter(self.get(v, first + 1)),
+            Holds::Parts => {
+                let Some(parts) = self.letter(v, first + 1).cloned() else { return true };
+                if !(0..=255).contains(&mail.kind) {
+                    return true;
+                }
+                // It arrives at once where it is sent to this machine.
+                if is_mine {
+                    self.spend(parts.iter().map(MailPart::bytes).sum());
+                    self.read_letter(0, mail.kind, parts);
+                    return true;
+                }
+                mail.parts = Some(parts);
+            }
         }
         self.spend(mail.bytes());
         if !self.online.has_room(&mail) {
@@ -735,6 +797,23 @@ fn get(m: &mut Machine, v: Given, none: i64, of: impl FnOnce(&Player) -> i64) ->
     true
 }
 
+/// The same for what WSE has added, which leaves the place alone if there is no such player and writes that down.
+fn known(m: &mut Machine, v: Given, of: fn(&Player) -> i64) -> bool {
+    let player = m.known_player(v, 1).and_then(|player| m.online.player(player));
+    player.map(of).into_iter().for_each(|value| m.put(v, 0, value));
+    true
+}
+
+/// Sets a password of the server. One that players could not write down is left out.
+fn set_password(m: &mut Machine, v: Given, which: fn(&mut Hosting) -> &mut String) -> bool {
+    let Some(text) = m.known_text(v, 0) else { return true };
+    let fits = text.len() < 50 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if fits && m.online.role != Role::Alone {
+        *which(&mut m.online.hosting) = text;
+    }
+    true
+}
+
 /// Changes something about the player that the first value names.
 fn set(m: &mut Machine, v: Given, how: impl FnOnce(&mut Player, i64)) -> bool {
     let (player, value) = (m.get(v, 0), m.get(v, 1));
@@ -758,6 +837,11 @@ fn draw(m: &mut Machine, v: Given, which: impl FnOnce(&Mission, i64) -> Option<D
 fn tell(m: &mut Machine, v: Given, setting: Setting) -> bool {
     m.put(v, 0, m.online.hosting.setting(setting));
     true
+}
+
+/// Sets it, if this is the server.
+fn decide(m: &mut Machine, v: Given, setting: Setting) -> bool {
+    !m.online.is_server() || choose(m, v, setting)
 }
 
 fn choose(m: &mut Machine, v: Given, setting: Setting) -> bool {
@@ -992,8 +1076,16 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("player_temp_ban", |m, v| {
-        let ends = m.state.milliseconds + m.get(v, 1).max(0) as f64 * 1000.0;
-        m.ban(m.get(v, 0), true, Some(ends), None);
+        let (number, seconds) = (m.get(v, 0), m.get(v, 1));
+        let ends = m.state.milliseconds + seconds as f64 * 1000.0;
+        // Those who lead the server and whoever plays at it stay.
+        if m.leads(v)
+            && seconds > 0
+            && number != 0
+            && m.online.player(number).is_some_and(|player| !player.about.is_admin)
+        {
+            m.ban(number, true, Some(ends), None);
+        }
         true
     }),
     ("save_ban_info_of_player", |m, v| {
@@ -1023,8 +1115,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("team_set_bot_kill_count", |m, v| set_tally(m, v, |tally| &mut tally.bot_kills)),
     ("team_get_bot_death_count", |m, v| tally(m, v, |tally| tally.bot_deaths)),
     ("team_set_bot_death_count", |m, v| set_tally(m, v, |tally| &mut tally.bot_deaths)),
-    ("server_get_anti_cheat", |m, v| tell(m, v, Setting::AntiCheat)),
-    ("server_set_anti_cheat", |m, v| choose(m, v, Setting::AntiCheat)),
+    // There is none of the kind that the original had.
+    ("server_get_anti_cheat", |m, v| {
+        m.put(v, 0, 0);
+        true
+    }),
     ("server_get_combat_speed", |m, v| tell(m, v, Setting::CombatSpeed)),
     ("server_set_combat_speed", |m, v| choose(m, v, Setting::CombatSpeed)),
     ("server_get_friendly_fire", |m, v| tell(m, v, Setting::FriendlyFire)),
@@ -1072,12 +1167,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.send_mail(v, To::Server, 0, Holds::Parts)
     }),
     ("multiplayer_send_composite_message_to_player", |m, v| {
-        m.send_mail(v, To::Player(m.get(v, 0)), 1, Holds::Parts)
+        !m.leads(v) || m.send_mail(v, To::Player(m.get(v, 0)), 1, Holds::Parts)
     }),
     ("multiplayer_send_chat_message_to_player", |m, v| {
-        let (to, from, is_for_team) = (m.get(v, 0), m.get(v, 1), or(m, v, 3, 0) == 1);
-        if m.online.is_server() && m.online.player(to).is_some() {
-            let text = m.short_text(v, 2);
+        let (to, from, is_for_team) = (m.get(v, 0), m.get(v, 1), or(m, v, 3, 0) != 0);
+        if m.leads(v) && (from == 0 || m.known_player(v, 1).is_some()) && to != 0 {
+            let Some(text) = m.known_text(v, 2) else { return true };
+            let text = within(&text, MOST_NAME).to_owned();
             m.online.chat.push_back(Chat { to, from, text, is_for_team });
             // The oldest ones go first if nobody takes them.
             if m.online.chat.len() > MOST_CHAT {
@@ -1110,18 +1206,35 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("multiplayer_connect_to_server", |m, v| {
-        let wanted = [m.short_text(v, 0), m.short_text(v, 1)];
-        m.online.wants = Some(wanted);
+        let (address, password) = (m.known_text(v, 0), m.known_text(v, 1));
+        if let Some(wanted) = address.zip(password).filter(|(address, _)| !address.is_empty()) {
+            let wanted = <[String; 2]>::from(wanted);
+            m.online.wants = Some(wanted.map(|text| within(&text, MOST_NAME).to_owned()));
+        }
         true
     }),
     // Nobody shares a campaign yet.
     ("multiplayer_is_campaign", |_, _| false),
     ("player_set_is_admin", |m, v| set(m, v, |player, is| player.about.is_admin = is != 0)),
     ("player_get_unique_id", |m, v| get(m, v, 0, |player| number_of(&player.about))),
-    ("player_set_skin", |m, v| set(m, v, |player, skin| player.about.gender = skin)),
-    ("player_set_banner_id", |m, v| set(m, v, |player, banner| player.about.banner = banner)),
+    ("player_set_skin", |m, v| {
+        let skin = m.get(v, 1);
+        if !m.leads(v) {
+            return true;
+        }
+        if !usize::try_from(skin).is_ok_and(|skin| skin < m.data().skins) {
+            m.wrong(say!("there is no skin {skin}", "没有编号是 {skin} 的 skin"));
+            return true;
+        }
+        set(m, v, |player, skin| player.about.gender = skin)
+    }),
+    ("player_set_banner_id", |m, v| {
+        m.known_player(v, 0);
+        set(m, v, |player, banner| player.about.banner = banner)
+    }),
     ("player_set_username", |m, v| {
-        let name = m.short_text(v, 1);
+        m.known_player(v, 0);
+        let Some(name) = m.known_text(v, 1) else { return true };
         set(m, v, |player, _| {
             player.about.name = within(&name, LONGEST_NAME).to_owned();
         })
@@ -1132,6 +1245,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("player_stop_controlling_agent", |m, v| {
         let number = m.get(v, 0);
+        if !m.leads(v) {
+            return true;
+        }
         let agent = m.online.player_mut(number).and_then(|player| player.agent.take());
         if m.online.me == Some(number)
             && let Some(mission) = &mut m.mission
@@ -1144,16 +1260,30 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     // Everybody has what WSE2 1.1.5.9 has.
-    ("player_get_wse2_version", |m, v| get(m, v, 0, |_| 1159)),
-    ("player_get_party_id", |m, v| get(m, v, -1, |player| player.party)),
-    ("player_set_party_id", |m, v| set(m, v, |player, party| player.party = party)),
+    ("player_get_wse2_version", |m, v| known(m, v, |_| 1159)),
+    ("player_get_party_id", |m, v| known(m, v, |player| player.party)),
+    ("player_set_party_id", |m, v| {
+        let party = m.get(v, 1);
+        let Some(number) = m.known_player(v, 0) else { return true };
+        if party != -1 && !m.has(Kind::Party, v, 1) {
+            return true;
+        }
+        if m.online.me == Some(number) {
+            m.state.campaign.main_party = party.max(0);
+        }
+        set(m, v, |player, party| player.party = party)
+    }),
     // The server works everything out itself, so nothing is counted here.
-    ("player_get_anticheat_stat", |m, v| get(m, v, 0, |_| 0)),
+    ("player_get_anticheat_stat", |m, v| known(m, v, |_| 0)),
+    ("player_anticheat_report", |m, v| {
+        _ = m.leads(v);
+        true
+    }),
     ("server_set_anticheat_option", |m, v| {
         let (option, value) = (m.get(v, 0), m.get(v, 1));
-        let options = &mut m.online.hosting.anti_cheat;
-        if options.len() < 256 || options.contains_key(&option) {
-            options.insert(option, value);
+        if m.online.is_server() && CHEAT_OPTIONS.iter().any(|own| own.contains(&option)) {
+            let [least, most] = limits_of(option);
+            m.online.hosting.anti_cheat.insert(option, value.clamp(least, most));
         }
         true
     }),
@@ -1172,94 +1302,123 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("server_get_horse_friendly_fire", |m, v| tell(m, v, Setting::HorseFriendlyFire)),
-    ("server_set_horse_friendly_fire", |m, v| choose(m, v, Setting::HorseFriendlyFire)),
+    ("server_set_horse_friendly_fire", |m, v| decide(m, v, Setting::HorseFriendlyFire)),
     ("server_get_show_crosshair", |m, v| tell(m, v, Setting::Crosshair)),
-    ("server_set_show_crosshair", |m, v| choose(m, v, Setting::Crosshair)),
+    ("server_set_show_crosshair", |m, v| decide(m, v, Setting::Crosshair)),
     ("server_set_ghost_mode_advanced", |m, v| {
         let rules = [1, 2, 3, 4].map(|at| m.get(v, at) != 0);
-        m.online.hosting.ghosts = (m.get(v, 0) != 0).then_some(rules);
+        if m.online.is_server() {
+            m.online.hosting.ghosts = (m.get(v, 0) != 0).then_some(rules);
+        }
         true
     }),
-    ("server_set_password_admin", |m, v| {
-        m.online.hosting.admin_password = m.short_text(v, 0);
-        true
-    }),
+    ("server_set_password_admin", |m, v| set_password(m, v, |hosting| &mut hosting.admin_password)),
     ("server_set_password_private", |m, v| {
-        m.online.hosting.private_password = m.short_text(v, 0);
-        true
+        set_password(m, v, |hosting| &mut hosting.private_password)
     }),
     ("server_set_password_rcon", |m, v| {
-        m.online.hosting.remote_password = m.short_text(v, 0);
+        // Only a server that nobody plays at can be led from elsewhere.
+        let Some(text) = m.known_text(v, 0) else { return true };
+        if m.online.role == Role::Dedicated {
+            m.online.hosting.remote_password = within(&text, MOST_NAME).to_owned();
+        }
         true
     }),
     ("str_store_server_password_admin", |m, v| text(m, v, |hosting| &hosting.admin_password)),
     ("str_store_server_password_private", |m, v| text(m, v, |hosting| &hosting.private_password)),
-    ("str_store_server_password_rcon", |m, v| text(m, v, |hosting| &hosting.remote_password)),
+    ("str_store_server_password_rcon", |m, v| {
+        m.known_register(v, 0).is_none()
+            || m.online.role != Role::Dedicated
+            || text(m, v, |hosting| &hosting.remote_password)
+    }),
     ("str_store_player_ip", |m, v| {
-        let player = m.online.player(m.get(v, 1)).filter(|_| m.online.is_server());
+        if !m.online.is_server() {
+            return true;
+        }
+        let player = m.known_player(v, 1).and_then(|player| m.online.player(player));
         let address = player.map(|player| player.about.address.clone());
-        m.put_text(v, 0, address.unwrap_or_default());
+        address.into_iter().for_each(|address| m.put_text(v, 0, address));
         true
     }),
     ("add_anonymous_player", |m, v| {
-        let (number, name) = (m.get(v, 0), m.short_text(v, 1));
+        let (number, name) = (m.get(v, 0), m.known_text(v, 1));
+        let Some(name) = name.filter(|_| m.online.is_server()) else { return true };
+        let name = within(&name, LONGEST_NAME).to_owned();
         if m.online.pseudonyms.len() < MOST_BANS || m.online.pseudonyms.contains_key(&number) {
             m.online.pseudonyms.insert(number, name);
         }
         true
     }),
     ("remove_anonymous_player", |m, v| {
-        m.online.pseudonyms.remove(&m.get(v, 0));
+        if m.online.is_server() {
+            m.online.pseudonyms.remove(&m.get(v, 0));
+        }
         true
     }),
     ("clear_anonymous_players", |m, _| {
-        m.online.pseudonyms.clear();
+        if m.online.is_server() {
+            m.online.pseudonyms.clear();
+        }
         true
     }),
     ("get_server_option_at_connect", |m, v| {
         let at = usize::try_from(or(m, v, 1, 0)).ok();
         let value = at.and_then(|at| m.online.hosting.at_connect.get(at)).copied();
-        m.put(v, 0, value.unwrap_or(0));
+        if m.online.role == Role::Guest {
+            m.put(v, 0, value.unwrap_or(-1));
+        }
         true
     }),
     ("server_map_rotation_get_count", |m, v| {
-        m.put(v, 0, m.online.hosting.rotation.len() as i64);
+        let count = m.online.rotation().map_or(-1, |own| own.rotation.len() as i64);
+        m.put(v, 0, count);
         true
     }),
     ("server_map_rotation_get_index", |m, v| {
-        m.put(v, 0, m.online.hosting.rotation_at as i64);
+        let at = m.online.rotation().map_or(-1, |own| own.rotation_at as i64);
+        m.put(v, 0, at);
         true
     }),
     ("server_map_rotation_set_index", |m, v| {
         let at = usize::try_from(m.get(v, 0)).ok();
-        if let Some(at) = at.filter(|at| *at < m.online.hosting.rotation.len()) {
-            m.online.hosting.rotation_at = at;
+        if let Some((at, own)) = at.zip(m.online.rotation())
+            && at < own.rotation.len()
+        {
+            own.rotation_at = at;
         }
         true
     }),
     ("server_map_rotation_get_map", |m, v| {
         let at = usize::try_from(m.get(v, 1)).ok();
-        let scene = at.and_then(|at| m.online.hosting.rotation.get(at)).copied();
-        m.put(v, 0, scene.unwrap_or(-1));
+        let scene = match m.online.rotation() {
+            Some(own) => at.and_then(|at| own.rotation.get(at)).copied(),
+            None => Some(-1),
+        };
+        scene.into_iter().for_each(|scene| m.put(v, 0, scene));
         true
     }),
     ("server_map_rotation_add_map", |m, v| {
-        let (scene, end) = (m.get(v, 0), m.online.hosting.rotation.len());
-        let at = usize::try_from(or(m, v, 1, end as i64)).unwrap_or(end).min(end);
-        if end < MOST_ROTATION {
-            m.online.hosting.rotation.insert(at, scene);
+        let (scene, at) = (m.get(v, 0), or(m, v, 1, -1));
+        if !m.has(Kind::Scene, v, 0) {
+            return true;
+        }
+        if let Some(own) = m.online.rotation().filter(|own| own.rotation.len() < MOST_ROTATION) {
+            let end = own.rotation.len();
+            let at = usize::try_from(at).unwrap_or(end).min(end);
+            own.rotation.insert(at, scene);
+            // The one that is played now stays the one that is played now.
+            own.rotation_at += usize::from(at <= own.rotation_at && end > 0);
         }
         true
     }),
     // One of them always stays.
     ("server_map_rotation_remove_map", |m, v| {
-        let hosting = &m.online.hosting;
-        let last = hosting.rotation.len().saturating_sub(1);
-        let at = usize::try_from(or(m, v, 0, last as i64)).ok();
-        if let Some(at) = at.filter(|at| last > 0 && *at <= last) {
-            let hosting = &mut m.online.hosting;
-            hosting.rotation.remove(at);
-            hosting.rotation_at = hosting.rotation_at.min(last - 1);
+        let at = or(m, v, 0, -1);
+        if let Some(own) = m.online.rotation().filter(|own| own.rotation.len() > 1) {
+            let last = own.rotation.len() - 1;
+            let at = usize::try_from(at).unwrap_or(last).min(last);
+            own.rotation.remove(at);
+            own.rotation_at = own.rotation_at.min(last - 1);
         }
         true
     }),

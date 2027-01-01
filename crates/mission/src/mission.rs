@@ -194,6 +194,8 @@ pub struct Mission {
     pub bounds: [Vec2; 2],
     /// Where soldiers can walk in it.
     pub paths: Arc<Paths>,
+    /// Between which shares of a strike it meets props, for each way of it, where a script has said so.
+    pub meets_props: [Option<[f32; 2]>; 4],
     pub advantage: i64,
     /// When it ends, once somebody has said so.
     pub ends: Option<f64>,
@@ -259,6 +261,7 @@ impl Mission {
             spawns_at: Frame::default(),
             bounds: [Vec2::ZERO; 2],
             paths: Arc::default(),
+            meets_props: [None; 4],
             advantage: 0,
             ends: None,
             can_talk: true,

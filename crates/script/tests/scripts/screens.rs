@@ -3,7 +3,7 @@
 use crate::{campaign::open, support::Module};
 use openwarband_screens::{Data, Flags, Kind, Opened};
 
-fn opened(presentation: i64) -> Opened {
+pub(crate) fn opened(presentation: i64) -> Opened {
     Opened { presentation, flags: 0, background: 0 }
 }
 
@@ -46,7 +46,8 @@ fn a_script_makes_parts_and_changes_them() {
     let names = ["$title", "$list", "$check", "$slider", "$combo"];
     assert_eq!(names.map(|name| ready.global(name)), [0, 1, 2, 3, 4]);
     let state = &ready.machine.state;
-    assert_eq!((state.registers[1], state.registers[2]), (600, 1));
+    // What is on or off has no value.
+    assert_eq!((state.registers[1], state.registers[2]), (600, -1));
     assert_eq!(state.strings[1], "A title");
 
     let screen = ready.machine.screens.active().unwrap();

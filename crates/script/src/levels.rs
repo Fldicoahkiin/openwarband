@@ -57,17 +57,17 @@ impl Machine {
     }
 
     /// How many of a stack have enough experience to become something better.
-    pub(crate) fn upgradeable(&mut self, party: i64, at: usize) -> i64 {
+    pub(crate) fn upgradeable(&mut self, party: i64, at: usize) -> (i64, i64) {
         let stack = self.state.campaign.party(party).and_then(|p| p.members.get(at)).copied();
-        let Some(Stack { troop, count, experience, .. }) = stack else { return 0 };
+        let Some(Stack { troop, count, experience, .. }) = stack else { return (0, 0) };
         let rises = |troop: i64| {
             self.state.campaign.troop(troop).is_some_and(|t| !t.is_hero() && t.upgrades[0] > 0)
         };
         if !rises(troop) || count == 0 {
-            return 0;
+            return (0, 0);
         }
-        let needed = self.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0);
-        if needed <= 0 { count } else { (experience / needed).min(count) }
+        let needed = self.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
+        (if needed == 0 { count } else { (experience / needed).min(count) }, needed)
     }
 
     /// Makes something better of everybody who has enough experience. The way is the first one, the second
@@ -75,7 +75,7 @@ impl Machine {
     pub(crate) fn upgrade_party(&mut self, party: i64, way: i64) {
         let stacks = self.state.campaign.party(party).map_or(0, |party| party.members.len());
         for at in 0..stacks {
-            let count = self.upgradeable(party, at);
+            let (count, needed) = self.upgradeable(party, at);
             let stack = self.state.campaign.party(party).and_then(|p| p.members.get(at)).copied();
             let Some(stack) = stack.filter(|_| count > 0) else { continue };
             let ways =
@@ -86,7 +86,6 @@ impl Machine {
                 _ => self.state.random_between(0, 2) as usize,
             };
             let better = if ways[way] > 0 { ways[way] } else { ways[0] };
-            let needed = self.consult("game_get_upgrade_xp", &[stack.troop]).unwrap_or(0).max(0);
             let Some(party) = self.state.campaign.party_mut(party) else { return };
             // The script may have changed the party.
             if party.members.get(at).is_some_and(|now| now.troop == stack.troop) {

@@ -34,12 +34,16 @@ impl Machine {
 /// Writes a number of the orders that a division of a team has.
 fn order(m: &mut Machine, v: Given, get: fn(&Orders) -> i32) -> bool {
     let (team, division) = (m.get(v, 1), m.get(v, 2));
-    m.of_mission(v, |mission| {
-        let divisions = mission.team(team).map(|team| &team.divisions);
-        let division = usize::try_from(division).ok();
-        let orders = divisions.zip(division).and_then(|(all, division)| all.get(division));
-        orders.map_or(0, |orders| get(orders).into())
-    })
+    let Some(mission) = &m.mission else { return m.with_mission(|_| ()) };
+    let Some(all) = mission.team(team).map(|team| &team.divisions) else {
+        m.wrong(say!("there is no team {team}", "没有编号是 {team} 的队"));
+        return true;
+    };
+    // Everybody, such as `grc_everyone`, is asked by the first division.
+    let division = usize::try_from(division).ok().filter(|division| *division < all.len());
+    let value = all.get(division.unwrap_or(0)).map(|orders| get(orders).into());
+    m.put(v, 0, value.unwrap_or(0));
+    true
 }
 
 fn count(m: &mut Machine, v: Given, counts: fn(&Mission, AgentId) -> bool) -> bool {
@@ -122,6 +126,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let [team, division, order] = [0, 1, 2].map(|at| m.get(v, at));
         look_at_all(m);
         m.with_mission(|mission| mission.order(team, division, order))
+    }),
+    // A number of steps, and no metres. It is 4 at first.
+    ("team_get_gap_distance", |m, v| {
+        order(m, v, |orders| orders.apart.saturating_add(4).clamp(1, 6))
     }),
     ("team_get_movement_order", |m, v| order(m, v, |orders| orders.movement)),
     ("team_get_riding_order", |m, v| order(m, v, |orders| orders.riding)),
@@ -244,12 +252,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     // Where people come in.
     ("entry_point_get_position", |m, v| {
-        let number = m.get(v, 1);
+        let (number, is_shifted) = (m.get(v, 1), m.get(v, 2) != 0);
         let entry = m.mission.as_ref().and_then(|mission| mission.entry(number));
-        match entry {
-            Some(entry) => m.put_position(v, 0, entry.frame.into()),
-            None => true,
+        let Some(mut frame) = entry.map(|entry| entry.frame) else { return true };
+        // Where it stood before it was moved on for those who came.
+        if !is_shifted {
+            frame = m.scene.begun(number).unwrap_or(frame);
+            frame.at.z = if frame.at.z < -100.0 { 0.0 } else { frame.at.z };
         }
+        m.put_position(v, 0, frame.into())
     }),
     ("entry_point_set_position", |m, v| {
         let (number, frame) = (m.get(v, 0), m.position(v, 1).into());

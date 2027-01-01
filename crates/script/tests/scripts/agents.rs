@@ -410,7 +410,7 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
     assert!(agents.riding.iter().all(|riding| riding.horse.is_none()));
     assert_eq!(agents.gear[1].items[4].unwrap().kind, HELMET);
     assert_eq!(agents.bodies[1].at, Vec3::Y * 50.0);
-    assert!((agents.bodies[1].at.distance(agents.bodies[2].at) - 1.0).abs() < 1e-5);
+    assert!((agents.bodies[1].at.distance(agents.bodies[2].at) - 1.2).abs() < 1e-5);
     assert_eq!((mission.relation(0, 1) < 0, mission.team(0).unwrap().relations[3]), (true, 1));
 
     assert!(machine.go_on(&Level) && machine.go_on(&Level));

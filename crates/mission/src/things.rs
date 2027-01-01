@@ -228,6 +228,8 @@ pub struct Thing {
     pub rolled: f32,
     pub scale: Vec3,
     pub variations: [i32; 2],
+    /// The level of detail that it is always drawn at, or 0.
+    pub level: u8,
     /// Something that has been taken away keeps its number.
     pub there: bool,
     pub visible: bool,
@@ -265,6 +267,7 @@ impl Thing {
             rolled: 0.0,
             scale: Vec3::ONE,
             variations: [0; 2],
+            level: 0,
             there: true,
             visible: true,
             opacity: 1.0,

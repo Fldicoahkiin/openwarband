@@ -167,7 +167,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("str_store_multiplayer_profile_face_keys", |m, v| {
         let face = m.state.campaign.troop(0).map(|player| player.faces[0]);
-        m.put_text(v, 0, face.unwrap_or_default().text());
+        // There is one profile.
+        if m.get(v, 1) == 0 || m.known_register(v, 0).is_none() {
+            m.put_text(v, 0, face.unwrap_or_default().text());
+        }
         true
     }),
     ("face_keys_get_hair", |m, v| get(m, v, Part::Hair)),

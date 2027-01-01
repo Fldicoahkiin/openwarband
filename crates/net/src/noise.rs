@@ -126,12 +126,12 @@ fn letter() -> Letter {
         kind: 1,
         values: vec![1, -2, 70_000],
         text: Some("hello".into()),
-        parts: vec![
+        parts: Some(vec![
             MailPart::Number(7, 9),
             MailPart::Text("there".into()),
-            MailPart::Position(position),
-            MailPart::Place([1.0, 2.0, 3.0]),
-        ],
+            MailPart::Position(position, false),
+            MailPart::Place([1.0, 2.0, 3.0], true),
+        ]),
     }
 }
 
@@ -263,7 +263,7 @@ fn a_version_has_messages_of_its_own() {
     let sum = ring::digest::digest(&ring::digest::SHA256, &[told, packet(1)].concat());
     let sum = sum.as_ref()[..4].iter().fold(0, |all, byte| all << 8 | u32::from(*byte));
     assert_eq!(
-        sum, 0xfbc9_c7b1,
+        sum, 0x7ee9_6e93,
         "messages are written in another way: count up `PROTOCOL` in key.rs, and put {sum:#x} here"
     );
 }
@@ -285,7 +285,7 @@ fn asks() -> [Asks; 6] {
         Asks::Hello { edition: Edition::default().into(), about, password: String::new() },
         Asks::Ready { count: 1 },
         Asks::Letter { letter: letter() },
-        Asks::Letter { letter: Letter { values: vec![1], text: None, parts: vec![], kind: 1 } },
+        Asks::Letter { letter: Letter { values: vec![1], text: None, parts: None, kind: 1 } },
         Asks::Say { text: "hello".into(), is_for_team: true },
         Asks::Busy { is_busy: false },
     ]
