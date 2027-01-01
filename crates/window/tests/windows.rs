@@ -11,7 +11,7 @@ mod campaign;
 #[allow(dead_code)]
 mod support;
 
-use campaign::{Takes, call, module, number, to_the_map};
+use campaign::{Takes, call, module, number, says, to_the_map};
 use serde_json::{Value, json};
 use support::{Game, named};
 
@@ -27,12 +27,23 @@ async fn key(game: &Game, name: &str) -> Value {
     module(game, json!({})).await
 }
 
-/// Takes the choice of the menu or of the talk that has this in it.
-async fn choose(game: &Game, text: &str) -> Value {
+/// Takes a choice of a menu or an answer of a talk, by its name in the tables of Native.
+async fn choose(game: &Game, name: &str) -> Value {
+    choose_text(game, &says("Native", name)).await
+}
+
+/// Whether the menu has this choice now.
+fn can_choose(told: &Value, name: &str) -> bool {
+    let text = says("Native", name);
+    let all = told["menu"]["choices"].as_array().or(told["talk"]["answers"].as_array());
+    all.is_some_and(|all| all.iter().any(|own| own.as_str().unwrap().starts_with(&text)))
+}
+
+async fn choose_text(game: &Game, text: &str) -> Value {
     let told = module(game, json!({})).await;
     let all = told["menu"]["choices"].as_array().or(told["talk"]["answers"].as_array());
     let all = all.unwrap_or_else(|| panic!("nothing to choose: {told}"));
-    let at = all.iter().position(|own| own.as_str().unwrap().contains(text));
+    let at = all.iter().position(|own| own.as_str().unwrap().starts_with(text));
     let at = at.unwrap_or_else(|| panic!("no `{text}` among {all:?}"));
     module(game, json!({ "choose": at + 1 })).await
 }
@@ -89,9 +100,9 @@ async fn go_to_town(game: &Game) {
 
 /// Buys gloves from the merchant for armour, and puts them on at once.
 async fn buy_gloves(game: &Game) -> i64 {
-    choose(game, "Go to the marketplace").await;
+    choose(game, "mno_trade_with_merchants").await;
     let merchant = number("Native", "troops.txt", "trp_town_6_armorer");
-    let told = choose(game, "Trade with the armor merchant").await;
+    let told = choose(game, "mno_trade_with_armor_merchant").await;
     assert_eq!(window(&told), "inventory", "{told}");
     picture(game, "play-1-trade").await;
     let count = buttons(&told, "theirs").len() as i64;
@@ -108,7 +119,7 @@ async fn buy_gloves(game: &Game) -> i64 {
     press(game, "theirs", at as u64 + 1).await;
     let told = press(game, "own_7", 1).await;
     let texts = told["screen"]["texts"].to_string();
-    assert!(texts.contains("You must pay"), "{texts}");
+    assert!(texts.contains(&says("Native", "ui_notification_payment_value")), "{texts}");
     picture(game, "play-2-not-paid-yet").await;
     // It is paid for when the window closes, and Escape does not close it before that.
     assert_eq!(stored(game, "store_troop_gold", &[0, PLAYER]).await, gold);
@@ -135,13 +146,12 @@ async fn hire_volunteers(game: &Game) {
             }
         }
         let told = module(game, json!({})).await;
-        let choices = told["menu"]["choices"].to_string();
-        if !choices.contains("Recruit Volunteers") {
+        if !can_choose(&told, "mno_recruit_volunteers") {
             continue;
         }
-        let told = choose(game, "Recruit Volunteers").await;
-        if told["menu"]["choices"].to_string().contains("Recruit them") {
-            let told = choose(game, "Recruit them").await;
+        let told = choose(game, "mno_recruit_volunteers").await;
+        if can_choose(&told, "mno_recruit_them") {
+            let told = choose(game, "mno_recruit_them").await;
             assert_eq!(told["menu"]["id"], "menu_village", "{told}");
             return;
         }
@@ -181,9 +191,17 @@ async fn order_the_party(game: &Game) {
     assert!(told["screen"].is_null() || window(&told) == "map", "{told}");
 }
 
-async fn stored_name(game: &Game, troop: i64) -> String {
-    let told = json!({ "call": "str_store_troop_name", "values": [40, troop], "show": ["s40"] });
+async fn name_by(game: &Game, operation: &str, number: i64) -> String {
+    let told = json!({ "call": operation, "values": [40, number], "show": ["s40"] });
     module(game, told).await["shown"]["s40"].as_str().unwrap().trim().to_owned()
+}
+
+async fn stored_name(game: &Game, troop: i64) -> String {
+    name_by(game, "str_store_troop_name", troop).await
+}
+
+async fn item_name(game: &Game, item: i64) -> String {
+    name_by(game, "str_store_item_name", item).await
 }
 
 /// Meets bandits, beats them, and takes along whoever can still walk and something of what they had.
@@ -218,8 +236,8 @@ async fn beat_bandits(game: &Game) -> i64 {
             told = module(game, json!({ "choose": fights.unwrap_or(0) + 1 })).await;
         } else if window(&told) == "party" {
             return looter;
-        } else if told["menu"]["choices"].to_string().contains("Charge the enemy") {
-            choose(game, "Charge the enemy").await;
+        } else if told["menu"].is_object() && can_choose(&told, "mno_encounter_attack") {
+            choose(game, "mno_encounter_attack").await;
             game.call("wait", json!({ "steps": 3 })).await;
             told = module(game, json!({})).await;
         } else if told["menu"].is_object() {
@@ -236,8 +254,11 @@ async fn beat_bandits(game: &Game) -> i64 {
 async fn take_what_is_left(game: &Game, looter: i64) -> i64 {
     let told = module(game, json!({})).await;
     picture(game, "play-4-prisoners").await;
-    let told = module(game, json!({ "press": row(&told, "Looter") })).await;
-    assert!(told["screen"]["texts"].to_string().contains("Captured Enemies"), "{told}");
+    let told = module(game, json!({ "press": row(&told, &stored_name(game, looter).await) })).await;
+    assert!(
+        told["screen"]["texts"].to_string().contains(&says("Native", "ui_captured_enemies")),
+        "{told}"
+    );
     press(game, "go_over", 1).await;
     press(game, "go_over", 1).await;
     let caught = stored(game, "party_count_prisoners_of_type", &[0, PARTY, looter]).await;
@@ -264,25 +285,26 @@ async fn dress_companion(game: &Game) -> [i64; 2] {
     call(game, "party_add_members", &[PARTY, borcha, 1]).await;
     call(game, "troop_add_item", &[PLAYER, hat, 0]).await;
     let told = key(game, "p").await;
-    module(game, json!({ "press": row(&told, "Borcha") })).await;
+    module(game, json!({ "press": row(&told, &stored_name(game, borcha).await) })).await;
     let told = press(game, "talk_to", 1).await;
     assert_eq!(told["talk"]["with"], "trp_npc1", "{told}");
     let told = module(game, json!({})).await;
     if told["talk"]["answers"].as_array().unwrap().is_empty() {
         module(game, json!({ "choose": 1 })).await;
     }
-    let told = choose(game, "Let me see your equipment").await;
+    let told = choose(game, "dlga_member_talk:member_trade").await;
     assert_eq!(window(&told), "inventory", "{told}");
     picture(game, "play-6-companion").await;
     let bag = buttons(&told, "bag");
-    let at = bag.iter().position(|button| button["text"] == "Leather Cap").expect("he has a cap");
+    let name = item_name(game, hat).await;
+    let at = bag.iter().position(|button| button["text"] == name.as_str()).expect("he has a cap");
     press(game, "bag", at as u64 + 1).await;
     press(game, "their_4", 1).await;
     let told = press(game, "done", 1).await;
     // The talk goes on behind the window.
     assert_eq!(told["talk"]["with"], "trp_npc1", "{told}");
     module(game, json!({ "choose": 1 })).await;
-    choose(game, "Never mind").await;
+    choose(game, "dlga_member_talk:close_window").await;
     to_the_map(game, Takes::Last).await;
     assert_eq!(stored(game, "troop_get_inventory_slot", &[0, borcha, 4]).await, hat);
     [borcha, hat]
@@ -290,6 +312,7 @@ async fn dress_companion(game: &Game) -> [i64; 2] {
 
 /// Sells one of the prisoners to somebody who buys them, in a talk with him.
 async fn sell_prisoner(game: &Game, looter: i64) {
+    const SELLS: &str = "dlga_ransom_broker_talk:ransom_broker_sell_prisoners";
     let broker = number("Native", "troops.txt", "trp_ransom_broker_1");
     let gold = stored(game, "store_troop_gold", &[0, PLAYER]).await;
     call(game, "change_screen_map_conversation", &[broker]).await;
@@ -298,14 +321,13 @@ async fn sell_prisoner(game: &Game, looter: i64) {
         if window(&told) == "party" {
             break;
         }
-        let answers = told["talk"]["answers"].to_string();
-        match answers.contains("I have got prisoners to sell") {
-            true => choose(game, "I have got prisoners to sell").await,
+        match can_choose(&told, SELLS) {
+            true => choose(game, SELLS).await,
             false => module(game, json!({ "choose": 1 })).await,
         };
     }
     let told = module(game, json!({})).await;
-    module(game, json!({ "press": row(&told, "Looter") })).await;
+    module(game, json!({ "press": row(&told, &stored_name(game, looter).await) })).await;
     picture(game, "play-7-sell").await;
     press(game, "go_over", 1).await;
     press(game, "done", 1).await;
@@ -373,7 +395,11 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
     let game = Game::run(&named("OPENWARBAND_GAME"), None, &options, |_| ()).await;
     // The sandbox, which begins on the map. The choice has no words of its own.
     game.call("wait", json!({ "steps": 3 })).await;
-    module(&game, json!({ "press": "Wounds:", "value": 2 })).await;
+    let told = module(&game, json!({})).await;
+    let all = told["screen"]["buttons"].as_array().unwrap();
+    let kinds = |own: &&Value| own["items"].as_array().is_some_and(|items| items.len() == 4);
+    let campaigns = all.iter().find(kinds).expect("there are four kinds of campaigns");
+    module(&game, json!({ "press": campaigns["beside"], "value": 2 })).await;
     to_the_map(&game, Takes::First).await;
     assert_eq!(window(&key(&game, "i").await), "inventory");
     picture(&game, "viking-1-inventory").await;
@@ -387,9 +413,10 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
     press(&game, "show_upgrades", 1).await;
     game.call("wait", json!({ "steps": 3 })).await;
     let told = module(&game, json!({})).await;
-    assert_eq!(told["screen"]["texts"][0], "Troop Tree", "{told}");
+    assert!(window(&told).parse::<i64>().is_ok(), "no presentation is there: {told}");
     picture(&game, "viking-3-troop-tree").await;
-    press(&game, "Done", 1).await;
+    let last = told["screen"]["buttons"].as_array().unwrap().last().unwrap()["text"].clone();
+    module(&game, json!({ "press": last })).await;
     game.call("wait", json!({ "steps": 3 })).await;
     let told = module(&game, json!({})).await;
     assert_eq!(window(&told), "party", "{told}");
@@ -403,9 +430,11 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
         }
     }
     game.call("wait", json!({ "seconds": 1 })).await;
-    press(&game, "Trade with locals.", 1).await;
+    // The menu of the town is a presentation, and its fifth button leads to the merchants.
+    let told = module(&game, json!({})).await;
+    module(&game, json!({ "press": told["screen"]["buttons"][4]["text"] })).await;
     game.call("wait", json!({ "steps": 5 })).await;
-    let told = choose(&game, "Trade with the weaponsmith").await;
+    let told = choose_text(&game, &says(MODULE, "mno_trade_with_arms_merchant")).await;
     assert_eq!(window(&told), "inventory", "{told}");
     picture(&game, "viking-4-trade").await;
     let gold = stored(&game, "store_troop_gold", &[0, PLAYER]).await;
@@ -479,8 +508,9 @@ async fn in_a_town_the_keys_and_a_chest_open_them() {
     let told = key(&game, "f").await;
     assert_eq!(window(&told), "inventory", "{told}");
     picture(&game, "scene-chest").await;
+    let name = item_name(&game, item).await;
     assert!(
-        buttons(&told, "theirs").iter().any(|button| button["text"] == "Leather Cap"),
+        buttons(&told, "theirs").iter().any(|button| button["text"] == name.as_str()),
         "{told}"
     );
     press(&game, "done", 1).await;

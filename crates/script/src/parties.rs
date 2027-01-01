@@ -283,10 +283,11 @@ impl Machine {
             let (rules, campaign) = (self.rules.people, &self.state.campaign);
             let Some(player) = campaign.troop(campaign.player_troop) else { return 0 };
             if of_prisoners {
-                return rules.prisoners_by_skill * player.skill(PRISONER_MANAGEMENT);
+                return rules.prisoners_by_skill.saturating_mul(player.skill(PRISONER_MANAGEMENT));
             }
             let charisma = player.attributes.get(CHARISMA).copied().unwrap_or(0);
-            rules.companions + charisma + rules.companions_by_leadership * player.skill(LEADERSHIP)
+            let led = rules.companions_by_leadership.saturating_mul(player.skill(LEADERSHIP));
+            rules.companions.saturating_add(charisma).saturating_add(led)
         })
     }
 
@@ -296,7 +297,7 @@ impl Machine {
         let party = self.state.campaign.party(number);
         let stacks =
             party.map(|party| if of_prisoners { &party.prisoners } else { &party.members });
-        (limit - stacks.map_or(0, |stacks| Party::size(stacks))).max(0)
+        limit.saturating_sub(stacks.map_or(0, |stacks| Party::size(stacks))).max(0)
     }
 }
 

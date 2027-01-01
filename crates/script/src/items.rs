@@ -112,7 +112,8 @@ impl Machine {
             own.map_or([0; 4], |(_, change)| *change)
         };
         // What is not there does not get better.
-        let more = |value: i64, by: i64| if value == 0 { 0 } else { (value + by).max(0) };
+        let more =
+            |value: i64, by: i64| if value == 0 { 0 } else { value.saturating_add(by).max(0) };
         let [harder, faster, thicker, longer] = of(&CHANGES);
         let hurts = |part: ItemPart| [now(part) & DAMAGE, now(part) >> 8 & 3];
         let (swing, thrust) = (hurts(ItemPart::Swing), hurts(ItemPart::Thrust));
@@ -136,12 +137,12 @@ impl Machine {
             let by_module = SPEED_BY_MODULE.iter().find(|(own, _)| *own == thing.modifier);
             let by_module = by_module.and_then(|(_, name)| self.data().settings.get(*name));
             let by_module = by_module.and_then(|text| text.trim().parse::<f64>().ok());
-            own.missile_speed =
-                (own.missile_speed + speed + by_module.unwrap_or(0.0) as i64).max(1);
-            own.speed = (own.speed + turns).max(1);
+            let speed = speed.saturating_add(by_module.unwrap_or(0.0) as i64);
+            own.missile_speed = own.missile_speed.saturating_add(speed).max(1);
+            own.speed = own.speed.saturating_add(turns).max(1);
             own.thrust[0] = more(own.thrust[0], charges);
             own.hit_points = if own.hit_points == 0 { HORSE_TAKES } else { own.hit_points };
-            own.hit_points = (own.hit_points + longer).max(1);
+            own.hit_points = own.hit_points.saturating_add(longer).max(1);
             return own;
         }
         own.swing[0] = more(own.swing[0], harder);

@@ -507,9 +507,9 @@ fn armor(module: &Module, whose: i64) -> Vec<Data> {
         weight += own.weight;
         // Of everything else these numbers say something else.
         if item(module, *thing).is_some_and(|own| (kind::HEAD..=kind::HAND).contains(&own.kind())) {
-            sums[0] += own.head_armor;
-            sums[1] += own.body_armor;
-            sums[2] += own.leg_armor;
+            sums[0] = own.head_armor.saturating_add(sums[0]);
+            sums[1] = own.body_armor.saturating_add(sums[1]);
+            sums[2] = own.leg_armor.saturating_add(sums[2]);
         }
     }
     let [head, body, legs] = sums.map(|sum: i64| sum.to_string());

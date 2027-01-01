@@ -25,6 +25,38 @@ pub fn number(module: &str, table: &str, name: &str) -> i64 {
     at.unwrap_or_else(|| panic!("there is no {name}")) as i64
 }
 
+/// What the game says under this name, up to where a number or a name is put in: a choice of a menu (`mno_`), a line of a
+/// talk (`dlga_`), or words of the windows (`ui_`). No sentence of the game stands in the tests.
+pub fn says(module: &str, name: &str) -> String {
+    let game = named("OPENWARBAND_GAME");
+    let read = |file: std::path::PathBuf| {
+        String::from_utf8_lossy(&std::fs::read(file).unwrap()).into_owned()
+    };
+    let up_to_a_value = |text: &str| {
+        let end = text.find(['{', '%']).unwrap_or(text.len());
+        text[..end].trim().to_owned()
+    };
+    if name.starts_with("ui_") {
+        let words = read(game.join("languages/en/ui.csv"));
+        let line = words.lines().find_map(|line| line.split_once('|').filter(|own| own.0 == name));
+        return up_to_a_value(line.unwrap_or_else(|| panic!("there is no {name}")).1);
+    }
+    // Two numbers of a line of a talk stand before its conditions.
+    let (file, before) =
+        if name.starts_with("dlga_") { ("conversation.txt", 2) } else { ("menus.txt", 0) };
+    let table = read(game.join("Modules").join(module).join(file));
+    let mut words = table.split_whitespace().skip_while(|word| *word != name).skip(1 + before);
+    let mut number = || words.next().and_then(|word| word.parse::<usize>().ok());
+    // Each condition is an operation, how many values it takes, and those.
+    let conditions = number().unwrap_or_else(|| panic!("there is no {name}"));
+    for _ in 0..conditions {
+        number().unwrap();
+        let values = number().unwrap();
+        (0..values).for_each(|_| _ = number());
+    }
+    up_to_a_value(&words.next().unwrap().replace('_', " "))
+}
+
 /// Which choice of a menu leads to the map: the first one while a campaign begins, and later the last one, which
 /// leaves.
 #[derive(Clone, Copy, PartialEq, Eq)]

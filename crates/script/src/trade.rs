@@ -190,7 +190,9 @@ impl Machine {
             let rules = self.rules.people;
             let own = self.state.campaign.troop(troop).filter(|own| !own.is_hero());
             let squared = |own: &Troop| own.level.saturating_mul(own.level);
-            own.map_or(0, |own| squared(own) / rules.wage_by_level.max(1) + rules.wage)
+            own.map_or(0, |own| {
+                (squared(own) / rules.wage_by_level.max(1)).saturating_add(rules.wage)
+            })
         })
     }
 
@@ -210,7 +212,8 @@ impl Machine {
         let said = self.consult("game_get_join_cost", &[troop]);
         let cost = said.unwrap_or_else(|| {
             let [wages, more] = self.rules.people.join;
-            self.wage(troop, self.state.campaign.main_party).saturating_mul(wages) + more
+            let wage = self.wage(troop, self.state.campaign.main_party);
+            wage.saturating_mul(wages).saturating_add(more)
         });
         cost.max(0)
     }

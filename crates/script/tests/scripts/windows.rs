@@ -7,7 +7,7 @@ use crate::{
     support::Module,
 };
 use openwarband_script::{
-    AT_HAND, Asks, Dealing, GoodsKind, Handed, Machine, PeopleKind, Rank, Slot, Stack, Thing,
+    AT_HAND, Asks, Dealing, GoodsKind, Handed, Machine, PeopleKind, Rank, Role, Slot, Stack, Thing,
 };
 
 const PLAYER: i64 = 0;
@@ -604,4 +604,60 @@ fn some_menus_let_the_keys_of_windows_through() {
     assert!(!machine.is_menu_seen() && !machine.menu_lets_keys_through());
     machine.close_dealing(false).unwrap();
     assert!(machine.is_menu_seen() && !machine.is_menu_stuck());
+}
+
+/// Somebody who plays along on a server has no campaign, and cannot change what others have.
+#[test]
+fn these_windows_are_not_for_those_who_play_with_others() {
+    let (mut machine, _) = ready("windows-guest");
+    has(&mut machine, PLAYER, AT_HAND, thing(BREAD));
+    has(&mut machine, MERCHANT, AT_HAND, thing(SWORD));
+    let before = [PLAYER, MERCHANT].map(|troop| things(&machine, troop));
+    for role in [Role::Guest, Role::Host] {
+        machine.online.role = role;
+        assert!(machine.open_goods(GoodsKind::Trade, MERCHANT).is_err());
+        assert!(machine.open_people(PeopleKind::Exchange, 2).is_err());
+        machine.call("change_screen_trade", &[Handed::Number(MERCHANT)]).unwrap();
+        machine.settle();
+        assert!(machine.dealing().is_none());
+    }
+    machine.online.role = Role::Guest;
+    for (deed, values) in [
+        ("open_goods", vec![2, MERCHANT]),
+        ("open_people", vec![1, 2]),
+        ("move_thing", vec![MERCHANT, AT_HAND as i64, PLAYER, 0]),
+        ("exchange_members", vec![0, 0, 2, 1]),
+    ] {
+        let said = why(machine.manage(deed, &values));
+        assert!(said.contains("only the server decides"), "{deed}: {said}");
+    }
+    assert_eq!([PLAYER, MERCHANT].map(|troop| things(&machine, troop)), before);
+}
+
+/// Scripts can give any number for what something costs and how many there may be. Eight of its 64 bits say what kind
+/// of thing a number in their files is.
+#[test]
+fn the_largest_numbers_of_scripts_do_no_harm() {
+    let most = (1i64 << 56) - 1;
+    let with = module()
+        .script("game_get_troop_wage", &format!("set_trigger_result {most}"))
+        .script("game_get_join_cost", &format!("set_trigger_result {most}"))
+        .script("game_get_prisoner_price", &format!("set_trigger_result {most}"))
+        .script("game_get_item_sell_price_factor", &format!("set_trigger_result {most}"));
+    let (mut machine, _) = open("windows-most", with);
+    machine.state.campaign.parties[0].members = vec![row(PLAYER, 1), row(SOLDIER, 3)];
+    machine.state.campaign.parties[0].prisoners = vec![row(SOLDIER, 3)];
+    machine.state.campaign.troops[0].gold = i64::MAX - 1;
+    machine.open_people(PeopleKind::SellPrisoners, 0).unwrap();
+    let rank = Rank { party: 0, prisoners: true, at: 0 };
+    assert_eq!(machine.go_over(rank, 3), Ok(3));
+    assert_eq!(gold(&machine, PLAYER), i64::MAX);
+    assert_eq!(machine.total_wage(), 3 * most);
+    machine.close_dealing(false).unwrap();
+    has(&mut machine, PLAYER, AT_HAND, thing(HELMET));
+    machine.open_goods(GoodsKind::Trade, MERCHANT).unwrap();
+    machine.pass_thing(own(AT_HAND), MERCHANT).unwrap();
+    assert!(machine.close_dealing(false).unwrap().is_some());
+    machine.close_dealing(true).unwrap();
+    assert!(machine.dealing().is_none() && gold(&machine, PLAYER) == i64::MAX);
 }
