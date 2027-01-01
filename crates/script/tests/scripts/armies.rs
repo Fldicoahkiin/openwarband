@@ -295,8 +295,9 @@ fn each_party_of_a_side_has_the_same_chance() {
 fn records_take_turns_and_reinforcements_come_by_their_own_one() {
     let module = Module::default()
         .script("count", "store_normalized_team_count $theirs 0")
-        .script("more", "add_reinforcements_to_entry 1 2\nadd_reinforcements_to_entry 9 2");
-    let records = ["1 4161 0 16 3", "2 4161 0 16 0", "3 8193 0 16 3"];
+        .script("more", "add_reinforcements_to_entry 1 2\nadd_reinforcements_to_entry 9 2")
+        .script("friends", "add_reinforcements_to_entry 3 1");
+    let records = ["1 4161 0 16 3", "2 4161 0 16 0", "3 8193 0 16 3", "4 8320 0 16 0"];
     let (mut machine, global) = war("waves", module, &records);
     machine.state.campaign.parties[1].members = members(&[(2, 200)]);
     machine.state.campaign.parties[2].attached_to = None;
@@ -320,9 +321,19 @@ fn records_take_turns_and_reinforcements_come_by_their_own_one() {
     machine.go_on(&Level);
     until_all_are_there(&mut machine);
     assert_eq!(lines(&machine)[16..], [1; 5]);
-    let said =
-        |event: &Event| matches!(event, Event::Message { text, .. } if text.starts_with("Reinf"));
-    assert_eq!(machine.take_events().iter().filter(|event| said(event)).count(), 1);
+    let told = |machine: &mut Machine| -> Vec<(String, Option<u32>)> {
+        let events = machine.take_events().into_iter().filter_map(|event| match event {
+            Event::Message { text, color, .. } => Some((text, color)),
+            _ => None,
+        });
+        events.collect()
+    };
+    let white = |text: &str| vec![(text.to_owned(), Some(0xff_ffff))];
+    assert_eq!(told(&mut machine), white("New enemies have arrived."));
+    run(&mut machine, "friends");
+    machine.go_on(&Level);
+    until_all_are_there(&mut machine);
+    assert_eq!(told(&mut machine), white("Reinforcements have arrived."));
     let why: Vec<_> = machine.mistakes().map(|own| own.why.en.clone()).collect();
     assert_eq!(why, ["the mission has no record 9"]);
 }

@@ -46,6 +46,12 @@ const MOST_IN_STACK: i64 = 1_000_000;
 /// The number of a record has this many bits, and another one that lets chance change it.
 const NUMBER: i64 = 0xfff_ffff;
 const VARIES: i64 = 0x2000_0000;
+
+/// What the player is told when reinforcements come: those of his side, and those of his enemies.
+const ARRIVED: [(&str, &str); 2] = [
+    ("ui_reinforcements_have_arrived", "Reinforcements have arrived."),
+    ("ui_new_enemies_have_arrived", "New enemies have arrived."),
+];
 /// How often everybody who waits gets a turn in one step, and what one who comes costs in steps of scripts.
 const ROUNDS: usize = 100;
 const COSTS: usize = 100;
@@ -490,10 +496,7 @@ impl Machine {
                     return false;
                 }
                 if std::mem::take(&mut self.armies.announces[is_enemy]) {
-                    self.say_in_words(
-                        ("ui_reinforcements_have_arrived", "Reinforcements have arrived."),
-                        None,
-                    );
+                    self.say_in_words(ARRIVED[is_enemy], Some(0xff_ffff));
                 }
                 // The triggers of all who come may together take as long as one run.
                 if self.count() - begun > self.most {
