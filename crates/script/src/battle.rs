@@ -178,7 +178,7 @@ fn on_four_legs(mission: &Mission, item: Item, at: Frame, scale: f32) -> Arrival
         able: Default::default(),
         at,
         health: item.most_hit_points(&mission.rules.items) as f32,
-        side: Side { team: -1, group: -1, ..Side::default() },
+        side: Side { team: -1, group: -1, division: -1, own_division: -1, ..Side::default() },
         gear,
         scale,
     }

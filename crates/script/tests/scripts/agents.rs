@@ -377,6 +377,8 @@ fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
     assert_eq!(gear.items[0].unwrap().kind, SWORD);
     let horse = mission.agents.riding[agent].horse.unwrap();
     assert_eq!(mission.agents.lives[horse].health, 120.0);
+    let side = mission.agents.sides[horse];
+    assert_eq!((side.team, side.group, side.division), (-1, -1, -1));
     assert_eq!((mission.agents.sides[agent].class, mission.agents.sides[agent].division), (2, 2));
     assert_eq!(mission.agents.lives[agent].health, 45.0);
     // The horse is told after its rider.
