@@ -164,8 +164,8 @@ What `party` is given:
 | `kind` | 0 to send people away, 1 and 6 to change them, 2 to sell prisoners, 3 to hire, 4 behind a battle, 5 the same as 0 in a scene, 7 to give them |
 | `members`, `prisoners`, `theirs`, `their_prisoners` | The rows with `key`, `text` and `colour` |
 | `size`, `room`, `prisoner_size`, `prisoner_room`, `party_morale`, `money`, `weekly_cost` | About the party |
-| `has_other`, `their_name`, `their_prisoners_name` | Whether there is another party, and what stands above its rows |
-| `skills` | What the heroes are best at where there is no other party: lines with `text`, `value` and `is_hero` |
+| `has_other`, `their_name`, `their_prisoners_name` | 0 while people are sent away and `skills` has the place of the other side, and what stands above its rows |
+| `skills` | What the heroes are best at, while people are sent away: lines with `text`, `value` and `is_hero` |
 | `person`, `person_name`, `wage`, `morale`, `note`, `class` | About the row whose `key` is `chosen` in the state of the page |
 | `can_rise`, `ready`, `upgrades` | Whether anybody of it can be promoted, how many, and lines with `text` and `cost` for what they can become |
 | `go_text` | What stands on the button for `go_over` |

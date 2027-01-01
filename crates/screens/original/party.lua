@@ -1,8 +1,9 @@
 -- The party. `kind` says what people go over for: 0 to send them away, 1 and 6 to change with another party, 2 to sell
 -- prisoners, 3 to hire, 4 to take along who was found behind a battle, 5 the same as 0 in a scene, and 7 only to give.
 -- The engine gives the lines of `members` and `prisoners`, and of `theirs` and `their_prisoners` on the other side, with
--- `text`, `colour` and `key`. `has_other` is 1 if there is another party, with `their_name` and `their_prisoners_name`
--- above its lists. Otherwise `skills` are what the heroes of the party are best at, with `text`, `value` and `is_hero`.
+-- `text`, `colour` and `key`. `has_other` is 1 if those are shown, with `their_name` and `their_prisoners_name` above
+-- them. While people are sent away it is 0, and `skills` are what the heroes of the party are best at, with `text`,
+-- `value` and `is_hero`.
 -- `size`, `room`, `prisoner_size`, `prisoner_room`, `party_morale`, `money` and `weekly_cost` are about the party.
 --
 -- The line whose `key` is `chosen` in the state of the page is shown in the middle: `person`, `person_name`, how many

@@ -34,19 +34,18 @@ const CLASSES: [(&str, &str); 9] = [
     ("ui_group_9", "Unnamed 6"),
 ];
 
-/// How good morale is, in steps of ten points. The last one goes on to the end.
-const MORALE: [(&str, &str); 9] = [
-    ("ui_terrible", "Terrible"),
-    ("ui_very_low", "Very low"),
-    ("ui_low", "Low"),
-    ("ui_below_average", "Below average"),
-    ("ui_average", "Average"),
-    ("ui_above_average", "Above average"),
-    ("ui_high", "High"),
-    ("ui_very_high", "Very high"),
-    ("ui_excellent", "Excellent"),
+/// How good morale is, for all below these points, and from the last of them on.
+const MORALE: [(i64, &str, &str); 8] = [
+    (10, "ui_terrible", "Terrible"),
+    (20, "ui_very_low", "Very low"),
+    (30, "ui_low", "Low"),
+    (40, "ui_below_average", "Below average"),
+    (60, "ui_average", "Average"),
+    (70, "ui_above_average", "Above average"),
+    (80, "ui_high", "High"),
+    (90, "ui_very_high", "Very high"),
 ];
-const MORALE_STEP: i64 = 10;
+const BEST_MORALE: (&str, &str) = ("ui_excellent", "Excellent");
 
 /// The lists by their names in the state of the page: whether they are those of the player, and of prisoners.
 const LISTS: [(&str, bool, bool); 4] = [
@@ -97,7 +96,8 @@ fn stacks(party: &Own, prisoners: bool) -> &[Stack] {
 
 /// The words for how good morale is.
 fn morale(module: &Module, value: i64) -> String {
-    let (name, usual) = MORALE[(value.max(0) / MORALE_STEP).min(MORALE.len() as i64 - 1) as usize];
+    let level = MORALE.iter().find(|(below, ..)| value < *below);
+    let (name, usual) = level.map_or(BEST_MORALE, |(_, name, usual)| (*name, *usual));
     module.word(name, usual)
 }
 
@@ -224,14 +224,15 @@ fn words_of_going(
         Exchange, ExchangeLeaders, ExchangeWithParty, Give, Hire, Own, OwnInScene, SellPrisoners,
     };
     match (kind, is_ours, prisoners) {
-        (Own | OwnInScene, ..) => ("ui_disband", "Disband"),
+        (Own | OwnInScene, true, _) => ("ui_disband", "Disband"),
+        (Own | OwnInScene, false, false) => ("ui_take_back", "Take back"),
+        (Own | OwnInScene, false, true) => ("ui_take_prisoner", "Take prisoner"),
+        (Exchange | ExchangeLeaders | Give, true, _) => ("ui_give", "Give"),
+        (Exchange | ExchangeLeaders | Give, false, _) => ("ui_take", "Take"),
         (SellPrisoners, ..) => ("ui_sell", "Sell"),
-        (Hire, ..) => ("ui_hire", "Hire"),
-        // After a battle prisoners are caught or let go.
-        (ExchangeWithParty, true, true) => ("ui_uncapture", "Release"),
+        (ExchangeWithParty, true, _) => ("ui_uncapture", "Release"),
+        (Hire, ..) | (ExchangeWithParty, false, false) => ("ui_hire", "Hire"),
         (ExchangeWithParty, false, true) => ("ui_capture", "Capture"),
-        (Exchange | ExchangeLeaders | ExchangeWithParty | Give, true, _) => ("ui_give", "Give"),
-        (Exchange | ExchangeLeaders | ExchangeWithParty | Give, false, _) => ("ui_take", "Take"),
     }
 }
 
@@ -265,24 +266,19 @@ impl Party {
         let gold = troop(module, player(module)).map_or(0, |own| own.gold);
         let (money, wages) = (module.machine.money_text(gold), module.machine.total_wage());
         let wages = module.machine.money_text(wages);
-        // Whoever is sent away or sold belongs to nobody.
-        let has_other =
-            !matches!(kind, PeopleKind::Own | PeopleKind::OwnInScene | PeopleKind::SellPrisoners);
+        // What the party can do stands there while people are sent away.
+        let has_other = !matches!(kind, PeopleKind::Own | PeopleKind::OwnInScene);
         let other = party(module, self.about.1);
-        let name = other.map(|own| own.name.trim_end().to_owned()).unwrap_or_default();
-        let has_prisoners = other.is_some_and(|own| !own.prisoners.is_empty());
-        let their_name = match kind {
-            PeopleKind::ExchangeWithParty => {
-                module.word("ui_rescued_prisoners", "Rescued Prisoners")
+        let (their_name, their_prisoners_name) = match kind {
+            PeopleKind::ExchangeWithParty => (
+                module.word("ui_rescued_prisoners", "Rescued Prisoners"),
+                module.word("ui_captured_enemies", "Captured Enemies"),
+            ),
+            PeopleKind::Exchange | PeopleKind::ExchangeLeaders | PeopleKind::Give => {
+                let name = other.map(|own| own.name.trim_end().to_owned());
+                (name.unwrap_or_default(), String::new())
             }
-            PeopleKind::Hire => module.word("ui_choose_companions", "Choose Companions"),
-            _ => name,
-        };
-        let their_prisoners_name = match kind {
-            PeopleKind::ExchangeWithParty => module.word("ui_captured_enemies", "Captured Enemies"),
-            PeopleKind::SellPrisoners => module.word("ui_choose_prisoners", "Choose Prisoners"),
-            _ if has_prisoners => module.word("ui_prisoners", "Prisoners"),
-            _ => String::new(),
+            _ => Default::default(),
         };
         let spirit = party(module, own).map_or(0, |own| own.morale as i64);
         let [members, prisoners, mut theirs, mut their_prisoners] =
@@ -370,8 +366,12 @@ impl Party {
                     &[price.to_string(), wage],
                 )
             }
-            PeopleKind::SellPrisoners if is_ours && rank.prisoners && going.is_ok() => {
-                put_in(&module.word("ui_price", "Price: %d"), &[price.to_string()])
+            PeopleKind::SellPrisoners if rank.prisoners => {
+                let price = module.machine.prisoner_price(stack.troop);
+                let said = |price: i64| {
+                    put_in(&module.word("ui_price", "Price: %d"), &[price.to_string()])
+                };
+                price.map(said).unwrap_or_default()
             }
             _ if rank.prisoners => String::new(),
             _ => put_in(&module.word("ui_weekly_wage", "Weekly wage: %d denars"), &[wage]),

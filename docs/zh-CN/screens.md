@@ -164,8 +164,8 @@ return {
 | `kind` | 0 遣散，1 和 6 交换，2 卖俘虏，3 雇人，4 战斗以后，5 在场景里遣散，7 只交出 |
 | `members`、`prisoners`、`theirs`、`their_prisoners` | 各行，有 `key`、`text`、`colour` |
 | `size`、`room`、`prisoner_size`、`prisoner_room`、`party_morale`、`money`、`weekly_cost` | 部队的人数、上限、士气、钱和每周花费 |
-| `has_other`、`their_name`、`their_prisoners_name` | 有没有另一支队伍，和它两张表的标题 |
-| `skills` | 没有另一支队伍时，英雄最擅长的技能，每行有 `text`、`value`、`is_hero` |
+| `has_other`、`their_name`、`their_prisoners_name` | 遣散时为 0，另一边的位置显示 `skills`；另一边两张表的标题 |
+| `skills` | 遣散时显示的英雄最擅长的技能，每行有 `text`、`value`、`is_hero` |
 | `person`、`person_name`、`wage`、`morale`、`note`、`class` | `key` 等于页面状态里 `chosen` 的那一行的情况 |
 | `can_rise`、`ready`、`upgrades` | 能不能升级、有几个人能升，以及能升成什么，每行有 `text` 和 `cost` |
 | `go_text` | `go_over` 按钮上的字 |

@@ -11,7 +11,7 @@ use openwarband_play::{
     World,
 };
 use openwarband_screens::{Blending, Datum, Font, Page, Shape, ShapeCorner, Shelf};
-use openwarband_script::{AT_HAND, Handed, Stack, Thing};
+use openwarband_script::{AT_HAND, Handed, PeopleKind, Stack, Thing};
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
 use support::{Folder, key, steps};
@@ -1036,6 +1036,130 @@ fn a_thing_under_the_pointer_is_told_about_line_by_line_as_in_the_original() {
             "{price}, Weight: 1.0 0.022 FFFFFF, +8 to head armor, +1 to leg armor, Worn 0.024 0000FF"
         )
     );
+}
+
+/// What the page of the party is given in a window of this kind, once the first row of a list has been pressed: the
+/// headings of the other side, and for that row the button and the line about what it costs.
+#[track_caller]
+fn party_says(play: &mut Play, kind: PeopleKind, list: usize) -> String {
+    {
+        let mut world = play.plugins.world_mut();
+        let machine = &mut world.module.as_mut().unwrap().machine;
+        let stack = |troop, count| Stack { troop, count, wounded: 0, experience: 0 };
+        let parties = &mut machine.state.campaign.parties;
+        for (party, leader) in [(0, 0), (1, 1)] {
+            parties[party].members = vec![stack(3, 5), stack(leader, 1)];
+            parties[party].prisoners = vec![stack(2, 5)];
+        }
+        machine.open_people(kind, 1).unwrap();
+        // Somebody has been sent away or sold already.
+        machine.state.campaign.parties[1].prisoners = vec![stack(2, 5)];
+    }
+    steps(play, 3);
+    click(play, [80.0 + 200.0 * list as f64, 680.0]);
+    let world = play.plugins.world();
+    let screens = world.module.as_ref().unwrap().machine.screens.screens();
+    let parts = screens.last().unwrap().parts().iter();
+    let said = parts.map(|part| part.text.clone()).find(|text| text.contains('|'));
+    drop(world);
+    tap(play, "escape");
+    said.expect("the page of the party is open")
+}
+
+#[test]
+fn each_window_of_the_party_has_the_headings_and_the_buttons_of_the_original() {
+    use PeopleKind::*;
+    let folder = Folder::new("screens-party-words");
+    let list = |(at, name): (usize, &str)| {
+        format!(
+            "{{ \"box\", name = \"{name}\", at = {{ {}, 300 }}, size = {{ 190, 400 }}, step = 40, flow = \"down\", scroll = true,
+               each = {{ \"button\", style = \"tab\", turn = {{ chosen = \"{{key}}\" }} }} }},",
+            60 + 200 * at
+        )
+    };
+    let lists = ["members", "prisoners", "theirs", "their_prisoners"];
+    let lists = lists.into_iter().enumerate().map(list).collect::<String>();
+    let said = "{ \"text\", text = \"{has_other}|{their_name}|{their_prisoners_name}|{go_text}|{wage}\" },";
+    let page = presses(&(lists + said), &[]).replacen(
+        "return {",
+        "return { start = { chosen = \"\" },",
+        1,
+    );
+    folder.write("modules/Small/screens/party.lua", &page);
+    let scripts = module()
+        .script("game_get_join_cost", "set_trigger_result 20")
+        .script("game_get_troop_wage", "set_trigger_result 3")
+        .script("game_get_prisoner_price", "set_trigger_result 50");
+    let mut play = game_of(scripts, &folder, None);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    // The lists, one after the other: the player's members and prisoners, and theirs. While people are sent away, there
+    // are none on the other side.
+    let wage = "Weekly wage: 3 denars";
+    let hire = "Joining cost: 20, Weekly wage: 3";
+    let changes = [
+        format!("1|far Party||Give|{wage}"),
+        "1|far Party||Give|".to_owned(),
+        format!("1|far Party||Take|{wage}"),
+        "1|far Party||Take|".to_owned(),
+    ];
+    let battle = "1|Rescued Prisoners|Captured Enemies";
+    for (kind, wanted) in [
+        (Own, vec![format!("0|||Disband|{wage}"), "0|||Disband|".to_owned()]),
+        (OwnInScene, vec![format!("0|||Disband|{wage}"), "0|||Disband|".to_owned()]),
+        (Exchange, changes.to_vec()),
+        (ExchangeLeaders, changes.to_vec()),
+        (Give, changes.to_vec()),
+        (SellPrisoners, vec![format!("1|||Sell|{wage}"), "1|||Sell|Price: 50".to_owned()]),
+        (
+            Hire,
+            vec![format!("1|||Hire|{wage}"), "1|||Hire|".to_owned(), format!("1|||Hire|{hire}")],
+        ),
+        (
+            ExchangeWithParty,
+            vec![
+                format!("{battle}|Release|{wage}"),
+                format!("{battle}|Release|"),
+                format!("{battle}|Hire|{wage}"),
+                format!("{battle}|Capture|"),
+            ],
+        ),
+    ] {
+        for (list, wanted) in wanted.iter().enumerate() {
+            assert_eq!(party_says(&mut play, kind, list), *wanted, "{kind:?}, list {list}");
+        }
+    }
+    // What was sold has its price as well.
+    assert_eq!(party_says(&mut play, SellPrisoners, 3), "1|||Sell|Price: 50");
+}
+
+#[test]
+fn morale_has_nine_levels_and_the_one_in_the_middle_is_twice_as_wide() {
+    let folder = Folder::new("screens-morale");
+    let page = presses("{ \"text\", text = \"{party_morale}|\" },", &[]);
+    folder.write("modules/Small/screens/party.lua", &page);
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    for (morale, wanted) in [
+        (9.0, "Terrible|"),
+        (10.0, "Very low|"),
+        (20.0, "Low|"),
+        (39.0, "Below average|"),
+        (40.0, "Average|"),
+        (59.0, "Average|"),
+        (60.0, "Above average|"),
+        (70.0, "High|"),
+        (89.0, "Very high|"),
+        (90.0, "Excellent|"),
+    ] {
+        {
+            let mut world = play.plugins.world_mut();
+            let campaign = &mut world.module.as_mut().unwrap().machine.state.campaign;
+            campaign.parties[0].morale = morale;
+        }
+        assert_eq!(party_says(&mut play, PeopleKind::Own, 0), wanted, "{morale}");
+    }
 }
 
 #[test]
