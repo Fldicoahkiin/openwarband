@@ -1,0 +1,105 @@
+//! How an agent plays a campaign: menus, talks, the making of a character, and the numbers of things in the tables.
+
+use crate::support::{Game, named};
+use serde_json::{Value, json};
+
+pub async fn module(game: &Game, arguments: Value) -> Value {
+    game.call("module", arguments).await
+}
+
+pub async fn call(game: &Game, name: &str, values: &[i64]) -> Value {
+    module(game, json!({ "call": name, "values": values })).await
+}
+
+/// The number of something in a table of the module, by its name.
+pub fn number(module: &str, table: &str, name: &str) -> i64 {
+    let file = named("OPENWARBAND_GAME").join("Modules").join(module).join(table);
+    let text = String::from_utf8_lossy(&std::fs::read(file).unwrap()).into_owned();
+    let kind = &name[..name.find('_').unwrap() + 1];
+    // Parties have three numbers before their names.
+    let word = |line: &str| {
+        let mut words = line.split_whitespace().take(4);
+        words.find(|own| own.starts_with(kind)).map(str::to_owned)
+    };
+    let at = text.lines().filter_map(word).position(|own| own == name);
+    at.unwrap_or_else(|| panic!("there is no {name}")) as i64
+}
+
+/// Which choice of a menu leads to the map: the first one while a campaign begins, and later the last one, which
+/// leaves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    First,
+    Last,
+}
+
+/// How often the player waits five seconds for a fight to be over.
+const PATIENCE: u32 = 15;
+
+/// Makes a character as the player would, if the window for that is open: whatever can be learnt, until no point
+/// is left, and a name.
+pub async fn make_character(game: &Game, told: &Value) {
+    let mut screen = told["screen"].clone();
+    while screen["name"] == "character" {
+        let buttons = || screen["buttons"].as_array().into_iter().flatten();
+        let can = |name: &str| {
+            let mut can = buttons().filter(|button| button["press"] == name);
+            can.find(|button| button["off"] != true).map(|button| button["line"].clone())
+        };
+        let learn = ["raise_attribute", "raise_skill"];
+        let learn = learn.iter().find_map(|name| Some((*name, can(name)?)));
+        let press = match learn {
+            Some((name, line)) => json!({ "press": name, "line": line.as_u64().unwrap_or(1) }),
+            None => json!({ "write": { "name": "Ada" }, "press": "done" }),
+        };
+        screen = game.call("module", press).await["screen"].clone();
+    }
+}
+
+/// Takes one choice of each menu, goes on in each talk, and stays in each scene until it is over, up to the moment at
+/// which the player is on the map with nothing over it.
+pub async fn to_the_map(game: &Game, takes: Takes) {
+    // How often he has waited in the present scene.
+    let mut waited = 0;
+    for _ in 0..200 {
+        let told = module(game, json!({ "call": "get_player_agent_no", "values": [0] })).await;
+        let choices = told["menu"]["choices"].as_array().map_or(1, Vec::len);
+        if told["talk"].is_object() {
+            module(game, json!({ "choose": 1 })).await;
+        } else if told["stored"][0].as_i64().is_some_and(|agent| agent >= 0) {
+            waited += 1;
+            if waited == PATIENCE {
+                // Nobody has attacked him, so somebody waits for him.
+                let call = json!({ "call": "agent_get_troop_id", "values": [0, 1] });
+                let troop = module(game, call).await["stored"][0].clone();
+                let call = json!({ "call": "start_mission_conversation", "values": [troop] });
+                module(game, call).await;
+            } else if waited > PATIENCE {
+                game.call("press", json!({ "keys": ["tab"] })).await;
+            }
+            game.call("wait", json!({ "seconds": 5 })).await;
+        } else if told["menu"]["id"] == "menu_simple_encounter" {
+            // Whoever stops him on his way lets him go.
+            let met = json!({ "call": "store_encountered_party", "values": [0] });
+            let met = module(game, met).await["stored"][0].clone();
+            module(game, json!({ "call": "party_ignore_player", "values": [met, 48] })).await;
+            module(game, json!({ "call": "change_screen_return" })).await;
+        } else if told["screen"]["name"] == "character" {
+            make_character(game, &told).await;
+        } else if told["screen"]["name"].as_str().is_some_and(|name| name.parse::<i64>().is_ok()) {
+            // A presentation of the module. Some characters choose a banner behind the last menu, and the window in
+            // which they are made comes after that.
+            module(game, json!({ "call": "presentation_set_duration", "values": [0] })).await;
+        } else if told["menu"].is_object() {
+            waited = 0;
+            module(game, json!({ "choose": if takes == Takes::First { 1 } else { choices } }))
+                .await;
+        } else {
+            return;
+        }
+        // Scenes are loaded, and left, between two steps.
+        game.call("wait", json!({ "steps": 3 })).await;
+    }
+    let events = game.call("events", json!({ "after": 0 })).await;
+    panic!("the menus come to no end: {events}");
+}
