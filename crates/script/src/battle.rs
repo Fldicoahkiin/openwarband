@@ -11,6 +11,7 @@ use crate::{
     scenes::SceneState,
     sight::ON_INIT_ITEM,
     state::Kind as Kinds,
+    tableaus::Dress,
     triggers::{Happened, Place},
 };
 use glam::{Mat3, Vec2, Vec3};
@@ -264,6 +265,7 @@ impl Machine {
         // Those of the mission before are gone.
         self.online.players().for_each(|player| player.agent = None);
         self.scene = SceneState::default();
+        self.dresses.clear();
         self.offers.clear();
         // What the mission before has kept with its people and its teams is gone.
         self.state.slots_mut(Kinds::Agent).room(0);
@@ -845,18 +847,36 @@ impl Machine {
     }
 
     /// Tells the triggers of an item that somebody has it now, by its place among his things.
-    pub(crate) fn tell_item(&mut self, id: AgentId, place: usize) {
+    pub(crate) fn tell_item(&mut self, id: AgentId, at: usize) {
         let Some(mission) = &self.mission else { return };
-        let item = mission.agents.gear.get(id).and_then(|gear| (*gear.items.get(place)?).as_ref());
+        let item = mission.agents.gear.get(id).and_then(|gear| (*gear.items.get(at)?).as_ref());
         let (Some(item), troop) = (item, mission.agents.origins[id].troop) else { return };
         let (place, modifier) = (Place::Item(item.kind), i64::from(item.modifier));
         let is_glove = item.of(&mission.rules.items).is_some_and(|own| own.what == ItemType::Hand);
         // A server without a picture makes nobody's things, and the two hands have a glove each.
         if self.online.role != Role::Dedicated && self.listens(place, ON_INIT_ITEM) {
-            for hand in 0..=i64::from(is_glove) {
-                self.event(place, ON_INIT_ITEM, &[id as i64, troop, modifier, hand]);
-            }
+            let kind = item.kind;
+            let mut looks = (0..=i64::from(is_glove))
+                .map(|hand| self.dress_of(place, &[id as i64, troop, modifier, hand]));
+            let dress = looks.next().unwrap_or_default();
+            looks.for_each(drop);
+            self.dresses.insert((id, at), (kind, dress));
         }
+    }
+
+    /// What scripts have done to the look of a thing that somebody has, by its place. They are asked once for each.
+    pub fn dress_worn(&mut self, id: AgentId, at: usize) -> Dress {
+        let gear = self.mission.as_ref().and_then(|mission| mission.agents.gear.get(id));
+        let item = gear.and_then(|gear| *gear.items.get(at)?);
+        let Some(kind) = item.map(|item| item.kind) else { return Dress::default() };
+        let known = |own: &Self| {
+            let (of, dress) = own.dresses.get(&(id, at))?;
+            (*of == kind).then(|| dress.clone())
+        };
+        known(self).unwrap_or_else(|| {
+            self.tell_item(id, at);
+            known(self).unwrap_or_default()
+        })
     }
 
     /// Lets a horse without a rider come.

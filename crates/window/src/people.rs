@@ -4,9 +4,9 @@
 use crate::draw::{Drawer, model, model_of};
 use anyhow::Result;
 use openwarband_assets::Library;
-use openwarband_play::{Host, Soldier};
+use openwarband_play::{Dress, Host, Soldier};
 use openwarband_render::MaterialId;
-use openwarband_stage::scene::Person;
+use openwarband_stage::scene::{ExtraMesh, ItemChange, OtherMaterial, Person};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     slice,
@@ -120,11 +120,12 @@ impl People {
         let Soldier { agent, skin, face, is_horse, .. } = soldier;
         let skin = game.skins.get(skin).or(game.skins.first());
         let (places, items) = soldier.items.iter().cloned().unzip();
-        let person = Person {
+        let mut person = Person {
             skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
             items,
             horse: is_horse,
             face: Some(face),
+            frames: soldier.frames.clone(),
             ..Person::default()
         };
         if let (Some(until), Some(stage)) = (until, drawer.stage_mut())
@@ -133,10 +134,14 @@ impl People {
             return Ok(false);
         }
         let (coats, paintings) = host.coats(slice::from_ref(&soldier));
+        let coats = coats.into_iter().next().unwrap_or_default();
+        person.changes = coats.iter().map(change).collect();
         let bones = host.world().bones_of(&soldier);
         let mut materials = vec![];
-        for (item, key) in coats.into_iter().flatten().enumerate() {
-            let Some(key) = key.filter(|key| paintings.contains_key(key)) else { continue };
+        for (item, coat) in coats.iter().enumerate() {
+            let Some(key) = coat.tableau.filter(|key| paintings.contains_key(key)) else {
+                continue;
+            };
             let material = match self.painted.entry(key) {
                 Entry::Occupied(known) => *known.get(),
                 Entry::Vacant(new) => {
@@ -154,5 +159,27 @@ impl People {
         stage.bring(agent, &person, places, bones)?;
         materials.into_iter().for_each(|(item, material)| stage.wear(item, material));
         Ok(true)
+    }
+}
+
+/// What scripts have done to an item, for the stage.
+fn change(dress: &Dress) -> ItemChange {
+    let levels = |levels: [u32; 2]| levels.map(|level| level as usize);
+    let more = dress.more.iter().map(|own| ExtraMesh {
+        mesh: own.mesh.clone(),
+        material: own.material.clone(),
+        levels: levels(own.levels),
+        color: own.color,
+    });
+    let materials = dress.materials.iter().map(|own| OtherMaterial {
+        part: own.part,
+        material: own.material.clone(),
+        levels: levels(own.levels),
+    });
+    ItemChange {
+        more: more.collect(),
+        materials: materials.collect(),
+        colors: dress.colors.clone(),
+        level: dress.level,
     }
 }

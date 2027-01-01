@@ -262,6 +262,8 @@ pub struct Machine {
     pub(crate) easel: Option<Easel>,
     /// What the thing looks like that is just being made.
     pub(crate) made: Option<Dress>,
+    /// What scripts have done to the things of people, by whose they are and their place, each with the kind of thing.
+    pub(crate) dresses: HashMap<(openwarband_mission::AgentId, usize), (u32, Dress)>,
     /// Presses on screens of the engine that somebody else takes, see [`Self::touch`].
     pub takes: BTreeSet<String>,
     /// The texts of the module and of the game in the language of the player. The words of the engine are among
@@ -437,6 +439,7 @@ impl Machine {
             takes: BTreeSet::new(),
             easel: None,
             made: None,
+            dresses: HashMap::new(),
             words: Translation::default(),
             mission: None,
             armies: Armies::default(),

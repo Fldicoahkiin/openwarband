@@ -139,6 +139,7 @@ fn soldier(library: &Library, kinds: &[Kind], number: i32, position: Vec3) -> Op
         ahead: dice.throw() * 20.0,
         position: position.into(),
         heading: dice.throw() * 360.0,
+        ..Person::default()
     })
 }
 

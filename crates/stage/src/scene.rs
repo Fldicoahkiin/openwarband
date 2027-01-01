@@ -241,6 +241,42 @@ pub struct Person {
     pub position: [f32; 3],
     /// Degrees, counter-clockwise from +Y.
     pub heading: f32,
+    /// What is other about his items than in the table, in their order. Those behind the last one are as usual.
+    pub changes: Vec<ItemChange>,
+    /// Frames for some of his meshes, by the numbers that [`crate::stage::number_of`] gives them.
+    pub frames: Vec<(u8, i32)>,
+}
+
+/// What scripts do to the look of an item when it is made.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ItemChange {
+    /// Meshes that it has besides its own.
+    pub more: Vec<ExtraMesh>,
+    pub materials: Vec<OtherMaterial>,
+    /// A colour for one of its meshes, as 0xAARRGGBB.
+    pub colors: Vec<(usize, u32)>,
+    /// The level of detail that it is always drawn at, from 1 on, or 0.
+    pub level: u8,
+}
+
+/// `levels` are those of detail from the first one up to before the second one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraMesh {
+    pub mesh: String,
+    pub material: Option<String>,
+    pub levels: [usize; 2],
+    pub color: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OtherMaterial {
+    /// One of the meshes, or all.
+    pub part: Option<usize>,
+    pub material: String,
+    pub levels: [usize; 2],
 }
 
 /// A mesh of the game standing on its own.

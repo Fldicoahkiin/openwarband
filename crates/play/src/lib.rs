@@ -44,7 +44,9 @@ pub use online::Online;
 pub use openwarband_layers::{Desk, Places};
 pub use openwarband_net as net;
 pub use openwarband_screens::{Handle, Reading};
-pub use openwarband_script::{Flow, Folder, Holder, Hung, Position, Skies, Translation, Weather};
+pub use openwarband_script::{
+    Dress, Flow, Folder, Holder, Hung, Position, Skies, Translation, Weather,
+};
 pub use openwarband_table::{
     By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Saved, Watched, Weights,
     read_file,

@@ -68,6 +68,8 @@ pub struct Soldier {
     /// What he wears, his weapons and his shield, by the names in `item_kinds1.txt`, each with its place among
     /// his things.
     pub items: Vec<(usize, String)>,
+    /// Frames of the meshes that scripts have given another shape, by `bmm_`.
+    pub frames: Vec<(u8, i32)>,
 }
 
 /// A thing that is not as in the file of its scene any more.
@@ -81,6 +83,8 @@ pub struct Moved<'a> {
     pub frame: Option<i32>,
     pub paints: &'a Paints,
     pub place: Affine3A,
+    /// The level of detail that it is always drawn at, or 0.
+    pub level: u8,
 }
 
 /// Something that flies or lies around in a mission.
@@ -511,6 +515,7 @@ impl World {
                 for (place, item) in agents.gear[agent].items.iter().enumerate() {
                     item.map(|item| (place, item.kind)).hash(&mut hasher);
                 }
+                frames(mission, agent).for_each(|frame| frame.hash(&mut hasher));
                 (agent, hasher.finish())
             })
         })
@@ -538,6 +543,17 @@ impl World {
             face: module.machine.face_of(origin.troop, origin.dna).0,
             is_horse,
             items: seen.map(|(place, kind)| (place, kind.id.clone())).collect(),
+            frames: frames(mission, agent).collect(),
+        })
+    }
+
+    /// The level of detail that somebody is always drawn at, or 0, and a bit for each of his meshes, by `bmm_`, that is
+    /// not to be seen.
+    pub fn drawn_as(&self, agent: AgentId) -> (u8, u32) {
+        let extras = self.mission().and_then(|mission| mission.agents.extras(agent));
+        extras.map_or((0, 0), |own| {
+            let hidden = own.meshes.iter().filter(|(_, mesh)| mesh.hidden);
+            (own.level, hidden.fold(0, |all, (number, _)| all | 1 << number))
         })
     }
 
@@ -602,16 +618,19 @@ impl World {
     pub fn things(&self, part: f64) -> impl Iterator<Item = Moved<'_>> {
         let mission = self.mission();
         let things = mission.into_iter().flat_map(|m| m.things.iter().map(move |own| (m, own)));
-        things.filter(|(_, (_, thing))| thing.is_apart()).map(move |(mission, (id, thing))| {
-            let back = (1.0 - part) * f64::from(STEP * mission.time_speed);
-            let Frame { at, axes } = thing.frame_at(mission.time - back);
-            let axes = axes * Mat3::from_diagonal(thing.scale);
-            let seen = thing.there && thing.visible && thing.opacity > 0.0;
-            let look = if seen { mission.look(thing) } else { None };
-            let frame = thing.deform.map(|deform| deform.at(mission.time - back).0.round() as i32);
-            let place = Affine3A::from_mat3_translation(axes, at);
-            Moved { thing: id, look, frame, paints: &thing.paints, place }
-        })
+        things.filter(|(_, (_, own))| own.is_apart() || own.level > 0).map(
+            move |(mission, (id, thing))| {
+                let back = (1.0 - part) * f64::from(STEP * mission.time_speed);
+                let Frame { at, axes } = thing.frame_at(mission.time - back);
+                let axes = axes * Mat3::from_diagonal(thing.scale);
+                let seen = thing.there && thing.visible && thing.opacity > 0.0;
+                let look = if seen { mission.look(thing) } else { None };
+                let frame =
+                    thing.deform.map(|deform| deform.at(mission.time - back).0.round() as i32);
+                let place = Affine3A::from_mat3_translation(axes, at);
+                Moved { thing: id, look, frame, paints: &thing.paints, place, level: thing.level }
+            },
+        )
     }
 
     /// What things of the mission may look like: all that are there, and those that scripts name to put up.
@@ -633,6 +652,15 @@ impl World {
         let named = props.map(|kind| Look::Prop(&kind.id));
         there.chain(named).chain(items.map(|kind| Look::Item(&kind.id))).collect()
     }
+}
+
+/// The frames that the meshes of somebody have now, where scripts have changed them.
+fn frames(mission: &Mission, agent: AgentId) -> impl Iterator<Item = (u8, i32)> {
+    let extras = mission.agents.extras(agent);
+    let meshes = extras.into_iter().flat_map(|own| &own.meshes);
+    meshes.filter_map(|(number, mesh)| {
+        Some((*number, mesh.deform?.at(mission.time).0.round() as i32))
+    })
 }
 
 /// More props stand around than anybody can be stopped by.

@@ -787,13 +787,16 @@ impl<'a> Drawer<'a> {
                 let put_away = away.map(|(item, _)| item).collect();
                 let left = places.iter().map(|place| world.left(agent, *place)).collect();
                 let headless = self.still.is_none() && world.sees_through(agent);
-                Some(Stand { place: stand.place, bones: stand.bones, put_away, left, headless })
+                let (level, hidden) = world.drawn_as(agent);
+                let (place, bones) = (stand.place, stand.bones);
+                Some(Stand { place, bones, put_away, left, headless, hidden, level })
             });
             let missiles = world.missiles(part);
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
             let moved = world.things(part).map(|own| Moved {
                 thing: own.thing,
                 seen: model_of(&own).map(|model| (model, own.place)),
+                level: own.level,
             });
             stage.arrange(moved);
             if let Some(sight) = world.sight()

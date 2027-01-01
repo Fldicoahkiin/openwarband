@@ -8,14 +8,16 @@ use crate::{
     place::{self, Levels, Placed, Static, WAVES},
     remade::FromPacks,
     resources::{self, Catalog, LoadReport, Loaded, MeshContent, Pace, Sphere, vertex},
-    scene::{Person, Place, Prop, Scene},
+    scene::{ItemChange, OtherMaterial, Person, Place, Prop, Scene},
     sky, techniques,
     things::{Model, Things},
     visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec2, Vec3};
-use openwarband_assets::{Clip, FaceCode, Library, Outfit, Part, Skeleton, When};
+use openwarband_assets::{
+    Clip, FaceCode, Library, Located, Outfit, Part, PieceKind, Side, Skeleton, When,
+};
 use openwarband_remaster::Packs;
 use openwarband_render::{
     self as render, Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId,
@@ -159,6 +161,30 @@ struct Piece {
     when: When,
     /// It hangs on his body, in this group.
     group: Option<u8>,
+    /// By [`number_of`].
+    number: Option<u8>,
+    /// The level of detail that it is always drawn at, or 0.
+    level: u8,
+}
+
+/// The number that scripts have for a piece of somebody, by `bmm_`. `place` is that of its item among his things.
+pub fn number_of(kind: PieceKind, place: Option<usize>) -> Option<u8> {
+    const HELD: u8 = 9;
+    const CARRIED: u8 = 17;
+    let place = place.and_then(|place| u8::try_from(place).ok()).filter(|place| *place < 4);
+    Some(match kind {
+        PieceKind::Head => 0,
+        PieceKind::Beard => 1,
+        PieceKind::Hair => 2,
+        PieceKind::Helmet => 3,
+        PieceKind::Body => 4,
+        PieceKind::Foot(Side::Left) => 6,
+        PieceKind::Foot(Side::Right) => 7,
+        PieceKind::Hand(Side::Left) => 22,
+        PieceKind::Hand(Side::Right) => 23,
+        PieceKind::Held => HELD + place?,
+        PieceKind::Carried => CARRIED + place?,
+    })
 }
 
 /// Where somebody is whom others move, as large as he is, and his bones as seen from there.
@@ -172,6 +198,10 @@ pub struct Stand {
     pub left: Vec<i32>,
     /// His head is not to be seen, with what he wears on it. The picture shows what he sees.
     pub headless: bool,
+    /// A bit for each of his meshes that is not to be seen, by [`number_of`].
+    pub hidden: u32,
+    /// The level of detail that he is always drawn at, from 1 on, or 0.
+    pub level: u8,
 }
 
 /// The place of a person and his pose.
@@ -242,6 +272,11 @@ impl Dressed<'_> {
             |item: usize| now.and_then(|now| now.left.get(item)).copied().unwrap_or(i32::MAX);
         // Whoever sees through his own eyes does not see what hangs on him.
         if now.is_some_and(|now| now.headless && (piece.head || piece.group.is_some())) {
+            return true;
+        }
+        if let (Some(now), Some(number)) = (now, piece.number)
+            && now.hidden & 1 << number != 0
+        {
             return true;
         }
         let Some(item) = piece.item else { return false };
@@ -474,29 +509,64 @@ impl<'a> Content<'a> {
 
     /// Dresses somebody who stands as his action says.
     pub fn person(&mut self, person: &Person) -> Result<()> {
-        let dressed = self.dress(person)?;
+        let dressed = self.dress(person, &[])?;
         self.people.push(dressed);
         Ok(())
     }
 
-    fn dress(&mut self, person: &Person) -> Result<Dressed<'a>> {
+    /// `places` are those of his items among his things, as somebody else counts them.
+    fn dress(&mut self, person: &Person, places: &[usize]) -> Result<Dressed<'a>> {
         let figure = Figure::new(self.catalog.library, &mut self.clips, person)?;
         let mut pieces = vec![];
         // The first one is known when all are drawn.
         let joints = JointRange { first: 0, count: figure.skeleton.bones.len() as u32 };
         for piece in &figure.outfit.pieces {
-            if let Some(remade) = self.remade_piece(piece, figure.skeleton, joints)? {
-                pieces.push(remade);
+            let change = piece.item.and_then(|item| person.changes.get(item));
+            let place = piece.item.and_then(|item| places.get(item)).copied();
+            let number = number_of(piece.kind, place);
+            let frame = person.frames.iter().find(|(own, _)| Some(*own) == number);
+            let is_plain =
+                frame.is_none() && change.is_none_or(|own| *own == ItemChange::default());
+            if is_plain && let Some(remade) = self.remade_piece(piece, figure.skeleton, joints)? {
+                pieces.push(Piece { number, ..remade });
                 continue;
             }
+            let extra = self.extra_parts(person, piece, change)?;
             let mut levels = vec![];
             for (level, parts) in &piece.levels {
                 let mut drawn = vec![];
-                for part in parts {
-                    let material = part.material.as_ref().unwrap_or(&part.mesh.mesh.material);
+                let more = extra.iter().filter(|(own, _)| own == level);
+                let more = more.map(|(_, part)| (None, part));
+                for (which, part) in (0..).map(Some).zip(parts).chain(more) {
+                    let other = change.zip(which).and_then(|(change, which)| {
+                        let fits = |own: &&OtherMaterial| {
+                            own.part.is_none_or(|part| part == which)
+                                && (own.levels[0]..own.levels[1]).contains(level)
+                        };
+                        change.materials.iter().rfind(fits)
+                    });
+                    let usual = part.material.as_deref().unwrap_or(&part.mesh.mesh.material);
+                    let material = match other {
+                        Some(other) => {
+                            // One that is not there is the one of this name, as in the original.
+                            let names = [other.material.as_str(), "default"];
+                            let is_there = |name: &&str| {
+                                self.catalog.library.material(part.mesh, name).is_ok()
+                            };
+                            names.into_iter().find(is_there).unwrap_or(usual)
+                        }
+                        None => usual,
+                    };
                     let material = self.catalog.material(part.mesh, material, true)?;
-                    let mut draw = plain(self.catalog.mesh(part), material);
-                    draw.color = linear(part.color);
+                    let mesh = match frame {
+                        Some((_, wanted)) => self.catalog.mesh(&at_frame(part, *wanted)),
+                        None => self.catalog.mesh(part),
+                    };
+                    let mut draw = plain(mesh, material);
+                    let color = change.zip(which).and_then(|(change, which)| {
+                        change.colors.iter().rfind(|(part, _)| *part == which)
+                    });
+                    draw.color = linear(color.map_or(part.color, |(_, color)| *color));
                     let anchor = match part.bone {
                         Some(name) => {
                             let bone = figure.skeleton.bone(name);
@@ -514,8 +584,8 @@ impl<'a> Content<'a> {
             }
             let (item, head) = (piece.item, piece.head);
             let (when, group) = (piece.when, piece.group);
-            let unpainted = vec![];
-            pieces.push(Piece { levels, item, head, unpainted, when, group });
+            let (unpainted, level) = (vec![], change.map_or(0, |change| change.level));
+            pieces.push(Piece { levels, item, head, unpainted, when, group, number, level });
         }
         Ok(Dressed { figure, pieces, given: None, number: 0, places: vec![] })
     }
@@ -548,7 +618,44 @@ impl<'a> Content<'a> {
         let levels = levels.map(|(n, parts)| (n, parts.into_iter().map(draw).collect())).collect();
         let (item, head) = (piece.item, piece.head);
         let (when, group) = (piece.when, piece.group);
-        Ok(Some(Piece { levels, item, head, unpainted, when, group }))
+        Ok(Some(Piece { levels, item, head, unpainted, when, group, number: None, level: 0 }))
+    }
+
+    /// The meshes that an item has besides its own, where its own mesh is seen and not its sheath, each with its
+    /// level of detail.
+    fn extra_parts(
+        &self,
+        person: &Person,
+        piece: &openwarband_assets::Piece<'a>,
+        change: Option<&ItemChange>,
+    ) -> Result<Vec<(usize, Part<'a>)>> {
+        let Some((change, item)) = change.zip(piece.item) else { return Ok(vec![]) };
+        let library = self.catalog.library;
+        let is_own = library.item(&person.items[item]).is_ok_and(|item| item.mesh == piece.name);
+        let first = piece.levels.first().and_then(|(_, parts)| parts.first());
+        let Some(first) = first.filter(|_| is_own) else { return Ok(vec![]) };
+        let mut all = vec![];
+        for extra in &change.more {
+            // One that is not there is left out.
+            let Ok(levels) = library.levels(&extra.mesh) else { continue };
+            let part = |mesh: Located<'a>| {
+                let has = |name: &&String| library.material(mesh, name).is_ok();
+                Part {
+                    bone: first.bone.filter(|_| !mesh.mesh.skinned),
+                    offset: first.offset,
+                    material: extra.material.as_ref().filter(has).cloned(),
+                    color: extra.color.unwrap_or(u32::MAX),
+                    ..Part::plain(mesh)
+                }
+            };
+            let parts = levels.into_iter();
+            let parts =
+                parts.flat_map(|(level, meshes)| meshes.into_iter().map(move |m| (level, m)));
+            let wanted = extra.levels[0]..extra.levels[1];
+            let parts = parts.filter(|(level, _)| wanted.contains(level));
+            all.extend(parts.map(|(level, mesh)| (level, part(mesh))));
+        }
+        Ok(all)
     }
 
     /// Whether what a pack has in place of an item that flies is still being read. It is asked for again until it is
@@ -623,7 +730,7 @@ impl<'a> Content<'a> {
                 continue;
             }
             let sphere = |&(mesh, _): &(MeshId, MaterialId)| (object.place, mesh);
-            let Some(parts) = level(&object.levels, view, sphere) else { continue };
+            let Some(parts) = level(&object.levels, view, 0, sphere) else { continue };
             let transform = object.place.into();
             for &(mesh, material) in parts {
                 let is_water = waves.first() == Some(&material);
@@ -652,9 +759,11 @@ impl<'a> Content<'a> {
             }
         }
         moment.still = moment.draws.len();
-        for (model, place) in &self.things.shown {
+        for (model, place, forced) in &self.things.shown {
             let sphere = |&(mesh, _): &(MeshId, MaterialId)| (*place, mesh);
-            let Some(parts) = level(&self.things.levels[*model], view, sphere) else { continue };
+            let Some(parts) = level(&self.things.levels[*model], view, *forced, sphere) else {
+                continue;
+            };
             for &(mesh, material) in parts {
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
                 moment.only_light.push(EVERY_LIGHT);
@@ -796,6 +905,14 @@ impl<'a> Content<'a> {
     }
 }
 
+/// A part at the frame of its mesh that is nearest to this one. One without frames stays as it is.
+fn at_frame<'a>(part: &Part<'a>, wanted: i32) -> Part<'a> {
+    let frames = part.mesh.mesh.frames.iter().copied();
+    let frame = frames.min_by_key(|frame| frame.abs_diff(wanted)).or(part.frame);
+    let (shape, material) = (part.shape.clone(), part.material.clone());
+    Part { frame, shape, material, ..*part }
+}
+
 /// The first part of something that a pack may have another model for. Faces and hair stay as they are.
 fn worn<'p, 'a>(piece: &'p openwarband_assets::Piece<'a>) -> Option<&'p Part<'a>> {
     let part = piece.levels.first()?.1.first()?;
@@ -813,9 +930,11 @@ fn crowd(
     let mut moment = Moment::default();
     for person in people {
         let Some((now, earlier)) = person.stands(time, before) else { continue };
+        let forced = person.given.as_ref().and_then(|given| Some(given.now.as_ref()?.level));
         for piece in person.pieces.iter().filter(|piece| !person.hides(piece)) {
             let sphere = |&(anchor, draw): &(Anchor, Draw)| (Dressed::at(anchor, &now), draw.mesh);
-            let Some(parts) = level(&piece.levels, view, sphere) else { continue };
+            let forced = if piece.level > 0 { piece.level } else { forced.unwrap_or(0) };
+            let Some(parts) = level(&piece.levels, view, forced, sphere) else { continue };
             for &(anchor, draw) in parts {
                 let transform = Dressed::at(anchor, &now).into();
                 let joints = match draw.joints.count {
@@ -835,14 +954,19 @@ fn crowd(
     moment
 }
 
-/// The level of detail that something is drawn with, if it is large enough for that. `at` gives the
-/// place of a part and its mesh.
+/// The level of detail that something is drawn with, if it is large enough for that. With `forced` it is always the same
+/// one, counted from 1, or the next finer one that there is. `at` gives the place of a part and its mesh.
 fn level<'l, T>(
     levels: &'l [(usize, Vec<T>)],
     view: Option<(Eye, &[Sphere])>,
+    forced: u8,
     at: impl Fn(&T) -> (Affine3A, MeshId),
 ) -> Option<&'l [T]> {
     let finest = &levels.first()?.1;
+    if let Some(wanted) = usize::from(forced).checked_sub(1) {
+        let level = levels.iter().rfind(|(number, _)| *number <= wanted);
+        return Some(level.map_or(&finest[..], |(_, parts)| parts));
+    }
     let Some((eye, spheres)) = view else { return Some(finest) };
     let size = |part: &T| {
         let (place, mesh) = at(part);
@@ -994,7 +1118,7 @@ impl<'a> Stage<'a> {
         places: Vec<usize>,
         bones: usize,
     ) -> Result<()> {
-        let mut dressed = self.content.dress(person)?;
+        let mut dressed = self.content.dress(person, &places)?;
         let Skeleton { name, bones: own, .. } = dressed.figure.skeleton;
         ensure!(
             own.len() == bones,
@@ -1363,7 +1487,35 @@ mod tests {
             put_away: vec![],
             left: vec![],
             headless: false,
+            hidden: 0,
+            level: 0,
         })
+    }
+
+    #[test]
+    fn a_script_says_at_which_level_something_is_always_drawn() {
+        let levels: Vec<(usize, Vec<u8>)> = [0, 1, 3].map(|n| (n, vec![n as u8])).to_vec();
+        let drawn = |forced: u8| {
+            let at = |_: &u8| (Affine3A::IDENTITY, MeshId(0));
+            level(&levels, None, forced, at).map(|parts| parts[0])
+        };
+        // Without one and without an eye it is the finest. A level that is missing is the next finer one.
+        assert_eq!([0, 1, 2, 3, 4, 5].map(drawn), [0, 0, 1, 1, 3, 3].map(Some));
+    }
+
+    #[test]
+    fn what_hangs_on_somebody_has_the_number_of_its_place() {
+        let numbers = [(PieceKind::Held, 0), (PieceKind::Held, 3), (PieceKind::Carried, 1)];
+        assert_eq!(
+            numbers.map(|(kind, place)| number_of(kind, Some(place))),
+            [9, 12, 18].map(Some)
+        );
+        assert_eq!(number_of(PieceKind::Hand(Side::Right), None), Some(23));
+        // There are numbers for four weapons, and not for clothes that somebody holds.
+        assert_eq!(
+            [number_of(PieceKind::Held, Some(5)), number_of(PieceKind::Held, None)],
+            [None; 2]
+        );
     }
 
     #[test]

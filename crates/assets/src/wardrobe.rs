@@ -89,6 +89,30 @@ pub struct Piece<'a> {
     /// It hangs on the body. Of all that somebody has put away and that belongs to the same group, only the last thing
     /// is seen.
     pub group: Option<u8>,
+    pub kind: PieceKind,
+}
+
+/// What a piece of somebody is, as scripts tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PieceKind {
+    Head,
+    Beard,
+    Hair,
+    Helmet,
+    /// The bare body, or what covers it.
+    Body,
+    /// The left one and the right one, bare or not.
+    Foot(Side),
+    Hand(Side),
+    /// What he holds, and what hangs on him while he does not.
+    Held,
+    Carried,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
 }
 
 pub struct Outfit<'a> {
@@ -103,6 +127,8 @@ struct Tailor<'a> {
     pieces: Vec<Piece<'a>>,
     /// The place of the item that is put on now.
     item: Option<usize>,
+    /// What is put on now.
+    kind: PieceKind,
 }
 
 #[derive(Clone)]
@@ -155,6 +181,7 @@ impl<'a> Tailor<'a> {
             head,
             when: style.when,
             group: style.group,
+            kind: self.kind,
         });
         Ok(())
     }
@@ -165,6 +192,7 @@ impl<'a> Tailor<'a> {
     /// as there are any. The first one is for all that is more.
     fn carry(&mut self, item: &Item) -> Result<()> {
         let Some(hangs) = hangs(item.carries, item.length) else { return Ok(()) };
+        self.kind = PieceKind::Carried;
         let (bone, offset, group) = (Some(hangs.bone), hangs.offset, Some(hangs.group));
         let library = self.library;
         let mut add = |mesh: &str, held: bool, left: Option<[i32; 2]>, frame: Option<i32>| {
@@ -200,16 +228,21 @@ impl<'a> Tailor<'a> {
     /// The left mesh and its counterpart, named with R in place of the final L.
     fn pair(
         &mut self,
+        kind: fn(Side) -> PieceKind,
         name: &str,
         bones: [&'static str; 2],
         frames: [Option<i32>; 2],
         color: u32,
     ) -> Result<()> {
+        self.kind = kind(Side::Left);
         let Some(base) = name.strip_suffix(['l', 'L']) else {
             return self.add(name, Style { frame: frames[0], color, ..PLAIN });
         };
         let right = format!("{base}R");
-        for (name, (bone, frame)) in [name, &right].into_iter().zip(bones.into_iter().zip(frames)) {
+        let sides = [Side::Left, Side::Right].map(kind);
+        let all = [name, &right].into_iter().zip(bones.into_iter().zip(frames)).zip(sides);
+        for ((name, (bone, frame)), kind) in all {
+            self.kind = kind;
             self.add(name, Style { bone: Some(bone), frame, color, ..PLAIN })?;
         }
         Ok(())
@@ -231,6 +264,7 @@ impl Library {
             fit: (body_type > 0).then_some(body_type * 10),
             pieces: vec![],
             item: None,
+            kind: PieceKind::Body,
         };
         let face = code.map_or(skin.faces.first(), |code| code.face(skin));
         let color = face.map_or(u32::MAX, |face| face.color);
@@ -245,10 +279,10 @@ impl Library {
             tailor.add(&skin.body, Style { frame: fit, color, ..PLAIN })?;
         }
         if worn(ItemKind::Foot).is_none() && body & REPLACES_SHOES == 0 {
-            tailor.pair(&skin.calf, ["calf.L", "calf.R"], [fit; 2], color)?;
+            tailor.pair(PieceKind::Foot, &skin.calf, ["calf.L", "calf.R"], [fit; 2], color)?;
         }
         if worn(ItemKind::Hand).is_none() {
-            tailor.pair(&skin.hand, ["hand.L", "hand.R"], hands, color)?;
+            tailor.pair(PieceKind::Hand, &skin.hand, ["hand.L", "hand.R"], hands, color)?;
         }
         if flags(ItemKind::Head) & COVERS_HEAD == 0
             && let Some(face) = face
@@ -259,6 +293,7 @@ impl Library {
             let color = ((age * 255.0).round() as u32) << 24 | 0xff_ffff;
             let (shape, material) =
                 (code.map(|code| code.shape(skin)), Some(face.material.clone()));
+            tailor.kind = PieceKind::Head;
             tailor.add(&skin.head, Style { bone, shape, material, color, ..PLAIN })?;
             let helmet = worn(ItemKind::Head).map_or(LEAVES_HAIR, |item| item.flags);
             if let Some(code) = code
@@ -266,7 +301,10 @@ impl Library {
             {
                 let hair = code.hair(skin).filter(|_| helmet & LEAVES_HAIR != 0);
                 let beard = code.beard(skin).filter(|_| helmet & COVERS_BEARD == 0);
-                for (mesh, material) in hair.map(|mesh| (mesh, material)).into_iter().chain(beard) {
+                let hair = hair.map(|mesh| (PieceKind::Hair, mesh, material));
+                let beard = beard.map(|(mesh, material)| (PieceKind::Beard, mesh, material));
+                for (kind, mesh, material) in hair.into_iter().chain(beard) {
+                    tailor.kind = kind;
                     let material = Some(material.to_owned());
                     tailor.add(mesh, Style { bone, material, color, ..PLAIN })?;
                 }
@@ -277,11 +315,23 @@ impl Library {
             tailor.item = Some(n);
             let bone = match item.kind {
                 ItemKind::Foot if item.attachment != Attachment::Armature => {
-                    tailor.pair(&item.mesh, ["calf.L", "calf.R"], [fit; 2], u32::MAX)?;
+                    tailor.pair(
+                        PieceKind::Foot,
+                        &item.mesh,
+                        ["calf.L", "calf.R"],
+                        [fit; 2],
+                        u32::MAX,
+                    )?;
                     continue;
                 }
                 ItemKind::Hand if item.attachment != Attachment::Armature => {
-                    tailor.pair(&item.mesh, ["hand.L", "hand.R"], hands, u32::MAX)?;
+                    tailor.pair(
+                        PieceKind::Hand,
+                        &item.mesh,
+                        ["hand.L", "hand.R"],
+                        hands,
+                        u32::MAX,
+                    )?;
                     continue;
                 }
                 ItemKind::Head => Some("head"),
@@ -294,6 +344,13 @@ impl Library {
                 ItemKind::Head | ItemKind::Body | ItemKind::Foot | ItemKind::Hand
             );
             let when = When { held: (!is_worn).then_some(true), left: None };
+            tailor.kind = match item.kind {
+                ItemKind::Head => PieceKind::Helmet,
+                ItemKind::Body => PieceKind::Body,
+                ItemKind::Foot => PieceKind::Foot(Side::Left),
+                ItemKind::Hand => PieceKind::Hand(Side::Left),
+                _ => PieceKind::Held,
+            };
             tailor.add(&item.mesh, Style { bone, frame, when, ..PLAIN })?;
             tailor.carry(item)?;
         }
@@ -304,7 +361,13 @@ impl Library {
 impl Library {
     /// A horse, by its item. It hangs on the skeleton `skel_horse`.
     pub fn saddle(&self, item: &str) -> Result<Vec<Piece<'_>>> {
-        let mut tailor = Tailor { library: self, fit: None, pieces: vec![], item: Some(0) };
+        let mut tailor = Tailor {
+            library: self,
+            fit: None,
+            pieces: vec![],
+            item: Some(0),
+            kind: PieceKind::Body,
+        };
         tailor.add(&self.item(item)?.mesh, PLAIN)?;
         Ok(tailor.pieces)
     }

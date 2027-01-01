@@ -198,14 +198,68 @@ fn what_the_trigger_of_a_blow_does_to_the_same_one_does_not_run_it_again() {
 #[test]
 fn things_are_made_for_somebody_or_lie_on_the_ground() {
     let (mut machine, _) = fight([None; 4]);
-    let spawn = Module::default().script("go", "agent_equip_item 1 itm_5 1\nspawn_item itm_5 3");
-    _ = spawn;
     let numbers = |values: &[i64]| -> Vec<_> {
         values.iter().copied().map(openwarband_script::Handed::Number).collect()
     };
     machine.call("agent_equip_item", &numbers(&[1, 5])).unwrap();
     machine.call("spawn_item", &numbers(&[5, 3])).unwrap();
     assert_eq!(machine.state.strings[50], " -50:1,5,0,0, -50:-1,-1,3,0,");
+    // Whoever draws him asks as often as he likes, and the trigger has run.
+    let place = machine.mission.as_ref().unwrap().agents.gear[1].items.iter();
+    let place = place.take_while(|item| item.is_none_or(|item| item.kind != 5)).count();
+    (0..3).for_each(|_| assert_eq!(machine.dress_worn(1, place), Default::default()));
+    assert_eq!(machine.state.strings[50], " -50:1,5,0,0, -50:-1,-1,3,0,");
+}
+
+#[test]
+fn scripts_give_things_other_meshes_materials_and_colours() {
+    let made = "cur_item_add_mesh \"wide brim\" 1 3
+        cur_item_add_mesh \"feather\" 0 0 2147483647
+        cur_item_add_mesh \"tint\" 0 0 2147483648
+        cur_item_add_mesh_with_material \"badge\" \"gold\" 99
+        cur_item_add_mesh_with_material \"badge\" \"gold\" 2 0 16711680
+        cur_item_set_material \"iron\"
+        cur_item_set_material \"rust\" 2 1 2
+        cur_item_set_material \"none\" -2
+        cur_item_mesh_set_color 1 -16776961
+        cur_item_set_tableau_material 3 9
+        set_forced_lod 5 2";
+    let module = Module::default().script("go", "cur_item_add_mesh \"lost\"").script("made", made);
+    let helmet = module.file("item_kinds1.txt", |module| {
+        let made = module.operations("made");
+        let line = format!("1\n-50.000000  {made}\n");
+        let item = |n: usize| {
+            let triggers = if n == 5 { line.as_str() } else { "0\n" };
+            format!(" itm_{n} Thing Things 1 thing 0 5 0 100 0 1.0 100 0 0 0 0 0 0 0 0 30 257 0 \n 0\n{triggers}\n")
+        };
+        format!("itemsfile version 3\n8\n{}", (0..8).map(item).collect::<String>())
+    });
+    let (mut machine, _) = open("dressed", helmet);
+    machine.mission = Some(Box::new(field(rules())));
+    machine.mission.as_mut().unwrap().agents.gear[1].items[4] =
+        Some(Item::new(&rules().items, 5, 0));
+    // Outside of the trigger there is nothing to change.
+    call(&mut machine, "go");
+    let dress = machine.dress_worn(1, 4);
+    let more: Vec<_> = (dress.more.iter())
+        .map(|own| (&*own.mesh, own.material.as_deref(), own.levels, own.color))
+        .collect();
+    // A colour that covers half or more is none, and the 99th level is not there.
+    let wanted = [
+        ("wide_brim", None, [1, 3], None),
+        ("feather", None, [0, 16], Some(0x7fff_ffff)),
+        ("tint", None, [0, 16], None),
+        ("badge", Some("gold"), [2, 16], Some(0xff_0000)),
+    ];
+    assert_eq!(more, wanted);
+    let materials: Vec<_> =
+        dress.materials.iter().map(|own| (own.part, &*own.material, own.levels)).collect();
+    assert_eq!(materials, [(Some(0), "iron", [0, 16]), (Some(2), "rust", [1, 2])]);
+    assert_eq!(
+        (dress.colors, dress.tableau, dress.level),
+        (vec![(1, 0xff00_00ff)], Some((3, 9)), 2)
+    );
+    assert_eq!(machine.mistakes().count(), 0);
 }
 
 #[test]

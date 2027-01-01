@@ -182,7 +182,7 @@ fn what_comes_into_a_scene_later_has_its_new_model_too() {
     assert!(stage.supply(&mut renderer, None).unwrap());
     let moment = |stage: &Stage| stage.content().moment(0.0, None, None).draws.len();
     let before = moment(&stage);
-    stage.arrange([Moved { thing: 100_000, seen: Some((model, Affine3A::IDENTITY)) }]);
+    stage.arrange([Moved { thing: 100_000, seen: Some((model, Affine3A::IDENTITY)), level: 0 }]);
     // Its one part, where the original has two.
     assert_eq!(moment(&stage), before + 1);
     let report = stage.content().remade();
