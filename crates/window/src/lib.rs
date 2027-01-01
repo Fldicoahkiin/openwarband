@@ -25,5 +25,6 @@ pub mod sound;
 mod surfaces;
 pub mod visuals;
 mod waiting;
+mod watch;
 pub mod window;
 pub mod yard;

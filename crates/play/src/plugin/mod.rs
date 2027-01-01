@@ -456,6 +456,20 @@ impl Host {
         order
     }
 
+    /// The folders in which [`Self::refresh`] looks for changes, each with whether it also looks into the folders in
+    /// it. Those of single plugins are among them, so the list is another one when one of them has stopped.
+    pub fn looks_in(&self) -> Vec<(PathBuf, bool)> {
+        let running = self.slots.values().filter(|slot| slot.instance.is_some());
+        let folders = self.options.folders.iter().chain(running.map(|slot| &slot.folder));
+        let plugins = folders.map(|folder| (folder.clone(), true));
+        let world = self.world();
+        let module = world.module.iter().flat_map(|module| {
+            let parts = screens::FOLDERS.map(|part| (module.folder.join(part), true));
+            [(module.folder.clone(), false)].into_iter().chain(parts)
+        });
+        plugins.chain(module).collect()
+    }
+
     /// Looks for plugins that have been added, changed, switched or removed, and brings the running
     /// ones up to date. A plugin that fails to load again goes on as it was.
     pub fn refresh(&mut self) {

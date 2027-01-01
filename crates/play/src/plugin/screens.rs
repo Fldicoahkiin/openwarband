@@ -10,6 +10,9 @@ use std::{
     sync::Arc,
 };
 
+/// The folders of such files.
+pub(super) const FOLDERS: [&str; 2] = ["screens", "changes"];
+
 /// What controls look like, on every screen. A file only has those that it replaces.
 const CONTROLS: &str = "screens/controls.lua";
 
@@ -40,7 +43,8 @@ impl Host {
         let looked: Watched = (sources.iter())
             .flat_map(|(_, folder)| {
                 let of = |kind| names.iter().map(move |name| folder.join(path(kind, name)));
-                of("screens").chain(of("changes")).chain([folder.join(CONTROLS)])
+                let [own, changes] = FOLDERS.map(of);
+                own.chain(changes).chain([folder.join(CONTROLS)])
             })
             .collect();
         let changed = self.screens.changed();

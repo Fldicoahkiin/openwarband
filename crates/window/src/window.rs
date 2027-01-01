@@ -8,6 +8,7 @@ use crate::{
     over::Over,
     performance::{self, Parts, Performance},
     session::{Session, Setup},
+    watch::Watch,
 };
 use anyhow::{Result, anyhow};
 use openwarband_agent::{Agent, Next};
@@ -457,6 +458,7 @@ fn play_one(
     let period = rate.map(|rate| Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0)));
     let mut next = start;
     let mut looked = start;
+    let mut watch = Watch::default();
     let mut trouble = None;
     let mut told = String::new();
     let mut settled = false;
@@ -617,7 +619,9 @@ fn play_one(
         }
         if now.duration_since(looked) > Duration::from_millis(500) {
             looked = now;
-            session.play.plugins.refresh();
+            if watch.changed(session.play.plugins.looks_in()) {
+                session.play.plugins.refresh();
+            }
         }
         let said = bench.said(session.editing.as_ref());
         if performance.renew(now, &mut session)? || said != told {
