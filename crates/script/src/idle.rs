@@ -170,3 +170,29 @@ pub(crate) const ON_SERVERS: [&str; 154] = [
     "tutorial_message_set_size",
     "unlock_achievement",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Handed, Machine, Program, State, Texts, named};
+
+    /// No thing has this number, so whatever did anything would complain or write another one.
+    const NOTHING: i64 = -77;
+
+    #[test]
+    fn a_server_that_nobody_plays_at_takes_all_of_them_and_does_nothing() {
+        let mut machine = Machine::new(Program::default(), Texts::default(), State::default());
+        machine.host(None);
+        let before = machine.save();
+        for name in EVERYWHERE.iter().chain(&ON_SERVERS) {
+            let takes = &named(name).unwrap_or_else(|| panic!("there is no `{name}`")).takes;
+            let values = vec![Handed::Number(NOTHING); takes.len()];
+            let called = machine.call(name, &values).unwrap_or_else(|why| panic!("{name}: {why}"));
+            assert!(called.holds, "{name}");
+            assert!(called.values.iter().all(|value| *value == NOTHING), "{name}: {called:?}");
+            assert!(machine.take_events().is_empty() && machine.question().is_none(), "{name}");
+            assert_eq!(machine.mistakes().count(), 0, "{name}");
+        }
+        assert!(machine.save() == before);
+    }
+}

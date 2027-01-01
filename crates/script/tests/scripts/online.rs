@@ -374,3 +374,57 @@ fn the_server_has_a_list_of_scenes_and_names_that_hide_others() {
     machine.step(61_000.0);
     assert!(machine.join(named("Ada")).is_some());
 }
+
+/// Operations that need a picture, a sound or somebody at the machine: what stays as it was, and what holds.
+const NEEDS_A_PLAYER: [(&str, [i64; 2]); 12] = [
+    ("assign $a 7\ncreate_text_overlay $a \"text\" 0", [7, 1]),
+    ("assign $a 7\ncreate_mesh_overlay $a 0", [7, 1]),
+    (
+        "assign $a 7\nassign reg3 5\nset_fixed_point_multiplier 100\nget_startup_sun_light pos1\nassign $a reg3",
+        [5, 1],
+    ),
+    ("conversation_screen_is_active\nassign $a 1", [1, 1]),
+    ("is_presentation_active 5\nassign $a 1", [1, 1]),
+    ("start_presentation 99\nassign $a 1", [1, 1]),
+    ("jump_to_menu 99\nassign $a 1", [1, 1]),
+    ("question_box \"Yes?\"\nassign $a 1", [1, 1]),
+    ("tutorial_message \"Look\"\nplay_sound 99\nassign $a 1", [1, 1]),
+    ("particle_system_burst_no_sync 99 pos1 5\nadd_point_light 5 5\nassign $a 1", [1, 1]),
+    ("prop_instance_get_current_deform_frame $a 99\nassign $a 1", [1, 1]),
+    ("change_screen_return\nchange_screen_quit\nassign $a 1", [1, 1]),
+];
+
+#[test]
+fn a_server_without_a_player_passes_over_what_needs_one() {
+    for (script, wanted) in NEEDS_A_PLAYER {
+        let (mut machine, global) = open("idle", Module::default().script("go", script));
+        machine.host(None);
+        let go = machine.program().named("go").unwrap();
+        let holds = machine.run(go, &[]);
+        assert_eq!([global(&machine, "$a"), holds.into()], wanted, "{script}");
+        assert_eq!((machine.mistakes().count(), machine.missing().count()), (0, 0), "{script}");
+        // Nobody is told of anything, and nothing waits for an answer.
+        assert!(machine.take_events().is_empty() && machine.question().is_none(), "{script}");
+    }
+}
+
+#[test]
+fn only_a_server_without_a_player_has_a_log_of_its_own() {
+    let module = Module::default()
+        .script("writes", "server_add_message_to_log \"a round begins\"")
+        .script("asks", "try_begin\nconversation_screen_is_active\nassign $talks 1\ntry_end");
+    let (mut machine, global) = open("log", module);
+    let says = |machine: &mut Machine| {
+        call(machine, "writes");
+        let events = machine.take_events();
+        events.len()
+    };
+    assert_eq!(says(&mut machine), 0);
+    machine.host(None);
+    assert_eq!(says(&mut machine), 1);
+    // Once it has ended, everything does again what it did before.
+    machine.close();
+    assert_eq!(says(&mut machine), 0);
+    call(&mut machine, "asks");
+    assert_eq!(global(&machine, "$talks"), 0);
+}
