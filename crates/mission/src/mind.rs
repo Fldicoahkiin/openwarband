@@ -37,7 +37,7 @@ pub(crate) mod mordr {
     pub const RETREAT: i32 = 14;
 }
 
-pub static THINKING: [Parameter; 15] = [
+pub static THINKING: [Parameter; 16] = [
     Parameter::number("ai.mounts", 20.0, [0.0, 1000.0], Origin::Unknown, || {
         say!(
             "Metres from which somebody goes to a horse without a rider when he is told to ride.",
@@ -119,6 +119,12 @@ pub static THINKING: [Parameter; 15] = [
             "不知道一个人的骨骼时，他的眼睛离脚多少米，别人看他时也看这个高度。"
         )
     }),
+    Parameter::whole("ai.looks", 2000.0, [1.0, 1e6], Origin::Unknown, || {
+        say!(
+            "At how many heads all who are not alarmed look in a step, to find an enemy. Those who have had no time go on in the next one.",
+            "还没有警觉的人找敌人时，一步里总共看多少个头。没轮到的下一步接着看。"
+        )
+    }),
     Parameter::whole("ai.row", 10.0, [1.0, 1000.0], Origin::Unknown, || {
         say!("How many of them stand side by side.", "列队时一排站几个人。")
     }),
@@ -142,6 +148,7 @@ pub struct Thinking {
     pub shares: f32,
     pub room: f32,
     pub eyes: f32,
+    pub looks: usize,
 }
 
 impl Thinking {
@@ -163,6 +170,7 @@ impl Thinking {
             shares: number("ai.shares"),
             room: number("ai.room"),
             eyes: number("ai.eyes"),
+            looks: parameters.value("ai.looks") as usize,
         }
     }
 }
@@ -298,9 +306,7 @@ const MIDDLE: f32 = 1.6;
 /// Seconds after which he looks around again: at least, how many more by chance, and by his level. The last one is for a
 /// `reduce_combat_ai` of 2.
 const LOOKS: [f32; 4] = [0.05, 0.03, 0.2, 0.04];
-/// At so many heads all of them together look in a step, where the squares of the ground that they look at count as much as
-/// one head for each so many. Whoever has not had his turn then is the first one in the next step.
-const MOST_LOOKS: usize = 2000;
+/// So many squares of the ground count as much as one head for those who look around.
 const SQUARES: usize = 64;
 
 /// Seconds after which he chooses his weapon again while he goes for somebody, and how many more at most by chance.
@@ -446,23 +452,24 @@ impl Mission {
                 (friends.collect(), enemies.map(|(n, _)| n).collect())
             });
         }
-        let (mut left, mut heads) = (MOST_LOOKS, HashMap::new());
-        let first = quiet.partition_point(|id| *id < self.looks_next);
-        let mut alarmed = vec![];
-        for &id in quiet[first..].iter().chain(&quiet[..first]) {
+        let hears = |id: AgentId| {
+            let (friends, _) = &known[&self.agents.sides[id].team];
+            let is_alarmed = |other: AgentId| {
+                other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
+            };
+            field.has_near(self.agents.frame(id).at, HEARS, friends, is_alarmed)
+        };
+        let (mut alarmed, others): (Vec<AgentId>, Vec<AgentId>) =
+            quiet.iter().copied().partition(|id| hears(*id));
+        // Only looking for enemies takes long. Whoever has no turn any more is the first one in the next step.
+        let (mut left, mut heads) = (self.thinking.looks, HashMap::new());
+        let first = others.partition_point(|id| *id < self.looks_next);
+        for &id in others[first..].iter().chain(&others[..first]) {
             if left == 0 {
                 break;
             }
             self.looks_next = id + 1;
-            let (friends, enemies) = &known[&self.agents.sides[id].team];
-            let at = self.agents.frame(id).at;
-            let is_alarmed = |other: AgentId| {
-                other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
-            };
-            if field.has_near(at, HEARS, friends, is_alarmed) {
-                alarmed.push(id);
-                continue;
-            }
+            let (_, enemies) = &known[&self.agents.sides[id].team];
             let before = self.agents.thoughts[id].looked;
             let looked = self.look_for(id, before, (field, enemies), ground, &mut left, &mut heads);
             match looked {

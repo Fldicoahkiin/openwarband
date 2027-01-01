@@ -150,6 +150,26 @@ fn he_finds_the_only_enemy_whom_he_can_see_among_all_the_others() {
 }
 
 #[test]
+fn friends_alarm_each_other_although_nobody_gets_done_with_looking() {
+    let mut mission = mission();
+    mission.thinking.looks = 1;
+    let guards: Vec<_> =
+        (0..200).map(|n| come(&mut mission, 0, Vec3::X * n as f32 * 9.0, 0.0, &[])).collect();
+    for n in 0..200 {
+        let at = Vec3::new(n as f32 * 9.0, 20.0, 0.0);
+        let other = come(&mut mission, 1, at, 0.0, &[]);
+        mission.agents.minds[other].steered = true;
+    }
+    let wall = Wall::default();
+    go(&mut mission, &wall, 1.0);
+    assert!(guards.iter().all(|guard| !mission.agents.minds[*guard].alarmed));
+    mission.agents.minds[guards[0]].alarmed = true;
+    // Each of them hears it from the one before him, within the 0.14 seconds until he looks around again.
+    go(&mut mission, &wall, 199.0 * 0.16);
+    assert!(guards.iter().all(|guard| mission.agents.minds[*guard].alarmed));
+}
+
+#[test]
 fn the_alarm_goes_from_friend_to_friend_within_ten_metres() {
     let mut mission = mission();
     let guards = [0.0, 9.0, 18.0, 27.0, 38.0];

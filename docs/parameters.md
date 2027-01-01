@@ -61,6 +61,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `ai.eyes` | 1.6 | 0, 100 | chosen for this engine | Metres from the feet of somebody to his eyes and to what others see of him, if nothing is known of his bones. |
 | `ai.guards` | 6 | 0, 1000 | chosen for this engine | Metres within which he goes for an enemy though he is told to hold a place. |
 | `ai.holds` | 0.18 | 0, 60 | set after measurements of the original | Seconds at most that he holds a strike that is ready before he releases it. |
+| `ai.looks` | 2000 | 1, 1000000 | chosen for this engine | At how many heads all who are not alarmed look in a step, to find an enemy. Those who have had no time go on in the next one. |
 | `ai.mounts` | 20 | 0, 1000 | chosen for this engine | Metres from which somebody goes to a horse without a rider when he is told to ride. |
 | `ai.moves` | 0.2 | 0, 60 | chosen for this engine | Seconds until he decides again where to go. |
 | `ai.parries` | 0.5 | 0, 1 | chosen for this engine | How likely he is to parry a strike that he sees coming. |
