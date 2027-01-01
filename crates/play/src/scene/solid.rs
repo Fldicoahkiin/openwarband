@@ -486,6 +486,11 @@ pub struct Face {
 }
 
 impl Face {
+    /// Whether it belongs to the bare ground and rises by no more than this for each metre.
+    pub fn is_ground(&self, steepest: f64) -> bool {
+        self.part == super::GROUND_PART && self.triangle.rises_less(steepest)
+    }
+
     fn found(&self, share: f64, depth: f64, contact: Contact) -> Found {
         let Self { material, part, corners, .. } = *self;
         Found { share, depth, contact, material, part, corners }

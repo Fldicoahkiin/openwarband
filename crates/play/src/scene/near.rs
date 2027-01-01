@@ -44,6 +44,11 @@ impl<'s> Near<'s> {
         Self { scene, low, high, faces, shapes, seen }
     }
 
+    /// Whether there is nothing but bare ground in the box that rises by no more than this for each metre.
+    pub fn is_bare(&self, steepest: f64) -> bool {
+        self.low.x <= self.high.x && self.faces.iter().all(|face| face.is_ground(steepest))
+    }
+
     fn holds(&self, low: DVec3, high: DVec3) -> bool {
         low.cmpge(self.low).all() && high.cmple(self.high).all()
     }

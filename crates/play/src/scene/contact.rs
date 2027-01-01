@@ -68,6 +68,11 @@ impl Triangle {
         Self { corners, normal: across.normalize_or_zero(), is_thin }
     }
 
+    /// Whether it rises by no more than this for each metre.
+    pub fn rises_less(&self, steepest: f64) -> bool {
+        !self.is_thin && self.normal.z.abs() * steepest >= self.normal.truncate().length()
+    }
+
     /// Whether a capsule stays so far on one side on its whole way that nothing else need be asked.
     pub fn is_clear_of(&self, capsule: &Capsule, way: DVec3) -> bool {
         // More than what gets lost in the numbers.

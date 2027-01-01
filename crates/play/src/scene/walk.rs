@@ -39,6 +39,9 @@ const MOST_WALLS: usize = 5;
 /// A foot that is this close to the ground stands on it.
 const TOUCHING: f64 = 0.02;
 
+/// Ground that rises by less than this for each metre is gentle: an angle of about 35 degrees.
+const GENTLE: f64 = 0.7;
+
 /// Ground below a foot, and whether it is right under its middle. Otherwise it is a ledge at its side,
 /// or what lies around a gap.
 type Below = (Ground, bool);
@@ -128,6 +131,54 @@ impl Walker {
         free
     }
 
+    /// The same as [`Walker::go`] for one who stands on gentle ground with nothing else around. Then only the
+    /// height of the ground under his middle matters. Nothing for everybody else.
+    fn stroll(&self, scene: &Near, foot: DVec3, way: DVec3) -> Option<Walk> {
+        // By how much a ball that lies on such ground is higher than the ground under its middle, for each metre of
+        // its radius.
+        let higher = (1.0 + GENTLE * GENTLE).sqrt() - 1.0;
+        let length = way.truncate().length();
+        let ahead = length + self.radius - self.side();
+        // The body, which begins a step above the foot, does not get to the ground, and the ball of
+        // `Walker::below` finds what is under its middle.
+        let is_clear = ahead * GENTLE + self.side() * higher + 2.0 * TOUCHING < self.step
+            && self.radius * 0.6 * higher < 0.049
+            && self.steepest.cos() * (1.0 + GENTLE * GENTLE).sqrt() < 1.0;
+        if !is_clear || way.z > 0.0 || !scene.is_bare(GENTLE) {
+            return None;
+        }
+        let up = DVec3::Z * self.step;
+        let stands = scene.ground(foot + up, self.step + TOUCHING)?;
+        if (stands.height - foot.z).abs() > TOUCHING {
+            return None;
+        }
+        let to = if length * length < 1e-12 { foot } else { foot + way.with_z(0.0) };
+        let ground = scene.ground(to + up, self.step * 2.0)?;
+        Some(Walk { foot: to.with_z(ground.height), ground: Some(ground), wall: None })
+    }
+
+    /// Moves it, whatever is in the way.
+    fn go(&self, scene: &Near, foot: DVec3, way: DVec3) -> Walk {
+        let mut foot = foot;
+        // Something may have been put where it is.
+        if let Some(out) = self.sweep(scene, foot, DVec3::ZERO).and_then(|hit| hit.out) {
+            foot += out.with_z(0.0);
+        }
+        let stands = way.z <= 0.0 && self.stands(scene, foot);
+        if way.z > 0.0 {
+            let head = scene.sweep(foot, self.side(), self.height, DVec3::Z * way.z);
+            foot.z += way.z * head.map_or(1.0, |hit| hit.share);
+        }
+        let (mut foot, wall) = self.slide(scene, foot, way.with_z(0.0), stands);
+        if way.z > 0.0 {
+            return Walk { foot, ground: None, wall };
+        }
+        let down = if stands { self.step } else { -way.z };
+        let ground = self.below(scene, foot, down).map(|(ground, _)| ground);
+        foot.z = ground.map_or(foot.z + way.z, |ground| ground.height);
+        Walk { foot, ground, wall }
+    }
+
     /// Goes as far as it can, then on along the wall that is in the way. One that stands follows the
     /// ground.
     fn slide(&self, scene: &Near, foot: DVec3, way: DVec3, stands: bool) -> (DVec3, Option<Hit>) {
@@ -185,29 +236,12 @@ impl Scene {
     /// and down steps; what is too steep it goes around. In the air, `way.z` is how far it rises or
     /// falls, until there is ground.
     pub fn walk(&self, foot: DVec3, walker: &Walker, way: DVec3) -> Walk {
-        let mut foot = foot;
         // As far as it gets, with a step down and one up.
         let wide = DVec3::splat(walker.radius + way.truncate().length() + 0.05);
         let low = foot - wide.with_z(walker.step * 2.0 + walker.radius - way.z.min(0.0));
         let high = foot + wide.with_z(walker.step + walker.height + way.z.max(0.0) + 0.05);
-        let near = &Near::new(self, low, high);
-        // Something may have been put where it is.
-        if let Some(out) = walker.sweep(near, foot, DVec3::ZERO).and_then(|hit| hit.out) {
-            foot += out.with_z(0.0);
-        }
-        let stands = way.z <= 0.0 && walker.stands(near, foot);
-        if way.z > 0.0 {
-            let head = near.sweep(foot, walker.side(), walker.height, DVec3::Z * way.z);
-            foot.z += way.z * head.map_or(1.0, |hit| hit.share);
-        }
-        let (mut foot, wall) = walker.slide(near, foot, way.with_z(0.0), stands);
-        if way.z > 0.0 {
-            return Walk { foot, ground: None, wall };
-        }
-        let down = if stands { walker.step } else { -way.z };
-        let ground = walker.below(near, foot, down).map(|(ground, _)| ground);
-        foot.z = ground.map_or(foot.z + way.z, |ground| ground.height);
-        Walk { foot, ground, wall }
+        let near = Near::new(self, low, high);
+        walker.stroll(&near, foot, way).unwrap_or_else(|| walker.go(&near, foot, way))
     }
 }
 
@@ -235,6 +269,65 @@ mod tests {
         let mut scene = Scene::default();
         block(&mut scene, [-50.0, -50.0, -1.0], [50.0, 50.0, 0.0]);
         scene
+    }
+
+    /// Hills of triangles, each of which rises by up to so much for each metre, as far as it is known.
+    fn hills(high: f32, seed: u32) -> Scene {
+        let height = |x: i32, y: i32| {
+            let mixed = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) as u32;
+            let mixed = mixed.wrapping_add(seed).wrapping_mul(2_654_435_761);
+            (mixed >> 16) as f32 / 65_536.0 * high
+        };
+        let corner = |x: i32, y: i32| Vec3::new(x as f32, y as f32, height(x, y));
+        let cells = (-9..9).flat_map(|x| (-9..9).map(move |y| (x, y)));
+        let corners: Vec<Vec3> = cells
+            .flat_map(|(x, y)| {
+                let [a, b] = [corner(x, y), corner(x + 1, y)];
+                let [c, d] = [corner(x + 1, y + 1), corner(x, y + 1)];
+                [a, b, c, a, c, d]
+            })
+            .collect();
+        let mut scene = Scene::default();
+        let earth = scene.material_id("earth");
+        let count = corners.len() / 3;
+        scene.add_parted_shape(
+            &corners,
+            &vec![earth; count],
+            &vec![super::super::GROUND_PART; count],
+        );
+        scene
+    }
+
+    #[test]
+    fn whoever_strolls_gets_where_he_would_have_got_with_all_questions_asked() {
+        let (mut strolled, mut asked) = (0, 0);
+        for seed in 0..40 {
+            let scene = hills(0.2 + seed as f32 * 0.02, seed);
+            let walker = Walker::default();
+            let mut foot = DVec3::new(0.3, -0.2, 0.0);
+            foot.z = scene.ground(foot + DVec3::Z * 9.0, 20.0).unwrap().height;
+            for step in 0..400 {
+                let turn = f64::from(seed) + f64::from(step) * 0.05;
+                let fast = f64::from(step % 7) * 0.03;
+                let way = DVec3::new(turn.cos() * fast, turn.sin() * fast, -0.15);
+                let near = Near::new(&scene, foot - 3.0, foot + 3.0);
+                let whole = walker.go(&near, foot, way);
+                // Each box is as large as what one walk needs.
+                let walk = scene.walk(foot, &walker, way);
+                assert_eq!(walk, whole, "hills {seed}, step {step}");
+                let wide = DVec3::new(0.6, 0.6, 2.5);
+                let near = Near::new(&scene, foot - wide, foot + wide);
+                match walker.stroll(&near, foot, way) {
+                    Some(walk) => {
+                        assert_eq!(walk, whole, "hills {seed}, step {step}");
+                        strolled += 1;
+                    }
+                    None => asked += 1,
+                }
+                foot = whole.foot;
+            }
+        }
+        assert!(strolled > 3000 && asked > 300, "{strolled} strolled, {asked} did not");
     }
 
     /// Walks towards +X at five metres a second.
