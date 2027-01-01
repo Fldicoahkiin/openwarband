@@ -157,6 +157,27 @@ impl Game {
         }
     }
 
+    /// Goes on until something is so. What is said over the network has random parts, so nobody knows which packets
+    /// get lost and how long it takes.
+    pub fn run_until(&mut self, is_so: impl Fn(&Self) -> bool) {
+        const MOST: u32 = 60 * 60;
+        for _ in 0..MOST {
+            if is_so(self) {
+                return;
+            }
+            self.run(1.0 / 60.0);
+        }
+        let going: Vec<_> = self.guests.iter().map(|guest| &guest.client.going).collect();
+        panic!("it is not so after a minute: {going:?}");
+    }
+
+    /// Goes on until a guest plays or has been sent away.
+    pub fn run_until_settled(&mut self, guest: usize) {
+        self.run_until(|game| {
+            matches!(game.guests[guest].client.going, Going::Plays | Going::Over(_))
+        });
+    }
+
     /// One step of one guest.
     pub fn step_guest(&mut self, guest: usize) {
         let now = self.net.now;
@@ -180,11 +201,14 @@ impl Game {
         let mut game = Self::new(name, way);
         for name in ["Ada", "Bo"] {
             game.enter(&Key::new().unwrap(), Self::visitor(name));
-            game.run(3.0);
             let guest = game.guests.len() - 1;
+            game.run_until_settled(guest);
             assert_eq!(game.guests[guest].client.going, Going::Plays);
             game.call(guest, "chooses");
-            game.run(1.0);
+            // Everybody has heard of his agent, and that it has come.
+            let all = guest as i64 + 1;
+            game.run_until(|game| (0..=guest).all(|own| game.of_guest(own, "$came") == all));
+            game.run_until(|game| game.of_guest(guest, "$told") == 77);
         }
         game
     }

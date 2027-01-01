@@ -7,8 +7,8 @@ use crate::{
     key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId, Silence},
     message::{
-        About, Asks, Head, House, MOST_STEPS, OF_SERVER, Object, Shot, Standing, Steers, Tells,
-        Ways, Whole, flies,
+        About, Asks, Head, House, Letter, MOST_STEPS, OF_SERVER, Object, Shot, Standing, Steers,
+        Tells, Ways, Whole, flies,
     },
     row::{Keys, Row},
     socket::Sign,
@@ -94,6 +94,9 @@ pub struct Server {
     notes: Vec<Note>,
 }
 
+/// Messages of a guest that wait until he is let in.
+const MOST_EARLY: usize = 64;
+
 /// How far a guest is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
@@ -123,6 +126,8 @@ pub(crate) struct Guest {
     steps: Steps,
     view: View,
     gold: Option<i64>,
+    /// What his scripts have sent before he is let in, which is in the same step.
+    early: Vec<Letter>,
 }
 
 impl Guest {
@@ -147,6 +152,7 @@ impl Guest {
             steps: Steps::default(),
             view: View::default(),
             gold: None,
+            early: vec![],
         }
     }
 }
@@ -531,6 +537,7 @@ impl Server {
             Some(_) if !is_lost => self.dismiss(now, machine, at, why),
             Some(seat) => {
                 (guest.stage, guest.steps) = (Stage::Loads, Steps::default());
+                guest.early.clear();
                 self.notes.push(Note::Lost { number: seat.number, why });
             }
         }
@@ -563,6 +570,12 @@ impl Server {
                     Asks::Letter { letter } if stage == Stage::Plays => {
                         // One that does not fit gets lost, as if nobody had sent it.
                         machine.online.arrive(seat, letter.mail());
+                    }
+                    // The module hears of him first, and then what he has to say.
+                    Asks::Letter { letter } if stage == Stage::Ready => {
+                        if guest.early.len() < MOST_EARLY {
+                            guest.early.push(letter);
+                        }
                     }
                     Asks::Busy { is_busy } => {
                         if let Some(player) = machine.online.player_mut(seat.number) {
@@ -838,6 +851,7 @@ impl Server {
         known.shots = 0.0;
         for guest in self.guests.iter_mut().filter(|guest| guest.seat.is_some()) {
             (guest.stage, guest.since) = (Stage::Loads, now);
+            guest.early.clear();
         }
         if let Some(mission) = self.known.mission(machine) {
             self.send_all(now, &written(&mission), |_| true);
@@ -1021,6 +1035,10 @@ impl Server {
             if let Some(seat) = guest.seat.filter(|_| !guest.is_known) {
                 guest.is_known = true;
                 machine.tell_joined(seat);
+            }
+            let (seat, early) = (self.guests[at].seat, std::mem::take(&mut self.guests[at].early));
+            for letter in early {
+                seat.map(|seat| machine.online.arrive(seat, letter.mail()));
             }
         }
     }

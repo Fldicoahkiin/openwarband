@@ -37,12 +37,27 @@ fn everybody_sees_where_the_others_go_and_himself_at_once() {
     game.run(1.5);
     let there = at(&game.house, 0);
     assert!(there.distance(before) > 4.0, "{there}");
+    game.run_until(|game| {
+        game.guests.iter().all(|guest| at(&guest.machine, 0).distance(there) < 0.05)
+    });
     for guest in &game.guests {
         let here = at(&guest.machine, 0);
         assert!(here.distance(there) < 0.05, "{here} and not {there}");
     }
     let mistakes: Vec<_> = game.guests[0].machine.mistakes().collect();
     assert!(mistakes.is_empty(), "{mistakes:?}");
+}
+
+#[test]
+fn what_scripts_say_as_somebody_comes_in_is_heard() {
+    let mut game = Game::new("early", way());
+    game.enter(&Key::new().unwrap(), Game::visitor("Ada"));
+    game.run_until_settled(0);
+    // It leaves together with the word that his mission is loaded.
+    game.call(0, "chooses");
+    game.run_until(|game| game.global(&game.house, "$letters") == 1);
+    // The server has told the module of him before.
+    assert_eq!(game.global(&game.house, "$joined"), 1);
 }
 
 #[test]
@@ -68,7 +83,7 @@ fn a_blow_on_the_server_has_the_same_effect_for_all() {
     };
     game.house.receive_blow(&Struck { blow, damage: 500.0, health: 0.0, falls: true });
     // The mission goes on, so that the one who has fallen gets another agent only when a script says so.
-    game.run(1.0);
+    game.run_until(|game| (0..2).all(|guest| game.of_guest(guest, "$falls") == 1));
     for guest in 0..2 {
         let machine = &game.guests[guest].machine;
         assert_eq!(machine.mission.as_ref().unwrap().agents.lives[1].status, Status::Dead);
@@ -104,7 +119,10 @@ fn things_that_scripts_put_up_and_move_are_the_same_for_all() {
     game.run(2.0);
     // Somebody who comes later finds everything as it is now.
     game.enter(&Key::new().unwrap(), Game::visitor("Cy"));
-    game.run(3.0);
+    game.run_until_settled(2);
+    game.run_until(|game| {
+        game.guests.iter().all(|guest| at(&guest.machine, gate) == Some((true, 4.0)))
+    });
     for guest in &game.guests {
         assert_eq!(at(&guest.machine, gate), Some((true, 4.0)));
         assert!(!at(&guest.machine, chest).is_some_and(|(there, _)| there));
@@ -124,6 +142,7 @@ fn whoever_loses_his_connection_finds_his_place_again() {
     assert_eq!(at(&game.house, 0), stands);
     game.net.cut = false;
     game.run(16.0);
+    game.run_until_settled(0);
     assert_eq!(game.guests[0].client.going, Going::Plays);
     game.call(0, "counts");
     assert_eq!((game.of_guest(0, "$me"), game.of_guest(0, "$agent")), (1, 0));
@@ -153,7 +172,7 @@ fn a_server_says_no_to_those_who_do_not_fit_and_leaders_are_those_it_knows() {
     game.enter(&Key::new().unwrap(), with("open", other));
     game.enter(&Key::new().unwrap(), with("open", Edition::default()));
     game.enter(&leader, with("open", Edition::default()));
-    game.run(4.0);
+    (0..4).for_each(|guest| game.run_until_settled(guest));
     let over = |guest: usize| match &game.guests[guest].client.going {
         Going::Over(why) => why.en.clone(),
         going => format!("{going:?}"),
@@ -179,7 +198,12 @@ fn a_server_says_no_to_those_who_do_not_fit_and_leaders_are_those_it_knows() {
 fn whoever_sends_too_much_is_out_and_the_others_do_not_notice() {
     let mut game = Game::with_two("floods", way());
     game.call(0, "floods");
-    game.run(3.0);
+    game.run_until(|game| matches!(game.guests[0].client.going, Going::Over(_)));
+    let has_gone = |game: &Game| {
+        let mission = game.guests[1].machine.mission.as_ref().unwrap();
+        mission.agents.there == [false, true]
+    };
+    game.run_until(has_gone);
     let going = &game.guests[0].client.going;
     assert!(matches!(going, Going::Over(why) if why.en.contains("too much")), "{going:?}");
     assert!(game.global(&game.house, "$letters") < 600);
@@ -192,14 +216,19 @@ fn whoever_sends_too_much_is_out_and_the_others_do_not_notice() {
 fn guests_go_on_to_the_next_mission() {
     let mut game = Game::with_two("next", way());
     game.call_house("next");
-    game.run(3.0);
+    let have_followed = |game: &Game| {
+        let begun = |guest: usize| game.guests[guest].machine.missions_begun() == 2;
+        (0..2).all(|guest| begun(guest) && game.guests[guest].client.going == Going::Plays)
+    };
+    game.run_until(have_followed);
+    let ids =
+        |machine: &Machine| machine.mission.as_ref().unwrap().agents.iter().collect::<Vec<_>>();
+    game.run_until(|game| ids(&game.guests[0].machine).len() == 2 && ids(&game.house).len() == 2);
     for guest in 0..2 {
         assert_eq!(game.guests[guest].client.going, Going::Plays);
         assert_eq!(game.of_guest(guest, "$ended"), 1);
         assert_eq!(game.guests[guest].machine.missions_begun(), 2);
     }
-    let ids =
-        |machine: &Machine| machine.mission.as_ref().unwrap().agents.iter().collect::<Vec<_>>();
     assert_eq!(ids(&game.guests[0].machine), ids(&game.house));
     assert_eq!(ids(&game.house).len(), 2);
 }
@@ -281,7 +310,7 @@ fn a_server_knows_its_guests_again_after_it_has_ended() {
             Server::open(game.net.now, &folder, Edition::default(), &mut game.house).unwrap();
         for key in guests {
             game.enter(key, Game::visitor("somebody"));
-            game.run(2.0);
+            game.run_until_settled(game.guests.len() - 1);
         }
         _ = tell(&mut game, &mut console, line);
         game.run(1.0);
