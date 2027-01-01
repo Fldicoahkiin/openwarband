@@ -329,6 +329,14 @@ impl Event {
     pub fn at(&self) -> f64 {
         Ticks(self.time.0 % Ticks::STEP.0).seconds()
     }
+
+    /// As it is kept in a recording. What is played again stays what it was there, so that both can be compared.
+    pub(crate) fn kept(self) -> Self {
+        match self.hand {
+            Hand::Recording => Self { hand: Hand::Player, ..self },
+            Hand::Player | Hand::Tool => self,
+        }
+    }
 }
 
 impl Recording {

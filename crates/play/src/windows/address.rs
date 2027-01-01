@@ -9,6 +9,9 @@ use openwarband_screens::{Data, Press};
 /// still holds a button, has not meant this.
 const TIME_TO_SEE: f64 = 1.0;
 
+/// A window of fewer points does not show every sign of a name, such as a hyphen.
+const LEAST_WINDOW: [f32; 2] = [800.0, 600.0];
+
 /// Who does something, and when he has begun with it, in seconds of the module.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Touch {
@@ -21,6 +24,11 @@ pub(super) struct Question {
     address: Address,
     /// Since when he sees it.
     seen: Option<f64>,
+}
+
+/// Whether the player can read a server in a window of this size.
+pub(super) fn can_be_read(window: [f32; 2]) -> bool {
+    window.iter().zip(LEAST_WINDOW).all(|(edge, least)| *edge >= least)
 }
 
 impl Question {
@@ -37,19 +45,18 @@ impl Question {
         self.seen.is_some_and(|seen| since >= seen + TIME_TO_SEE)
     }
 
-    pub fn data(&self, now: f64) -> Data {
+    pub fn data(&self, now: f64, window: [f32; 2]) -> Data {
         data([
             ("site", text(self.address.site())),
             ("path", text(self.address.path())),
-            ("is_ready", flag(self.is_ready(now))),
+            ("is_ready", flag(self.is_ready(now) && can_be_read(window))),
         ])
     }
 
     pub fn press(&self, module: &mut Module, press: &Press, touch: Touch) -> Option<Then> {
+        let may_agree = touch.hand != Hand::Tool && self.is_ready(touch.since);
         match press.name.as_str() {
-            "say_yes" if touch.hand == Hand::Tool || !self.is_ready(touch.since) => {
-                return Some(Then::Stays);
-            }
+            "say_yes" if !may_agree || !can_be_read(module.window()) => return Some(Then::Stays),
             // What a recording does again goes on as it did then, but nobody is there who agrees now.
             "say_yes" if touch.hand == Hand::Recording => {}
             "say_yes" => module.wishes.open(&self.address),

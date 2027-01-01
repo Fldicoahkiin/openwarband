@@ -663,6 +663,29 @@ fn a_tool_never_agrees_for_the_player() {
 }
 
 #[test]
+fn nobody_is_asked_where_he_could_not_read_the_name_of_the_server() {
+    let folder = Folder::new("screens-address-small");
+    let mut play = game(&folder);
+    let resize = |play: &mut Play, size: [f64; 2]| {
+        player(play, |own, now| own.moved(key("window"), size, now));
+    };
+    resize(&mut play, [640.0, 480.0]);
+    call(&mut play, "shell_open_url", &[Handed::Text(PAGE.to_owned())]);
+    steps(&mut play, LONG);
+    assert_eq!(page(&play), "main_menu");
+    resize(&mut play, [800.0, 600.0]);
+    steps(&mut play, LONG);
+    assert_eq!(page(&play), "address");
+    // Nor can he agree after the window has become too small.
+    resize(&mut play, [640.0, 480.0]);
+    player_taps(&mut play, "enter");
+    assert_eq!((errands(&play), &*page(&play)), (vec![], "address"));
+    resize(&mut play, [1600.0, 900.0]);
+    player_taps(&mut play, "enter");
+    assert_eq!(errands(&play).len(), 1);
+}
+
+#[test]
 fn a_recording_does_not_agree_again() {
     let folder = Folder::new("screens-address-recording");
     let mut play = game(&folder);

@@ -30,7 +30,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。模组没有写的，用 1.174 程序自己的默认值；它和 Native 写的不一定相同，例如 `time_multiplier` 是 0.15，Native 写 0.25。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
-- `shell_open_url` 先问玩家，同意后才在浏览器里打开网址。玩家能看到完整的服务器名，问题出现满一秒后，用自己的键盘或鼠标才能同意；AI 的工具和录制都不能替他同意。服务器名前面有 `@`、带反斜杠，或者服务器名在 64 个字母的一行里放不下的网址不打开。玩家拒绝过的网址不再问，拒绝三次以后都不再问。只能打开 `http://`、`https://`、`ftp://` 和 `ts3server://`。
+- `shell_open_url` 先问玩家，同意后才在浏览器里打开网址。玩家能看到完整的服务器名，问题出现满一秒后，用自己的键盘或鼠标才能同意，窗口至少要有 800×600 像素；AI 的工具和录制都不能替他同意。服务器名前面有 `@`、带反斜杠，或者服务器名在 64 个字母的一行里放不下的网址不打开。玩家拒绝过的网址不再问，拒绝三次以后都不再问。只能打开 `http://`、`https://`、`ftp://` 和 `ts3server://`。
 - `make_screenshot` 写进存档旁边的 `screenshots` 文件夹，文件名取第二个参数。JPG 改存为 PNG。
 - `send_message_to_url` 这一类操作不发送任何内容，脚本收到的是请求失败的回答：`s0` 是 `ERROR`，或执行脚本为失败指定的那一个。`play_bink_file` 不放影片。
 - `execute_server_console_command` 执行改变服务器上游戏的命令。管理员、请玩家离开和关闭服务器的命令只由开服的人使用。

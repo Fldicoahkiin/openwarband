@@ -123,7 +123,7 @@ impl Window {
             Self::Save(own) => own.data(module),
             Self::Options => Data::new(),
             Self::Question => question::data_of(module),
-            Self::Address(own) => own.data(module.clock),
+            Self::Address(own) => own.data(module.clock, module.window()),
         }
     }
 
@@ -289,7 +289,7 @@ impl Module {
         let window = match self.machine.question() {
             Some(_) => Some(Window::Question),
             // With the letters of a module, he could not know what he reads.
-            None if shelf.own_font().is_none() => None,
+            None if shelf.own_font().is_none() || !address::can_be_read(self.window()) => None,
             None => self.wishes.next().map(address::Question::new).map(Window::Address),
         };
         window.into_iter().for_each(|window| self.open_window(window, false));

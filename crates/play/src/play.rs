@@ -93,7 +93,8 @@ impl Play {
     pub fn recording(&self) -> Option<Recording> {
         let mut recording = self.recording.clone()?;
         if !self.full {
-            recording.events.extend(self.input.waiting_for(self.clock.steps() + 1));
+            let waiting = self.input.waiting_for(self.clock.steps() + 1);
+            recording.events.extend(waiting.map(Event::kept));
         }
         Some(recording)
     }
@@ -121,7 +122,7 @@ impl Play {
             let events: Vec<Event> = self.input.take(number);
             self.plugins.step(number, &merged(&events));
             if let Some(recording) = self.recording.as_mut().filter(|_| !self.full) {
-                recording.events.extend(events);
+                recording.events.extend(events.into_iter().map(Event::kept));
                 recording.results.push(self.plugins.world_mut().result());
             }
         }

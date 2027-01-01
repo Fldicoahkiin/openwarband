@@ -648,6 +648,22 @@ fn a_run_with_changed_settings_plays_again_bit_for_bit() {
     run(&mut second, 130, 1);
     assert_eq!(second.recording().unwrap().results, first.recording().unwrap().results);
 
+    // What the player has done himself is the same input when it is played again.
+    let mut played = start(&folder, None);
+    for (name, from) in [("w", 0), ("a", 6), ("space", 12)] {
+        let now = played.clock().now();
+        played.input.of_player().press(key(name), now);
+        run(&mut played, from + 3, 1);
+        let now = played.clock().now();
+        played.input.of_player().release(key(name), now);
+        run(&mut played, from + 6, 1);
+    }
+    let first = Recording::parse(&played.recording().unwrap().text()).unwrap();
+    let mut again = start(&folder, Some(first.settings.clone()));
+    again.replay(&first);
+    run(&mut again, 18, 1);
+    assert_eq!(again.recording().unwrap().events, first.events);
+
     // One key a step later: the runs part exactly there.
     let mut third = start(&folder, Some(kept.settings.clone()));
     let mut other = kept.clone();
