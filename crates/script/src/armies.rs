@@ -320,7 +320,8 @@ impl Machine {
         let theirs = if enemy > OWN { self.waiting(enemy) } else { vec![] };
         let parties = if defends { [own, theirs] } else { [theirs, own] };
         let [least, most] = self.rules.battle;
-        let field = least + (most - least).max(0) * self.options.battle_size.clamp(0, 1000) / 1000;
+        let field =
+            least + (most - least).max(0) * self.options.battle_size.clamp(0, 10_000) / 1000;
         let count = |army: &[Waiting]| army.iter().map(|own| own.all).sum::<i64>();
         let counts = [count(&parties[0]), count(&parties[1])];
         let all = counts[0] + counts[1];

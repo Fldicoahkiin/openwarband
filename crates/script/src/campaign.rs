@@ -619,6 +619,8 @@ pub struct Data {
     pub modifiers: Vec<[f64; 2]>,
     /// Titles of the pages about other things.
     pub pages: Vec<String>,
+    /// What `module_config.ini` says, by sections and names.
+    pub sections: BTreeMap<[String; 2], String>,
     /// The same as in `settings` for `game_variables.txt`.
     pub game_variables: BTreeMap<String, String>,
 }
@@ -910,6 +912,14 @@ impl Campaign {
                 let mut both = settings("module_config.ini");
                 both.extend(settings("module.ini"));
                 both
+            },
+            sections: {
+                let config = folder.read("module_config.ini").map(|bytes| Settings::read(&bytes));
+                let lines = config.iter().flat_map(Settings::in_sections);
+                let owned = |text: &openwarband_module::Text| text.show().into_owned();
+                lines
+                    .map(|[section, name, value]| ([&section, &name].map(owned), owned(&value)))
+                    .collect()
             },
             scene_flags: (rows("scenes.txt", "scenes")?.iter().map(|row| whole(row, "flags")))
                 .collect(),

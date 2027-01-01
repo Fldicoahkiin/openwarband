@@ -6,8 +6,11 @@ use openwarband_words::say;
 /// What the original gives for a division by 0, whatever is divided.
 const DIVIDED_BY_NOTHING: i64 = 40_000_000;
 
-/// The version of WSE2 whose operations there are: `store_wse_version` asks for its parts.
-const WSE: [i64; 3] = [1, 1, 5];
+/// What `store_wse_version` gives for its parts: the version of WSE whose operations there are, and that of WSE2.
+const WSE: [i64; 2] = [5, 1159];
+
+/// Values that a script can return.
+const MOST_RETURNED: usize = 16;
 
 fn divided(a: i64, b: i64) -> i64 {
     if b == 0 { DIVIDED_BY_NOTHING } else { a.wrapping_div(b) }
@@ -68,6 +71,11 @@ fn shl(a: i64, by: i64) -> i64 {
     moved(a, by, i64::checked_shl, 0)
 }
 
+/// The same for the operations that WSE has added. Only the last six bits say by how many, so 64 moves nothing.
+fn turned(a: i64, by: i64, to: fn(i64, i64) -> i64) -> i64 {
+    to(a, by & 63)
+}
+
 /// A register for whole numbers by its own number.
 fn register(m: &mut Machine, number: i64) -> Option<&mut i64> {
     let at = usize::try_from(number).ok().filter(|at| *at < m.state.registers.len());
@@ -108,12 +116,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("val_abs", |m, v| change(m, v, |a, _| a.wrapping_abs())),
     ("val_or", |m, v| change(m, v, |a, b| a | b)),
     ("val_and", |m, v| change(m, v, |a, b| a & b)),
-    ("val_shr", |m, v| change(m, v, shr)),
-    ("store_shr", |m, v| store(m, v, shr)),
-    ("val_lshr", |m, v| change(m, v, lshr)),
-    ("store_lshr", |m, v| store(m, v, lshr)),
-    ("val_shl", |m, v| change(m, v, shl)),
-    ("store_shl", |m, v| store(m, v, shl)),
+    ("val_shr", |m, v| change(m, v, |a, b| turned(a, b, shr))),
+    ("store_shr", |m, v| store(m, v, |a, b| turned(a, b, shr))),
+    ("val_lshr", |m, v| change(m, v, |a, b| turned(a, b, lshr))),
+    ("store_lshr", |m, v| store(m, v, |a, b| turned(a, b, lshr))),
+    ("val_shl", |m, v| change(m, v, |a, b| turned(a, b, shl))),
+    ("store_shl", |m, v| store(m, v, |a, b| turned(a, b, shl))),
     ("val_xor", |m, v| change(m, v, |a, b| a ^ b)),
     ("store_xor", |m, v| store(m, v, |a, b| a ^ b)),
     ("val_not", |m, v| change(m, v, |a, _| !a)),
@@ -135,24 +143,24 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("shuffle_range", |m, v| {
-        let (first, end) = (m.get(v, 0), m.get(v, 1));
         // The last one is not among them.
-        for at in first..end.min(m.state.registers.len() as i64) {
-            let other = m.state.random_between(first, end);
-            let (Ok(at), Ok(other)) = (usize::try_from(at), usize::try_from(other)) else { break };
-            if other < m.state.registers.len() {
-                m.state.registers.swap(at, other);
-            }
+        let (first, last) = (m.get(v, 0), m.get(v, 1).saturating_sub(1));
+        if last < first || [first, last].into_iter().any(|number| register(m, number).is_none()) {
+            return true;
+        }
+        for at in first..=last {
+            let other = m.state.random_between(first, last + 1);
+            m.state.registers.swap(at as usize, other as usize);
         }
         true
     }),
     ("store_wse_version", |m, v| {
         let part = usize::try_from(m.get(v, 1)).ok().and_then(|part| WSE.get(part));
-        m.put(v, 0, part.copied().unwrap_or(-1));
+        m.put(v, 0, part.copied().unwrap_or(0));
         true
     }),
     ("return_values", |m, v| {
-        m.state.returned = (0..v.count).map(|at| m.get(v, at)).collect();
+        m.state.returned = (0..v.count.min(MOST_RETURNED)).map(|at| m.get(v, at)).collect();
         true
     }),
     ("store_num_return_values", |m, v| {
@@ -160,7 +168,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("store_return_value", |m, v| {
-        let number = if v.count > 1 { m.get(v, 1) } else { 1 };
+        let number = m.get(v, 1);
         let at = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
         match at.and_then(|at| m.state.returned.get(at).copied()) {
             Some(value) => m.put(v, 0, value),
@@ -178,6 +186,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("store_and", |m, v| store(m, v, |a, b| a & b)),
     ("store_mod", |m, v| {
         let (a, b) = (m.get(v, 1), m.get(v, 2));
+        if b == 0 {
+            m.wrong(say!("nothing is left over from a division by 0", "不能除以 0，没有余数"));
+        }
         remainder(m, v, a, b)
     }),
     ("store_add", |m, v| store(m, v, i64::wrapping_add)),

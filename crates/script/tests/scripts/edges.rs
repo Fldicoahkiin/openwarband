@@ -1,0 +1,837 @@
+//! What operations do at the edge of what they take: numbers of things that are not there, numbers beyond a limit, empty
+//! texts, and a register that is read and written at once.
+//!
+//! A row names the operation, a script with a `;` between its lines, and what comes of it, by the rules of WSE2
+//! 1.1.5.9. The values that are named have to be these afterwards, such as `$a=5`, `reg3=5` or `s0=two_words`.
+//! `fails` stands for a script that does not get to its end, and `says` for one that writes down what is wrong with
+//! it. Without these words neither may happen.
+
+use crate::support::{Module, Ready};
+use openwarband_script::Machine;
+
+type Row = (&'static str, &'static str, &'static str);
+
+/// What is different from the row, or nothing.
+fn wrong(
+    row: &Row,
+    machine: &Machine,
+    holds: bool,
+    global: impl Fn(&str) -> i64,
+) -> Option<String> {
+    let (name, script, wanted) = row;
+    let mut wrong = vec![];
+    let said: Vec<_> =
+        machine.mistakes().map(|own| format!("{}: {}", own.operation, own.why.en)).collect();
+    let words: Vec<_> = wanted.split(' ').filter(|word| !word.is_empty()).collect();
+    if let Some(stopped) = machine.stopped() {
+        wrong.push(format!("stopped: {}", stopped.why.en));
+    }
+    if holds == words.contains(&"fails") {
+        wrong.push(format!("holds: {holds}"));
+    }
+    if said.is_empty() == words.contains(&"says") {
+        wrong.push(format!("says: {said:?}"));
+    }
+    if machine.missing().count() > 0 {
+        wrong.push(format!("missing: {:?}", machine.missing().next()));
+    }
+    for word in words.iter().filter(|word| !["fails", "says"].contains(word)) {
+        let (place, value) = word.split_once('=').unwrap_or_else(|| panic!("{word}"));
+        let found = if place.starts_with('$') {
+            global(place).to_string()
+        } else if let Some(register) = place.strip_prefix("reg") {
+            machine.state.registers[register.parse::<usize>().unwrap()].to_string()
+        } else {
+            let register: usize = place.strip_prefix('s').unwrap().parse().unwrap();
+            machine.state.strings[register].replace([' ', '\n'], "_")
+        };
+        if found != value {
+            wrong.push(format!("{place} is {found:?} and not {value:?}"));
+        }
+    }
+    (!wrong.is_empty()).then(|| format!("{name} | {script}\n    {}", wrong.join("; ")))
+}
+
+fn check(rows: &[Row], mut run: impl FnMut(&Row) -> Option<String>) {
+    let wrong: Vec<_> = rows.iter().filter_map(&mut run).collect();
+    assert!(wrong.is_empty(), "{} of {} rows:\n{}", wrong.len(), rows.len(), wrong.join("\n"));
+}
+
+/// The lines of a script. A `;` within a text stays.
+fn lines(script: &str) -> String {
+    let mut is_text = false;
+    let line = |letter: char| {
+        is_text ^= letter == '"';
+        if letter == ';' && !is_text { '\n' } else { letter }
+    };
+    script.chars().map(line).collect()
+}
+
+/// Numbers, registers and texts. They need no module.
+const PLAIN: &[Row] = &[
+    ("is_vanilla_warband", "race_completed_by_player", "fails"),
+    ("val_shr", "assign $a -9;val_shr $a 64;assign $b -9;val_shr $b -1", "$a=-9 $b=-1"),
+    (
+        "store_shr",
+        "store_shr $a -9 64;store_shr $b -9 65;assign $c 2;store_shr $c 40 $c",
+        "$a=-9 $b=-5 $c=10",
+    ),
+    ("val_lshr", "assign $a -1;val_lshr $a 63;assign $b -5;val_lshr $b 64", "$a=1 $b=-5"),
+    ("store_lshr", "store_lshr $a -1 1;store_lshr $b -1 -1", "$a=9223372036854775807 $b=1"),
+    (
+        "val_shl",
+        "assign $a 3;val_shl $a 64;assign $b 1;val_shl $b 63",
+        "$a=3 $b=-9223372036854775808",
+    ),
+    ("store_shl", "store_shl $a 3 65;store_shl $b 1 -1", "$a=6 $b=-9223372036854775808"),
+    ("val_xor", "assign $a -1;val_xor $a $a", "$a=0"),
+    ("store_xor", "store_xor $a -1 1", "$a=-2"),
+    ("val_not", "val_not $a", "$a=-1"),
+    ("store_not", "assign $a 5;store_not $a $a", "$a=-6"),
+    ("register_get", "assign $a 7;register_get $a 128;register_get $a -1", "$a=7 says"),
+    ("register_get", "assign reg5 5;assign reg6 9;assign reg5 6;register_get reg5 reg5", "reg5=9"),
+    ("register_set", "register_set 128 1;register_set 127 8", "reg127=8 says"),
+    (
+        "store_wse_version",
+        "store_wse_version $a 0;store_wse_version $b 1;store_wse_version $c 2;store_wse_version $d -1",
+        "$a=5 $b=1159 $c=0 $d=0",
+    ),
+    (
+        "return_values",
+        "return_values 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18;store_num_return_values $a;return_values;store_num_return_values $b",
+        "$a=16 $b=0",
+    ),
+    ("store_num_return_values", "store_num_return_values $a", "$a=0"),
+    (
+        "store_return_value",
+        "assign $a 7;return_values 4 5;store_return_value $a 3;store_return_value $b 2",
+        "$a=7 $b=5 says",
+    ),
+    ("store_return_value", "assign $a 7;return_values 4 5;store_return_value $a", "$a=7 says"),
+    ("store_current_trigger", "assign $a 7;store_current_trigger $a", "$a=0"),
+    (
+        "mtsrand",
+        "mtsrand 5489;mtrand $a 0 1000000;mtsrand 4294972785;mtrand $b 0 1000000;val_sub $b $a",
+        "$b=0",
+    ),
+    ("mtrand", "mtrand $a 5 6;mtrand $b 5 5;mtrand $c 5 -5", "$a=5 $b=5 $c=5"),
+    ("get_time", "assign $a 7;get_time $a", "$a=0"),
+    ("order_flag_is_active", "order_flag_is_active", "fails"),
+    ("sleep_ms", "sleep_ms -5", ""),
+    ("timer_reset", "timer_reset 128;timer_reset 127 1", "says"),
+    (
+        "timer_get_elapsed_time",
+        "assign $a 7;timer_get_elapsed_time $a -1;timer_get_elapsed_time $b 3",
+        "$a=7 $b=0 says",
+    ),
+    (
+        "set_random_seed",
+        "set_random_seed 4294967301;store_random $a 1000000;set_random_seed 5;store_random $b 1000000;val_sub $b $a",
+        "$b=0",
+    ),
+    ("store_application_time", "assign $a 7;store_application_time $a", "$a=0"),
+    ("profiler_start", "profiler_start;profiler_is_recording", ""),
+    ("profiler_stop", "profiler_start;profiler_stop;profiler_is_recording", "fails"),
+    ("profiler_is_recording", "profiler_is_recording", "fails"),
+    ("profiler_mark", "profiler_mark s128", "says"),
+    ("send_message_to_url_advanced", "send_message_to_url_advanced s128 \"me\"", "says"),
+    (
+        "send_post_message_to_url_advanced",
+        "send_post_message_to_url_advanced \"a\" \"b\" str_9",
+        "says",
+    ),
+    ("process_advanced_url_messages", "process_advanced_url_messages", ""),
+    ("is_party_skill", "is_party_skill -1;is_party_skill 42", ""),
+    (
+        "shuffle_range",
+        "assign reg0 4294967297;shuffle_range 0 1;shuffle_range 5 5;shuffle_range 120 129",
+        "reg0=4294967297 says",
+    ),
+    (
+        "store_mod",
+        "assign $b 7;store_mod $a 7 -4;store_mod $c -7 4;store_mod $b 5 0",
+        "$a=3 $b=7 $c=-3 says",
+    ),
+    // Keys.
+    (
+        "game_key_get_key",
+        "assign $a 7;game_key_get_key $a 95;game_key_get_key $a 0 2;game_key_get_key $a 0 0 3;game_key_get_key $b 0;game_key_get_key $c 94;game_key_get_key $d 0 0 2",
+        "$a=7 $b=17 $c=0 $d=0",
+    ),
+    ("key_released", "key_released -1;key_released 256;key_released 5", "fails"),
+    ("key_released", "key_released -1;key_released 256", ""),
+    ("game_key_released", "game_key_released -1;game_key_released 95", ""),
+    ("game_key_released", "game_key_released 94", "fails"),
+    ("key_is_down", "key_is_down 256;key_clicked -1;game_key_is_down 95;game_key_clicked -1", ""),
+    (
+        "game_key_get_mapped_key_name",
+        "str_store_string s0 \"old\";game_key_get_mapped_key_name s0 95;game_key_get_mapped_key_name s0 0 2;game_key_get_mapped_key_name s1 0",
+        "s0=old s1=W",
+    ),
+    ("game_key_set_disabled", "game_key_set_disabled 95 1;game_key_is_disabled 95", "fails"),
+    (
+        "game_key_is_disabled",
+        "game_key_set_disabled 51 1;game_key_is_disabled 51;game_key_set_disabled 51 0;game_key_is_disabled 51",
+        "fails",
+    ),
+    // Options.
+    ("options_get_verbose_casualties", "assign $a 7;options_get_verbose_casualties $a", "$a=0"),
+    (
+        "options_set_verbose_casualties",
+        "options_set_verbose_casualties -3;options_get_verbose_casualties $a",
+        "$a=1",
+    ),
+    ("options_get_cheat_mode", "assign $a 7;options_get_cheat_mode $a", "$a=0"),
+    ("options_set_cheat_mode", "options_set_cheat_mode 256;options_get_cheat_mode $a", "$a=1"),
+    ("options_get_realistic_headshots", "assign $a 7;options_get_realistic_headshots $a", "$a=0"),
+    (
+        "options_set_realistic_headshots",
+        "options_set_realistic_headshots -1;options_get_realistic_headshots $a",
+        "$a=1",
+    ),
+    (
+        "options_set_damage_to_player",
+        "options_set_damage_to_player 0;options_set_damage_to_player 3;options_set_damage_to_player 101 1;options_get_damage_to_player $a 1;options_set_damage_to_player 74 1;options_get_damage_to_player $b",
+        "$a=25 $b=1",
+    ),
+    (
+        "options_set_damage_to_friends",
+        "options_set_damage_to_friends 1;options_get_damage_to_friends $a 1;options_set_damage_to_friends -1;options_set_damage_to_friends 49 1;options_get_damage_to_friends $b",
+        "$a=50 $b=0",
+    ),
+    (
+        "options_set_battle_size",
+        "options_set_battle_size 10000;options_set_battle_size 10001;options_set_battle_size -1;options_get_battle_size $a",
+        "$a=10000",
+    ),
+    // Places.
+    (
+        "position_get_vector_to_position",
+        "assign $a 7;position_get_vector_to_position $a pos1 pos2 pos128;position_get_vector_to_position $a 128 pos1 pos2",
+        "$a=7 says",
+    ),
+    (
+        "position_get_vector_to_position",
+        "position_set_x pos1 100;position_set_y pos2 101;position_get_vector_to_position $a pos1 pos1 pos2;position_get_x $b pos1",
+        "$a=142 $b=100",
+    ),
+    ("position_align_to_ground", "position_align_to_ground -1", "says"),
+    (
+        "position_get_length",
+        "assign $a 7;position_get_length $a 128;position_set_x pos1 -300;position_get_length $b pos1",
+        "$a=7 $b=300 says",
+    ),
+    (
+        "get_dot_product_of_positions",
+        "assign $a 7;get_dot_product_of_positions $a pos1 128",
+        "$a=7 says",
+    ),
+    (
+        "get_cross_product_of_positions",
+        "position_set_x pos1 5;get_cross_product_of_positions pos1 pos2 128;position_get_x $a pos1",
+        "$a=5 says",
+    ),
+    (
+        "get_cross_product_of_positions",
+        "position_set_x pos1 100;position_set_y pos2 100;get_cross_product_of_positions pos1 pos1 pos2;position_get_z $a pos1;position_get_x $b pos1",
+        "$a=100 $b=0",
+    ),
+    // Numbers with digits behind the point.
+    ("fld", "fld 0 5;fld 128 7;fst $a 0", "$a=5 says"),
+    (
+        "fld_str",
+        "fld 0 700;fld_str 0 s128;fst $a 0;fld_str 0 \"x1\";fst $b 0;fld_str 0 \" -1.5e1m\";fst $c 0",
+        "$a=700 $b=0 $c=-1500 says",
+    ),
+    (
+        "fld_pos_x",
+        "position_set_x pos1 250;fld_pos_x 0 pos1;fld_pos_x -1 pos1;fst $a 0",
+        "$a=250 says",
+    ),
+    (
+        "fld_pos_y",
+        "position_set_y pos1 250;fld_pos_y 0 pos1;fld_pos_y -1 pos1;fst $a 0",
+        "$a=250 says",
+    ),
+    (
+        "fld_pos_z",
+        "position_set_z pos1 250;fld_pos_z 0 pos1;fld_pos_z 128 pos1;fst $a 0",
+        "$a=250 says",
+    ),
+    (
+        "fst",
+        "assign $a 7;fst $a 128;set_fixed_point_multiplier 2;fld 0 3;fld 1 -3;set_fixed_point_multiplier 1;fst $b 0;fst $c 1",
+        "$a=7 $b=1 $c=-2 says",
+    ),
+    ("fcpy", "fld 0 5;fcpy 0 128;fst $a 0", "$a=5 says"),
+    ("feq", "feq 0 128;feq -1 0", "says"),
+    (
+        "feq",
+        "fld_str 0 \"1\";fld_str 1 \"1.0000001\";feq 0 1;fld_str 0 \"4\";fld_str 1 \"4.0000005\";neg|feq 0 1",
+        "",
+    ),
+    ("feq", "fld 1 -100;fsqrt 0 1;feq 0 0", "fails"),
+    ("fgt", "fgt 128 0", "says"),
+    ("fgt", "fgt 0 0", "fails"),
+    ("flt", "flt 0 128", "says"),
+    ("flt", "fld 1 -100;fsqrt 0 1;flt 0 1", "fails"),
+    ("fge", "fge 0 128;fge 0 0", "says"),
+    ("fge", "fld 1 -100;fsqrt 0 1;fge 0 1", "fails"),
+    ("fle", "fle 128 0;fld_str 0 \"1.0000001\";fld_str 1 \"1\";fle 0 1", "says"),
+    ("fsub", "fld 0 5;fsub 0 0 128;fst $a 0;fsub 0 0 0;fst $b 0", "$a=5 $b=0 says"),
+    ("fmul", "fld 0 300;fmul 0 128 0;fmul 0 0 0;fst $a 0", "$a=900 says"),
+    ("fdiv", "fld 0 300;fdiv 0 0 1;fst $a 0", "$a=300 says"),
+    ("fmin", "fld 0 300;fld 1 200;fmin 128 0 1;fmin 0 0 1;fst $a 0", "$a=200 says"),
+    ("fmax", "fld 0 300;fld 1 200;fmax 1 0 128;fmax 1 0 1;fst $a 1", "$a=300 says"),
+    (
+        "fclamp",
+        "fld 0 900;fld 1 200;fld 2 100;fclamp 3 0 1 2;fst $a 3;fclamp 3 0 1 128;fst $b 3",
+        "$a=200 $b=200 says",
+    ),
+    ("fsqrt", "fld 0 900;fsqrt 0 0;fst $a 0;fsqrt 0 -1;fst $b 0", "$a=300 $b=300 says"),
+    ("fabs", "fld 0 -900;fabs 0 0;fabs 0 128;fst $a 0", "$a=900 says"),
+    ("fceil", "fld 0 -150;fceil 1 0;fst $a 1;fceil 1 128;fst $b 1", "$a=-100 $b=-100 says"),
+    ("ffloor", "fld 0 -150;ffloor 1 0;fst $a 1;ffloor 128 0", "$a=-200 says"),
+    ("fexp", "fexp 0 0;fst $a 0;fexp 0 128;fst $b 0", "$a=100 $b=100 says"),
+    ("fpow", "fld 0 200;fpow 0 0 0;fst $a 0;fpow 0 0 128;fst $b 0", "$a=400 $b=400 says"),
+    ("fln", "fld 0 100;fln 1 0;fst $a 1;fln 0 128;fst $b 0", "$a=0 $b=100 says"),
+    (
+        "flog",
+        "fld 0 800;flog 1 0 2;fst $a 1;flog 1 0 1;flog 1 128;fst $b 1;fld 0 10000;flog 1 0;fst $c 1",
+        "$a=300 $b=300 $c=200 says",
+    ),
+    (
+        "fmod",
+        "fld 0 -700;fld 1 400;fmod 2 0 1;fst $a 2;fmod 2 0 3;fst $b 2",
+        "$a=-300 $b=-300 says",
+    ),
+    ("fsin", "fsin 0 0;fst $a 0;fsin 0 128", "$a=0 says"),
+    ("fcos", "fcos 1 0;fst $a 1;fcos 1 -1;fst $b 1", "$a=100 $b=100 says"),
+    ("ftan", "ftan 0 0;fst $a 0;ftan 0 128", "$a=0 says"),
+    ("fsinh", "fsinh 0 0;fst $a 0;fsinh 0 128", "$a=0 says"),
+    ("fcosh", "fcosh 1 0;fst $a 1;fcosh 1 128;fst $b 1", "$a=100 $b=100 says"),
+    ("ftanh", "fld 0 100000;ftanh 1 0;fst $a 1;ftanh 128 0", "$a=100 says"),
+    ("fasin", "fld 0 200;fasin 1 0;neg|feq 1 1;fasin 1 128", "says"),
+    ("facos", "fld 0 100;facos 1 0;fst $a 1;facos 1 128", "$a=0 says"),
+    ("fatan", "fatan 1 0;fst $a 1;fatan 1 128", "$a=0 says"),
+    ("fatan2", "fld 0 -100;fatan2 2 1 0;fst $a 2;fatan2 2 1 128;fst $b 2", "$a=314 $b=314 says"),
+    ("feval", "feval s128", "says"),
+    (
+        "feval",
+        "assign reg0 5;feval \"fp1=2*{reg0},fp1=fp1+pos1x\";fst $a 1;feval \"fp1=)\";fst $b 1",
+        "$a=1000 $b=1000 says",
+    ),
+    ("fadd", "fld 0 300;fadd 0 0 0;fst $a 0;fadd 0 0 128;fst $b 0", "$a=600 $b=600 says"),
+    // Texts.
+    ("str_equals", "str_equals \"a\" s128", "says"),
+    ("str_equals", "str_equals \"Ärger\" \"ärger\" 1", "fails"),
+    (
+        "str_equals",
+        "str_store_string s1 \"{s2}x\";str_store_string s2 \"y\";str_equals \"{s2}X\" \"yx\" 1",
+        "",
+    ),
+    ("str_contains", "str_contains str_7 \"a\";str_contains \"\" \"\"", "says"),
+    ("str_contains", "str_contains \"\" \"a\"", "fails"),
+    ("str_starts_with", "str_starts_with s-1 \"a\";str_starts_with \"ab\" \"\"", "says"),
+    ("str_starts_with", "str_starts_with \"a\" \"ab\"", "fails"),
+    ("str_ends_with", "str_ends_with \"a\" s128;str_ends_with \"ab\" \"B\" 1", "says"),
+    (
+        "str_is_alpha",
+        "str_is_alpha \"\";str_is_alpha \"王\";str_is_alpha \"a1\" 2;str_is_alpha s128",
+        "says",
+    ),
+    ("str_is_alpha", "str_is_alpha \"a1\" 1", "fails"),
+    ("str_is_digit", "str_is_digit \"\";str_is_digit \"1\" -2", "says"),
+    ("str_is_digit", "str_is_digit \"１\"", "fails"),
+    ("str_is_whitespace", "str_is_whitespace \"\";str_is_whitespace \"a\" 1", "says"),
+    ("str_is_whitespace", "str_is_whitespace \"a \"", "fails"),
+    (
+        "str_length",
+        "assign $a 7;str_length $a s128;str_length $b \"\";str_length $c \"王😀\"",
+        "$a=7 $b=0 $c=3 says",
+    ),
+    (
+        "str_index_of",
+        "assign $a 7;str_index_of $a s128 \"a\";str_index_of $b \"😀a\" \"a\";str_index_of $c \"\" \"\";str_index_of $d \"abc\" \"c\" 0 3",
+        "$a=7 $b=2 $c=-1 $d=-1 says",
+    ),
+    (
+        "str_index_of",
+        "str_index_of $a \"abca\" \"a\" 1;str_index_of $b \"abca\" \"a\" 2 1;str_index_of $c \"abca\" \"a\" -1",
+        "$a=3 $b=-1 $c=-1",
+    ),
+    (
+        "str_last_index_of",
+        "assign $d 7;str_last_index_of $a \"aa\" \"a\";str_last_index_of $b \"aba\" \"a\" 0 1;str_last_index_of $c \"aba\" \"a\" 2 2;str_last_index_of $d \"a\" s128",
+        "$a=1 $b=0 $c=2 $d=7 says",
+    ),
+    (
+        "str_get_char",
+        "assign $a 7;str_get_char $a \"ab\" 2;str_get_char $a s128;str_get_char $b \"ab\";str_get_char $c \"😀\" 1",
+        "$a=7 $b=97 $c=56832 says",
+    ),
+    (
+        "str_to_num",
+        "str_to_num $a \"-2.9\";str_to_num $b \"2.999\" 1;str_to_num $c \"1e99\";str_to_num $d \"\"",
+        "$a=-2 $b=299 $c=9223372036854775807 $d=0",
+    ),
+    ("str_to_num", "assign $a 7;str_to_num $a s128", "$a=7 says"),
+    (
+        "str_compare",
+        "assign $a 7;str_compare $a \"a\" s128;str_compare $b \"\" \"\";str_compare $c \"a\" \"ab\";str_compare $d \"Z\" \"a\" 1",
+        "$a=7 $b=0 $c=-1 $d=1 says",
+    ),
+    (
+        "str_split",
+        "str_split $a 127 \"a,b\" \",\";str_split $b 0 \"\" \",\";str_split $c 5 \",a,,b\" \",\" 1 1;str_split $d 7 \"\" \",\" 1",
+        "$a=1 $b=1 $c=1 $d=0 s127=a s5=a",
+    ),
+    (
+        "str_split",
+        "assign $a 7;str_split $a 128 \"a\" \",\";str_split $a 0 s128 \",\";str_split $a 0 \"ab\" \"\"",
+        "$a=7 says",
+    ),
+    (
+        "str_sort",
+        "str_store_string s0 \"b\";str_store_string s1 \"a\";str_sort 0;str_sort 0 -1;str_sort 128 2",
+        "s0=b s1=a says",
+    ),
+    (
+        "str_sort",
+        "str_store_string s0 \"b\";str_store_string s1 \"C\";str_store_string s2 \"a\";str_sort 0 3;str_store_string s126 \"y\";str_store_string s127 \"x\";str_sort 126 9 0 0",
+        "s0=C s1=a s2=b s126=x s127=y",
+    ),
+    (
+        "str_sort",
+        "str_store_string s0 \"b\";str_store_string s1 \"C\";str_store_string s2 \"a\";str_sort 0 3 1 1",
+        "s0=C s1=b s2=a",
+    ),
+    (
+        "str_store_lower",
+        "str_store_lower s0 \"AÄ\";str_store_lower 128 \"A\";str_store_lower s0 s128",
+        "s0=aÄ says",
+    ),
+    (
+        "str_store_upper",
+        "str_store_string s0 \"aä\";str_store_upper s0 s0;str_store_upper s0 s128",
+        "s0=Aä says",
+    ),
+    (
+        "str_store_trim",
+        "str_store_trim s0 \" a \" 3;str_store_trim s1 \" a \" 1;str_store_trim s0 s128",
+        "s0=_a_ s1=a_ says",
+    ),
+    (
+        "str_store_replace",
+        "str_store_replace s0 \"aAa\" \"a\" \"aa\";str_store_replace s1 \"ab\" \"\" \"x\";str_store_replace s0 \"a\" \"a\" s128",
+        "s0=aaAaa s1=ab says",
+    ),
+    (
+        "str_store_md5",
+        "str_store_md5 s0 \"\";str_store_md5 s1 \"^\";str_store_md5 s0 s128",
+        "s0=d41d8cd98f00b204e9800998ecf8427e s1=68b329da9893e34099c7d8ad5cb9c940 says",
+    ),
+    (
+        "str_store_substring",
+        "str_store_substring s0 \"abc\" 3;str_store_substring s1 \"abc\" 1 1;str_store_string s2 \"old\";str_store_substring s2 \"abc\" 2 2;str_store_substring s2 \"abc\" -1",
+        "s0= s1=b s2=old says",
+    ),
+    (
+        "str_store_reverse",
+        "str_store_reverse s0 \"\";str_store_reverse s1 \"王a\";str_store_reverse s1 s128",
+        "s0= s1=a王 says",
+    ),
+    (
+        "str_store_join",
+        "str_store_string s5 \"a\";str_store_string s127 \"{z}\";str_store_join s0 127 5 \",\";str_store_join s1 5 0;str_store_string s6 \"b\";str_store_join s2 5 2 s128;str_store_join s3 128 1",
+        "s0={z} s1= s2=ab says",
+    ),
+    (
+        "str_store_replace_spaces_with_underscores",
+        "str_store_replace_spaces_with_underscores s0 \" a \";str_store_replace_spaces_with_underscores s0 s128",
+        "s0=_a_ says",
+    ),
+    (
+        "str_store_replace_underscores_with_spaces",
+        "str_store_replace_underscores_with_spaces s0 \"a_b\";str_store_replace_underscores_with_spaces s0 s128",
+        "s0=a_b says",
+    ),
+    (
+        "str_store_multiplayer_profile_name",
+        "str_store_string s0 \"old\";str_store_multiplayer_profile_name s0 5;str_store_multiplayer_profile_name s0 -1",
+        "s0=old",
+    ),
+    (
+        "str_store_skill_name",
+        "str_store_string s0 \"old\";str_store_skill_name s0 42;str_store_skill_name s0 -1",
+        "s0=old",
+    ),
+    (
+        "str_store_skill_desc",
+        "str_store_string s0 \"old\";str_store_skill_desc s0 42;str_store_skill_desc s0 -1",
+        "s0=old",
+    ),
+    (
+        "str_store_float",
+        "fld 0 150;str_store_float s0 0;str_store_float s1 0 -3;str_store_float s2 0 0;str_store_float s0 128",
+        "s0=1.50000 s1=1.50000 s2=2 says",
+    ),
+    (
+        "str_sanitize",
+        "str_store_string s0 \"{z}<a>^\";str_sanitize s0;str_sanitize 128",
+        "s0=za^ says",
+    ),
+    ("str_is_integer", "str_is_integer s128;str_is_integer \" -42 \"", "says"),
+    ("str_is_integer", "str_is_integer \"-\"", "fails"),
+    ("str_is_integer", "str_is_integer \"\"", "fails"),
+    ("str_is_integer", "str_is_integer \"--1\"", "fails"),
+    (
+        "str_regex_match",
+        "str_regex_match s128 \"a\";str_regex_match \"a\" \"(\";str_regex_match \"王\" \"...\"",
+        "says",
+    ),
+    ("str_regex_match", "str_regex_match \"abc\" \"b\"", "fails"),
+    ("str_regex_search", "str_regex_search \"a\" \"[\"", "says"),
+    (
+        "str_regex_search",
+        "str_regex_search \"王a\" \"\\w\";str_regex_search \"a^b\" \"a\\nb\";str_regex_search \"a^b\" \"^b\"",
+        "",
+    ),
+    ("str_regex_search", "str_regex_search \"王\" \"[\\w]\"", "fails"),
+    (
+        "str_regex_get_matches",
+        "str_regex_get_matches 126 \"a1b2c3\" \"[a-z]\\d\";str_regex_get_matches 0 \"a1b2c3\" \"\\d\" 2;str_store_string s5 \"old\";str_regex_get_matches 5 \"a\" \"(\";str_regex_get_matches 128 \"a\" \"a\"",
+        "s126=a1 s127=b2 s0=1 s1=2 s2= s5=old says",
+    ),
+    (
+        "str_store_regex_replace",
+        "str_store_regex_replace s0 \"王ab\" \"(a)(b)\" \"$2$1$&\";str_store_string s1 \"old\";str_store_regex_replace s1 \"a\" \"(\" \"b\";str_store_regex_replace s1 \"a\" \"a\" s128",
+        "s0=王baab s1=old says",
+    ),
+    (
+        "str_decode_url",
+        "str_decode_url s0 \"a%20b+%zz%E7%8E%8B\";str_decode_url s0 s128",
+        "s0=a_b+%zz王 says",
+    ),
+    (
+        "str_store_savegame_md5",
+        "str_store_string s0 \"old\";str_store_savegame_md5 s0 77;str_store_savegame_md5 128 0",
+        "s0= says",
+    ),
+];
+
+#[test]
+fn numbers_registers_and_texts() {
+    check(PLAIN, |row| {
+        let mut ready: Ready = Module::default().script("go", &lines(row.1)).machine();
+        let holds = ready.run("go");
+        wrong(row, &ready.machine, holds, |name| ready.global(name))
+    });
+}
+
+/// Dictionaries, arrays and the stack of Lua. The first dictionary or array of a script has the number 15.
+const DATA: &[Row] = &[
+    (
+        "dict_create",
+        "dict_create $a;array_create $b 0 1;dict_free $a;dict_create $c",
+        "$a=15 $b=14 $c=15",
+    ),
+    ("dict_free", "dict_free 15;dict_create $a;dict_free $a;dict_free $a", "$a=15 says"),
+    (
+        "dict_load_file",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_save $d \"own\";dict_set_int $d \"a\" 2;dict_set_int $d \"b\" 3;dict_load_file $d \"own\" 7;dict_get_int $a $d \"a\";dict_load_file $d \"own\" 1;dict_get_int $b $d \"a\";dict_get_size $c $d;dict_load_file $d \"own\";dict_get_size $e $d",
+        "$a=2 $b=1 $c=2 $e=1",
+    ),
+    (
+        "dict_load_file",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_load_file $d \"none\" 1;dict_get_size $a $d;dict_load_file $d \"none\";dict_get_size $b $d",
+        "$a=1 $b=0",
+    ),
+    (
+        "dict_load_file",
+        "dict_create $d;dict_load_file $d \"\";dict_load_file $d \"../own\";dict_load_file $d s128;dict_load_file 3 \"own\"",
+        "says",
+    ),
+    (
+        "dict_load_dict",
+        "dict_create $d;dict_create $e;dict_set_int $d \"a\" 1;dict_set_int $e \"a\" 2;dict_load_dict $d $e;dict_load_dict $d $e 3;dict_get_int $a $d \"a\";dict_load_dict $d $e 2;dict_get_int $b $d \"a\";dict_load_dict $d $e 1;dict_get_int $c $d \"a\"",
+        "$a=1 $b=1 $c=2",
+    ),
+    (
+        "dict_load_dict",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_load_dict $d 3 1;dict_get_size $a $d",
+        "$a=1 says",
+    ),
+    (
+        "dict_save",
+        "dict_create $d;dict_set_str $d \";x\" \" y \";dict_save $d \"own\" 1;dict_create $e;dict_load_file $e \"own\" 0 1;dict_get_str s0 $e \";x\";dict_save $d \"a:b\"",
+        "s0=y says",
+    ),
+    (
+        "dict_clear",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_clear $d;dict_is_empty $d;dict_clear 3",
+        "says",
+    ),
+    ("dict_is_empty", "dict_is_empty 3", "says"),
+    ("dict_is_empty", "dict_create $d;dict_set_int $d \"a\" 1;dict_is_empty $d", "fails"),
+    (
+        "dict_has_key",
+        "dict_create $d;dict_set_int $d \"\" 1;dict_has_key $d \"\";dict_has_key $d s128",
+        "says",
+    ),
+    ("dict_has_key", "dict_has_key 3 \"a\"", "fails says"),
+    ("dict_has_key", "dict_create $d;dict_set_int $d \"a\" 1;dict_has_key $d \"A\"", "fails"),
+    ("dict_get_size", "assign $a 7;dict_get_size $a 3", "$a=0 says"),
+    (
+        "dict_delete_file",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_save $d \"own\";dict_save $d \"own\" 1;dict_delete_file \"own\";dict_load_file $d \"own\";dict_get_size $a $d;dict_load_file $d \"own\" 0 1;dict_get_size $b $d;dict_delete_file \"own\"",
+        "$a=0 $b=1",
+    ),
+    ("dict_delete_file", "dict_delete_file \"\"", "says"),
+    (
+        "dict_get_str",
+        "dict_create $d;str_store_string s0 \"old\";dict_get_str s1 $d \"a\" s0;dict_get_str s0 $d \"a\" s128;dict_get_str s0 3 \"a\";dict_get_str s0 $d s128",
+        "s0=old s1=old says",
+    ),
+    (
+        "dict_get_str",
+        "dict_create $d;str_store_string s0 \"old\";dict_get_str s0 $d \"a\";dict_get_str 128 $d \"a\"",
+        "s0= says",
+    ),
+    (
+        "dict_get_int",
+        "assign $a 7;dict_get_int $a 3 \"a\" 5;assign $b 7;dict_create $d;dict_get_int $b $d s128;dict_get_int $c $d \"a\" 5",
+        "$a=0 $b=7 $c=5 says",
+    ),
+    (
+        "dict_get_int",
+        "dict_create $d;dict_set_str $d \"a\" \"3000000000\";dict_set_str $d \"b\" \"-3000000000\";dict_set_str $d \"c\" \" -12x\";dict_set_str $d \"e\" \"x\";dict_get_int $a $d \"a\";dict_get_int $b $d \"b\";dict_get_int $c $d \"c\";dict_get_int $e $d \"e\" 4",
+        "$a=2147483647 $b=-2147483648 $c=-12 $e=0",
+    ),
+    (
+        "dict_set_str",
+        "dict_create $d;dict_set_str $d \"a\" \"x\";dict_set_str $d \"a\" s128;dict_set_str 3 \"a\" \"y\";dict_get_str s0 $d \"a\"",
+        "s0=x says",
+    ),
+    (
+        "dict_set_int",
+        "dict_create $d;dict_set_int $d \"a\" 4294967301;dict_get_int $a $d \"a\";dict_set_int $d \"b\" 2147483648;dict_get_str s0 $d \"b\";dict_set_int $d s128 1;dict_get_size $b $d",
+        "$a=5 s0=-2147483648 $b=2 says",
+    ),
+    (
+        "dict_get_key_by_iterator",
+        "dict_create $d;dict_set_int $d \"b\" 1;dict_set_int $d \"B\" 1;dict_get_key_by_iterator s0 $d -5;dict_get_key_by_iterator s1 $d 1;str_store_string s2 \"old\";dict_get_key_by_iterator s2 $d 2;str_store_string s3 \"old\";dict_get_key_by_iterator s3 3 0",
+        "s0=B s1=b s2= s3=old says",
+    ),
+    (
+        "dict_get_pos",
+        "dict_create $d;position_set_x pos1 500;position_set_scale_y pos1 200;dict_set_pos $d \"a\" pos1;dict_get_pos pos2 $d \"a\";position_get_x $a pos2;position_get_scale_y $b pos2;dict_set_str $d \"b\" \"1,2\";dict_get_pos pos2 $d \"b\" pos1;position_get_x $c pos2;dict_get_pos pos2 $d \"c\";position_get_x $e pos2;dict_get_pos pos1 $d \"a\" 128",
+        "$a=500 $b=100 $c=500 $e=0 says",
+    ),
+    (
+        "dict_set_pos",
+        "dict_create $d;position_set_x pos1 -50;dict_set_pos $d \"a\" pos1;dict_get_str s0 $d \"a\";dict_set_pos $d \"b\" 128;dict_get_size $a $d",
+        "s0=-0.500000,0.000000,0.000000,0.000000,1.000000,0.000000,0.000000,0.000000,1.000000 $a=1 says",
+    ),
+    (
+        "dict_load_file_json",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_save_json $d \"own\";dict_set_int $d \"a\" 2;dict_load_file_json $d \"own\" 9;dict_get_int $a $d \"a\";dict_load_file_json $d \"none\";dict_get_size $b $d;dict_load_file_json $d \"\"",
+        "$a=2 $b=0 says",
+    ),
+    ("dict_save_json", "dict_save_json 3 \"own\"", "says"),
+    (
+        "dict_from_url_encoded_json",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_from_url_encoded_json $d \"%7B!%22a%22:true,%22b%22:null,%22c%22:[1],%22d+%22:1.5%7D\" 1;dict_get_size $a $d;dict_get_str s0 $d \"a\";dict_get_str s1 $d \"d \";dict_from_url_encoded_json $d \"[1]\" 1;dict_get_size $b $d;dict_from_url_encoded_json $d s128",
+        "$a=1 $b=1 s0=1 says",
+    ),
+    (
+        "dict_to_url_encoded_json",
+        "dict_create $d;dict_set_int $d \"a b\" 1;dict_to_url_encoded_json s0 $d;dict_create $e;dict_from_url_encoded_json $e s0;dict_get_int $a $e \"a b\";str_store_string s1 \"old\";dict_to_url_encoded_json s1 3",
+        "$a=1 s1=old says",
+    ),
+    (
+        "dict_erase",
+        "dict_create $d;dict_set_int $d \"a\" 1;dict_erase $d \"b\";dict_erase $d \"a\";dict_get_size $a $d;dict_erase 3 \"a\"",
+        "$a=0 says",
+    ),
+    ("dict_delete_file_json", "dict_delete_file_json \"none\";dict_delete_file_json s128", "says"),
+    (
+        "try_for_dict_keys",
+        "dict_create $d;dict_set_int $d \"b\" 1;dict_set_int $d \"a\" 1;str_store_string s0 \"-\";try_for_dict_keys s1 $d;str_store_string s0 \"{s0}{s1}\";try_end;try_for_dict_keys s1 3;val_add $a 1;try_end;try_for_dict_keys 128 $d;val_add $a 1;try_end",
+        "s0=-ab $a=0 says",
+    ),
+    (
+        "array_create",
+        "array_create $a 0 0;array_create $b 0 -1;array_create $c 0 1 0",
+        "$a=15 $b=0 $c=0",
+    ),
+    (
+        "array_create",
+        "assign $a 7;array_create $a 3 1;assign $b 7;array_create $b 0",
+        "$a=0 $b=0 says",
+    ),
+    ("array_free", "dict_create $d;array_free $d;dict_free $d", "says"),
+    (
+        "array_copy",
+        "array_create $a 0 1;array_copy $b $a;array_set_val $b 5 0;array_get_val $c $a 0;array_get_val $d $b 0;assign $e 7;array_copy $e 3",
+        "$b=14 $c=0 $d=5 $e=7 says",
+    ),
+    (
+        "array_save_file",
+        "array_create $a 0 1;array_save_file 3 \"own\";array_save_file $a \"\"",
+        "says",
+    ),
+    (
+        "array_load_file",
+        "array_create $a 0 2;array_set_val $a 4294967297 1;array_save_file $a \"own\";array_load_file $b \"own\";array_get_val $c $b 1;assign $d 7;array_load_file $d \"none\";assign $e 7;array_load_file $e \"\"",
+        "$b=14 $c=1 $d=0 $e=7 says",
+    ),
+    ("array_delete_file", "array_delete_file \"none\";array_delete_file \"a|b\"", "says"),
+    (
+        "array_set_val",
+        "array_create $a 0 2 2;array_set_val $a 4294967301 1 1;array_get_val $b $a 1 1;array_set_val $a 5 2 0;array_set_val $a 5 0;array_set_val $a 5 0 -1;array_get_val $c $a 0 0",
+        "$b=5 $c=0 says",
+    ),
+    (
+        "array_set_val",
+        "array_create $a 1 1;array_set_val $a \"x\" 0;array_set_val $a s128 0;array_get_val s0 $a 0;array_create $b 2 1;array_set_val $b 128 0;array_set_val 3 1 0",
+        "s0=x says",
+    ),
+    (
+        "array_set_val_all",
+        "array_create $a 1 2;array_set_val_all $a \"x\";array_set_val_all $a s128;array_get_val s0 $a 1;array_create $b 0 1;array_set_val_all $b -4294967297;array_get_val $c $b 0;array_set_val_all 3 1",
+        "s0=x $c=-1 says",
+    ),
+    (
+        "array_get_val",
+        "array_create $a 0 1;assign $b 7;array_get_val $b $a 1;array_get_val $b $a;array_get_val $b 3 0;array_create $c 1 1;array_get_val 128 $c 0",
+        "$b=7 says",
+    ),
+    (
+        "array_push",
+        "array_create $a 0 1 2;array_create $b 0 2;array_push $a $b;array_get_dim_size $c $a 0;array_push $a 5;array_create $d 0 3;array_push $a $d;array_get_dim_size $e $a 0",
+        "$c=2 $e=2 says",
+    ),
+    (
+        "array_push",
+        "array_create $a 0 0;array_push $a 4294967296;array_get_val $b $a 0;array_create $c 1 0;array_push $c s128;array_get_dim_size $d $c 0",
+        "$b=0 $d=0 says",
+    ),
+    (
+        "array_pop",
+        "array_create $a 0 0;assign $b 7;array_pop $b $a;array_create $c 1 1;array_pop 128 $c;array_get_dim_size $d $c 0;array_pop $b 3",
+        "$b=7 $d=1 says",
+    ),
+    (
+        "array_pop",
+        "array_create $a 0 2 3;array_pop $b $a;array_get_dim_count $c $b;array_get_dim_size $d $b 0;array_get_dim_size $e $a 0",
+        "$c=1 $d=3 $e=1",
+    ),
+    (
+        "array_resize_dim",
+        "array_create $a 0 2 2;array_set_val_all $a 5;array_resize_dim $a 1 3;array_get_val $b $a 1 2;array_get_val $c $a 1 1;array_resize_dim $a 0 0;array_resize_dim $a 0 -1;array_resize_dim $a 2 1;array_get_dim_size $d $a 0",
+        "$b=0 $c=5 $d=2 says",
+    ),
+    (
+        "array_get_dim_size",
+        "array_create $a 0 2;array_get_dim_size $b $a 1;array_get_dim_size $c $a -1;assign $d 7;array_get_dim_size $d 3 0",
+        "$b=-1 $c=-1 $d=7 says",
+    ),
+    ("array_get_dim_count", "assign $a 7;dict_create $d;array_get_dim_count $a $d", "$a=7 says"),
+    (
+        "array_get_type_id",
+        "assign $a 7;array_get_type_id $a 3;array_create $b 2 1;array_get_type_id $c $b",
+        "$a=7 $c=2 says",
+    ),
+    (
+        "array_sort",
+        "array_create $a 1 3;array_set_val $a \"b\" 0;array_set_val $a \"B\" 1;array_set_val $a \"a\" 2;array_sort $a 0;array_get_val s0 $a 0;array_get_val s1 $a 1;array_sort $a 3;array_get_val s2 $a 0;array_get_val s3 $a 1;array_sort $a 4",
+        "s0=B s1=a s2=B s3=b says",
+    ),
+    (
+        "array_sort",
+        "array_create $a 0 2;array_set_val $a 5 0;array_sort $a 2;array_get_val $b $a 0;array_create $c 2 2;array_sort $c 0;array_create $d 0 2 2;array_sort $d 0;array_sort $d 0 2",
+        "$b=5 says",
+    ),
+    (
+        "array_sort_custom",
+        "array_create $a 0 2;array_set_val $a 5 0;array_sort_custom $a 99;array_sort_custom 3 script_go;array_get_val $b $a 0",
+        "$b=5 says",
+    ),
+    ("array_eq", "array_create $a 0 1;array_eq $a 4294967296 0", ""),
+    ("array_eq", "array_create $a 0 1;array_eq $a 0 1", "fails says"),
+    ("array_eq", "array_create $a 2 1;position_set_scale_x pos1 300;array_eq $a pos1 0", ""),
+    ("array_neq", "array_create $a 0 1;array_neq $a 1 5", "fails says"),
+    ("array_neq", "array_neq 3 1 0", "fails says"),
+    ("array_neq", "array_create $a 1 1;array_neq $a \"x\" 0", ""),
+    ("array_gt", "array_create $a 2 1;array_gt $a pos1 0", "fails says"),
+    ("array_gt", "array_create $a 0 1;array_gt $a 2147483648 0", ""),
+    ("array_ge", "array_create $a 1 1;array_ge $a s128 0", "fails says"),
+    ("array_ge", "array_create $a 1 1;array_ge $a \"\" 0", ""),
+    ("array_lt", "array_lt 3 1 0", "fails says"),
+    ("array_lt", "array_create $a 0 1;array_lt $a 4294967296 0", "fails"),
+    ("array_le", "array_create $a 0 1;array_le $a 1 -1", "fails says"),
+    ("array_le", "array_create $a 0 1;array_le $a 4294967296 0", ""),
+    ("lua_get_top", "lua_push_int 1;lua_get_top $a;lua_set_top 0;lua_get_top $b", "$a=1 $b=0"),
+    (
+        "lua_set_top",
+        "lua_push_int 1;lua_set_top 3;lua_get_top $a;lua_get_type $b 3;lua_set_top -3;lua_get_top $c;lua_set_top -9;lua_get_top $d",
+        "$a=3 $b=0 $c=1 $d=0",
+    ),
+    (
+        "lua_insert",
+        "lua_push_int 1;lua_push_int 2;lua_insert 0;lua_insert 3;lua_insert -2;lua_to_int $a 1",
+        "$a=2 says",
+    ),
+    (
+        "lua_remove",
+        "lua_push_int 1;lua_push_int 2;lua_remove 0;lua_remove -3;lua_remove 1;lua_to_int $a 1",
+        "$a=2 says",
+    ),
+    ("lua_pop", "lua_push_int 1;lua_pop -1;lua_get_top $a;lua_pop 9;lua_get_top $b", "$a=1 $b=0"),
+    (
+        "lua_to_int",
+        "lua_push_str \"-2.9\";lua_to_int $a 1;lua_push_pos pos1;assign $b 7;lua_to_int $b -1;assign $c 7;lua_to_int $c 0;lua_to_int $c 3",
+        "$a=-2 $b=0 $c=7 says",
+    ),
+    (
+        "lua_to_str",
+        "lua_push_int 5;lua_to_str s0 1;lua_push_pos pos1;str_store_string s1 \"old\";lua_to_str s1 2;lua_to_str s1 9;lua_to_str 128 1",
+        "s0=5 s1=old says",
+    ),
+    (
+        "lua_to_pos",
+        "position_set_x pos1 500;lua_push_int 1;lua_to_pos pos1 1;lua_to_pos pos1 2;position_get_x $a pos1;lua_push_pos pos1;lua_to_pos 128 2",
+        "$a=500 says",
+    ),
+    ("lua_push_int", "lua_push_int 4294967297;lua_to_int $a 1", "$a=4294967297"),
+    ("lua_push_str", "lua_push_str s128;lua_get_top $a", "$a=0 says"),
+    ("lua_push_pos", "lua_push_pos 128;lua_get_top $a", "$a=0 says"),
+    (
+        "lua_get_type",
+        "assign $a 7;lua_get_type $a 1;lua_push_str \"\";lua_get_type $b -1",
+        "$a=7 $b=4 says",
+    ),
+    (
+        "lua_call",
+        "lua_push_int 1;lua_call \"f\" 2;lua_call \"f\" -1;lua_call s128 0;lua_get_top $a",
+        "$a=1 says",
+    ),
+    ("lua_triggerCallback", "lua_triggerCallback 5 1", ""),
+    ("lua_test", "lua_test 1", "fails says"),
+    ("lua_test", "lua_push_int 0;lua_test 1", ""),
+    ("lua_test", "lua_set_top 1;lua_test 1", "fails"),
+];
+
+#[test]
+fn dictionaries_arrays_and_the_stack_of_lua() {
+    let folder = std::env::temp_dir().join(format!("openwarband-edges-{}", std::process::id()));
+    check(DATA, |row| {
+        let mut ready: Ready = Module::default().script("go", &lines(row.1)).machine();
+        ready.machine.storage = Some(folder.clone());
+        let holds = ready.run("go");
+        // Each script begins without any files.
+        _ = std::fs::remove_dir_all(&folder);
+        wrong(row, &ready.machine, holds, |name| ready.global(name))
+    });
+}

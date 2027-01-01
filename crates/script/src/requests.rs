@@ -9,8 +9,8 @@ use openwarband_words::say;
 
 const MOST_REQUESTS: usize = 256;
 
-/// Seconds, if a script does not say how long it waits, and at most.
-const PATIENCE: i64 = 30;
+/// Seconds, if a script does not say how long it waits, as in `[Http]` of WSE2, and at most.
+const PATIENCE: i64 = 10;
 const MOST_PATIENCE: i64 = 600;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,8 +82,13 @@ impl Machine {
             |at: usize| if at < v.count { Some(self.get(v, at)).filter(|n| *n >= 0) } else { None };
         let then = [script(first), script(first + 1)];
         let is_whole = or(self, v, first + 2, 0) != 0;
-        let seconds = or(self, v, first + 3, PATIENCE).clamp(1, MOST_PATIENCE);
-        let (url, agent) = (self.text(v, 0), self.text(v, 1));
+        let seconds = match or(self, v, first + 3, 0) {
+            ..=0 => PATIENCE,
+            seconds => seconds.min(MOST_PATIENCE),
+        };
+        let (Some(url), Some(agent)) = (self.known_text(v, 0), self.known_text(v, 1)) else {
+            return true;
+        };
         self.requests.count += 1;
         let number = self.requests.count;
         self.requests.asked.push(Request { number, url, agent, post, seconds, then, is_whole });
@@ -104,8 +109,8 @@ fn encoded(text: &str) -> String {
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("send_message_to_url_advanced", |m, v| m.ask_for(v, None, 2)),
     ("send_post_message_to_url_advanced", |m, v| {
-        let post = m.text(v, 2);
-        m.ask_for(v, Some(post), 3)
+        let post = m.known_text(v, 2);
+        post.is_none_or(|post| m.ask_for(v, Some(post), 3))
     }),
     // Answers come as soon as somebody brings them.
     ("process_advanced_url_messages", |_, _| true),

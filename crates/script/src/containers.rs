@@ -1,9 +1,11 @@
-//! Operations with dictionaries and arrays, by the source of WSE 4.8.5.
+//! Operations with dictionaries and arrays. Numbers in them have 32 bits.
 
 use crate::{
     files::{self, Entries},
     machine::{Does, Given, Machine},
-    objects::{Array, Element, Full, Object, fitting, numbers, places, texts, with_array},
+    objects::{
+        Array, Element, Full, MOST_SIZES, Object, fitting, numbers, places, texts, with_array,
+    },
     state::Position,
     text::MOST_TEXT,
 };
@@ -28,8 +30,18 @@ fn look<T>(m: &mut Machine, v: Given, at: usize, what: impl FnOnce(&Entries) -> 
     found
 }
 
+/// Whether a value names a dictionary. Otherwise that is written down.
+fn is_dictionary(m: &mut Machine, v: Given, at: usize) -> bool {
+    look(m, v, at, |_| ()).is_some()
+}
+
+/// A number as it stands in dictionaries and arrays.
+fn narrow(number: i64) -> i64 {
+    (number as i32).into()
+}
+
 fn write(m: &mut Machine, v: Given, value: String) -> bool {
-    let (number, key) = (m.get(v, 0), m.text(v, 1));
+    let (number, Some(key)) = (m.get(v, 0), m.known_text(v, 1)) else { return true };
     match m.state.objects.write(number, key, value) {
         Ok(true) => true,
         Ok(false) => {
@@ -55,7 +67,7 @@ fn load(m: &mut Machine, v: Given, mode: i64, found: Option<Entries>) -> bool {
             entries.clear();
         }
         for (key, value) in found.unwrap_or_default() {
-            if mode != 2 || !entries.contains_key(&key) {
+            if matches!(mode, 0 | 1) || !entries.contains_key(&key) {
                 entries.insert(key, value);
             }
         }
@@ -73,12 +85,18 @@ fn load(m: &mut Machine, v: Given, mode: i64, found: Option<Entries>) -> bool {
 
 /// Reads a file, if there is one, and adds it to a dictionary.
 fn load_file(m: &mut Machine, v: Given, ending: &str, read: fn(&[u8]) -> Option<Entries>) -> bool {
+    if !is_dictionary(m, v, 0) {
+        return true;
+    }
     let Some(path) = m.file(v, 1, ending) else { return true };
     let found = m.read_file(&path).and_then(|bytes| read(&bytes));
     load(m, v, m.get(v, 2), found)
 }
 
 fn save_file(m: &mut Machine, v: Given, ending: &str, bytes: fn(&Entries) -> Vec<u8>) -> bool {
+    if !is_dictionary(m, v, 0) {
+        return true;
+    }
     let Some(path) = m.file(v, 1, ending) else { return true };
     if !claim_like(m, m.get(v, 0)) {
         return false;
@@ -127,6 +145,7 @@ fn leading_whole(text: &str) -> i64 {
 /// Goes from key to key, in the order of the alphabet. Entries that come or go meanwhile are heeded.
 pub(crate) fn next_key(m: &mut Machine, v: Given, last: Option<i64>) -> Option<i64> {
     let depth = m.loops.len();
+    m.known_register(v, 0)?;
     // Loops that were left before their end have their keys here still.
     while m.keys_before.last().is_some_and(|(at, _)| *at > depth || last.is_none() && *at == depth)
     {
@@ -187,10 +206,10 @@ fn ordering(m: &mut Machine, v: Given) -> Option<Ordering> {
     let (number, indices) = (m.get(v, 0), indices(m, v, 2));
     let ordering = match m.state.objects.get(number) {
         Some(Object::Numbers(array)) => {
-            element(array, &indices).map(|element| element.cmp(&m.get(v, 1)))
+            element(array, &indices).map(|element| element.cmp(&narrow(m.get(v, 1))))
         }
         Some(Object::Texts(_)) => {
-            let text = m.text(v, 1);
+            let text = m.known_text(v, 1)?;
             let Some(Object::Texts(array)) = m.state.objects.get(number) else { return None };
             array.place(&indices).map(|place| array.elements[place].cmp(&text))
         }
@@ -221,7 +240,8 @@ fn same(m: &mut Machine, v: Given) -> Option<bool> {
     if found.is_none() {
         m.wrong(outside(number, &indices));
     }
-    Some(Position::of_nine(found?.nine()) == Position::of_nine(m.position(v, 1).nine()))
+    let [other] = m.known_positions(v, [1])?;
+    Some(Position::of_nine(found?.nine()) == Position::of_nine(other.nine()))
 }
 
 /// Where the elements stand that are sorted: for each index of the first dimension, the one with these
@@ -234,7 +254,8 @@ fn column(m: &mut Machine, v: Given) -> Option<Vec<usize>> {
     let (count, stride, first) = with_array!(object, array => {
         (array.sizes[0], array.stride(), array.place(&whole))
     }, _ => return None);
-    if count == 0 {
+    // There is nothing to sort.
+    if count < 2 {
         return None;
     }
     let Some(first) = first else {
@@ -389,16 +410,28 @@ fn create(m: &mut Machine, v: Given) -> bool {
         2 => Array::new(sizes).map(Object::Places),
         _ => None,
     });
-    match array {
-        Some(array) => m.keep(v, array),
-        None => {
-            let sizes = shown(&sizes);
-            m.wrong(say!(
-                "there can be no array of kind {kind} with the sizes {sizes}",
-                "建不了种类 {kind}、大小 {sizes} 的数组"
-            ));
-            true
-        }
+    if let Some(array) = array {
+        return m.keep(v, array);
+    }
+    // Sizes that are too small are not told.
+    if each.is_none() || !(1..=MOST_SIZES).contains(&sizes.len()) {
+        let sizes = shown(&sizes);
+        m.wrong(say!(
+            "there can be no array of kind {kind} with the sizes {sizes}",
+            "建不了种类 {kind}、大小 {sizes} 的数组"
+        ));
+    }
+    m.put(v, 0, 0);
+    true
+}
+
+/// Whether a value names a register for an element of this kind, if there are registers for it. Otherwise that is
+/// written down.
+fn takes(m: &mut Machine, v: Given, at: usize, kind: i64) -> bool {
+    match kind {
+        0 => true,
+        1 => m.known_register(v, at).is_some(),
+        _ => m.known_positions(v, [at]).is_some(),
     }
 }
 
@@ -430,6 +463,9 @@ fn pop(m: &mut Machine, v: Given) -> bool {
             _ => true,
         };
     }
+    if !takes(m, v, 0, kind) {
+        return true;
+    }
     match kind {
         0 => {
             let value = m.state.objects.pop(number, numbers).unwrap_or(0);
@@ -453,12 +489,15 @@ fn push(m: &mut Machine, v: Given) -> bool {
     let sizes = m.state.objects.get(number).map_or(vec![], |object| object.sizes().to_vec());
     if sizes.len() == 1 {
         let pushed = match kind {
-            0 => m.state.objects.push(number, numbers, m.get(v, 1)),
+            0 => m.state.objects.push(number, numbers, narrow(m.get(v, 1))),
             1 => {
-                let text = m.text(v, 1);
+                let Some(text) = m.known_text(v, 1) else { return true };
                 m.state.objects.push(number, texts, text)
             }
-            _ => m.state.objects.push(number, places, m.position(v, 1)),
+            _ => {
+                let Some([place]) = m.known_positions(v, [1]) else { return true };
+                m.state.objects.push(number, places, place)
+            }
         };
         return done(m, number, &[], pushed);
     }
@@ -501,8 +540,11 @@ fn push(m: &mut Machine, v: Given) -> bool {
 fn set_all(m: &mut Machine, v: Given) -> bool {
     let number = m.get(v, 0);
     let Some(kind) = kind(m, number) else { return true };
-    let (value, place) = (m.get(v, 1), m.position(v, 1));
-    let text = if kind == 1 { m.text(v, 1) } else { String::new() };
+    let (value, place) = (narrow(m.get(v, 1)), m.position(v, 1));
+    let text = if kind == 1 { m.known_text(v, 1) } else { Some(String::new()) };
+    let Some(text) = text.filter(|_| kind != 2 || m.known_positions(v, [1]).is_some()) else {
+        return true;
+    };
     let count = m.state.objects.get(number).map_or(0, |object| object.sizes().iter().product());
     if m.claim(&[count], size_of::<Position>().max(text.len())).is_none() {
         return false;
@@ -523,43 +565,47 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("dict_create", |m, v| m.keep(v, Object::Dictionary(Entries::new()))),
     ("dict_free", |m, v| {
         let number = m.get(v, 0);
-        if look(m, v, 0, |_| ()).is_some() {
+        if is_dictionary(m, v, 0) {
             m.state.objects.remove(number);
         }
         true
     }),
     ("dict_load_file", |m, v| match m.get(v, 3) {
-        0 => load_file(m, v, "wsedict", files::dictionary),
-        _ => load_file(m, v, "ini", |bytes| Some(files::from_lines(&text_of(bytes)))),
+        1 => load_file(m, v, "ini", |bytes| Some(files::from_lines(&text_of(bytes)))),
+        _ => load_file(m, v, "wsedict", files::dictionary),
     }),
     ("dict_load_dict", |m, v| {
+        let mode = m.get(v, 2);
+        if !is_dictionary(m, v, 0) || !is_dictionary(m, v, 1) || !matches!(mode, 1 | 2) {
+            return true;
+        }
         if !claim_like(m, m.get(v, 1)) {
             return false;
         }
         let found = look(m, v, 1, Clone::clone);
-        found.is_none() || load(m, v, m.get(v, 2), found)
+        load(m, v, mode, found)
     }),
     ("dict_save", |m, v| match m.get(v, 2) {
-        0 => save_file(m, v, "wsedict", files::dictionary_bytes),
-        _ => save_file(m, v, "ini", |entries| files::lines(entries).into_bytes()),
+        1 => save_file(m, v, "ini", |entries| files::lines(entries).into_bytes()),
+        _ => save_file(m, v, "wsedict", files::dictionary_bytes),
     }),
     ("dict_clear", |m, v| load(m, v, 0, None)),
-    ("dict_is_empty", |m, v| look(m, v, 0, Entries::is_empty).unwrap_or(false)),
+    ("dict_is_empty", |m, v| look(m, v, 0, Entries::is_empty).unwrap_or(true)),
     ("dict_has_key", |m, v| {
-        let key = m.text(v, 1);
+        let Some(key) = m.known_text(v, 1) else { return true };
         look(m, v, 0, |entries| entries.contains_key(&key)).unwrap_or(false)
     }),
     ("dict_get_size", |m, v| {
-        if let Some(count) = look(m, v, 1, Entries::len) {
-            m.put(v, 0, count as i64);
-        }
+        let count = look(m, v, 1, Entries::len).unwrap_or(0);
+        m.put(v, 0, count as i64);
         true
     }),
     ("dict_delete_file", |m, v| {
-        delete_file(m, v, if m.get(v, 1) == 0 { "wsedict" } else { "ini" })
+        delete_file(m, v, if m.get(v, 1) == 1 { "ini" } else { "wsedict" })
     }),
     ("dict_get_str", |m, v| {
-        let (key, otherwise) = (m.text(v, 2), m.text(v, 3));
+        let otherwise = if v.count > 3 { m.known_text(v, 3) } else { Some(String::new()) };
+        let (Some(key), Some(otherwise)) = (m.known_text(v, 2), otherwise) else { return true };
         if let Some(found) = look(m, v, 1, |entries| entries.get(&key).cloned()) {
             let text = found.unwrap_or(otherwise);
             m.spend(text.len());
@@ -568,20 +614,17 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("dict_get_int", |m, v| {
-        let (key, otherwise) = (m.text(v, 2), m.get(v, 3));
+        let (Some(key), otherwise) = (m.known_text(v, 2), m.get(v, 3)) else { return true };
         let found = look(m, v, 1, |entries| entries.get(&key).map(|text| leading_whole(text)));
-        if let Some(found) = found {
-            m.put(v, 0, found.unwrap_or(otherwise));
-        }
+        let near = |number: i64| number.clamp(i32::MIN.into(), i32::MAX.into());
+        m.put(v, 0, found.map_or(0, |found| found.map_or(otherwise, near)));
         true
     }),
-    ("dict_set_str", |m, v| {
-        let value = m.text(v, 2);
-        write(m, v, value)
-    }),
-    ("dict_set_int", |m, v| write(m, v, m.get(v, 2).to_string())),
+    ("dict_set_str", |m, v| m.known_text(v, 2).is_none_or(|value| write(m, v, value))),
+    ("dict_set_int", |m, v| write(m, v, narrow(m.get(v, 2)).to_string())),
     ("dict_get_key_by_iterator", |m, v| {
-        let index = usize::try_from(m.get(v, 2)).unwrap_or(usize::MAX);
+        // One below 0 is the first one.
+        let index = m.get(v, 2).max(0) as usize;
         // It has to be counted off.
         let count = look(m, v, 1, Entries::len).unwrap_or(0);
         m.spend(index.min(count) * 64);
@@ -591,16 +634,18 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("dict_get_pos", |m, v| {
-        let otherwise = if v.count > 3 { m.position(v, 3) } else { Position::default() };
-        let key = m.text(v, 2);
+        let otherwise = match v.count > 3 {
+            true => m.known_positions(v, [3]),
+            false => Some([Position::default()]),
+        };
+        let (Some(key), Some([otherwise])) = (m.known_text(v, 2), otherwise) else { return true };
         match look(m, v, 1, |entries| entries.get(&key).map(|text| Position::read(text))) {
             Some(found) => m.put_position(v, 0, found.flatten().unwrap_or(otherwise)),
             None => true,
         }
     }),
     ("dict_set_pos", |m, v| {
-        let position = m.position(v, 2);
-        write(m, v, position.written())
+        m.known_positions(v, [2]).is_none_or(|[place]| write(m, v, place.written()))
     }),
     ("dict_load_file_json", |m, v| {
         load_file(m, v, "json", |bytes| files::from_json(&text_of(bytes)))
@@ -611,7 +656,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("dict_from_url_encoded_json", |m, v| {
-        let text = m.text(v, 1).replace('+', " ");
+        let Some(text) = m.known_text(v, 1).map(|text| text.replace('+', " ")) else {
+            return true;
+        };
         m.spend(text.len() * 8);
         let found = files::from_json(&files::from_url(&text));
         load(m, v, m.get(v, 2), found)
@@ -634,8 +681,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("dict_erase", |m, v| {
-        let (number, key) = (m.get(v, 0), m.text(v, 1));
-        if look(m, v, 0, |_| ()).is_some() {
+        let (number, Some(key)) = (m.get(v, 0), m.known_text(v, 1)) else { return true };
+        if is_dictionary(m, v, 0) {
             m.state.objects.erase(number, &key);
         }
         true
@@ -662,10 +709,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("array_save_file", |m, v| {
         let number = m.get(v, 0);
-        let Some(path) = m.file(v, 1, "wsearray") else { return true };
         if kind(m, number).is_none() {
             return true;
         }
+        let Some(path) = m.file(v, 1, "wsearray") else { return true };
         if !claim_like(m, number) {
             return false;
         }
@@ -681,6 +728,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             None => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 m.wrong(say!("there is no file {name} with an array", "没有存着数组的文件 {name}"));
+                m.put(v, 0, 0);
                 true
             }
         }
@@ -690,12 +738,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let (number, indices) = (m.get(v, 0), indices(m, v, 2));
         let written = match kind(m, number) {
             None => return true,
-            Some(0) => m.state.objects.put(number, numbers, &indices, m.get(v, 1)),
+            Some(0) => m.state.objects.put(number, numbers, &indices, narrow(m.get(v, 1))),
             Some(1) => {
-                let text = m.text(v, 1);
+                let Some(text) = m.known_text(v, 1) else { return true };
                 m.state.objects.put(number, texts, &indices, text)
             }
-            Some(_) => m.state.objects.put(number, places, &indices, m.position(v, 1)),
+            Some(_) => {
+                let Some([place]) = m.known_positions(v, [1]) else { return true };
+                m.state.objects.put(number, places, &indices, place)
+            }
         };
         done(m, number, &indices, written)
     }),

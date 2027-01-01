@@ -91,6 +91,22 @@ impl Settings {
         })
     }
 
+    /// The same with the section in front that each of them stands in. Those before the first section have an empty one.
+    pub fn in_sections(&self) -> impl Iterator<Item = [Text; 3]> {
+        let mut section = Text::default();
+        self.lines.iter().filter_map(move |(text, line)| match line {
+            Line::Section(name) => {
+                section = Text(text[name.clone()].into());
+                None
+            }
+            Line::Setting { name, value } => {
+                let [name, value] = [name, value].map(|part| Text(text[part.clone()].into()));
+                Some([section.clone(), name, value])
+            }
+            Line::Odd | Line::Silent => None,
+        })
+    }
+
     /// The value of a setting. If it is there more than once, the last one counts.
     pub fn get(&self, name: &str) -> Option<Text> {
         self.iter().filter(|(known, _)| known.is(name)).last().map(|(_, value)| value)

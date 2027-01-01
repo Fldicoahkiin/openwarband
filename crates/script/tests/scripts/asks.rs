@@ -223,8 +223,9 @@ fn the_answer_to_a_request_goes_into_registers() {
         )
         .script("asks", "send_message_to_url \"http://example.com/{reg1}\"");
     let (mut machine, global) = open("url", module);
+    // Nothing behind the last bar is a 0.
     machine.url_response("12|Player|-7|another one|");
-    assert_eq!((global(&machine, "$numbers"), global(&machine, "$texts")), (2, 3));
+    assert_eq!((global(&machine, "$numbers"), global(&machine, "$texts")), (3, 2));
     assert_eq!(
         (machine.state.registers[..2].to_vec(), &*machine.state.strings[1]),
         (vec![12, -7], "another one")

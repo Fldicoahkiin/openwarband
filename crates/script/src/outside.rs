@@ -15,7 +15,7 @@ pub struct Options {
     pub campaign_ai: i64,
     /// From 0, the slowest, to 4.
     pub combat_speed: i64,
-    /// From 0 to 1000.
+    /// From 0 to 10000. 1000 is what the slider of the original goes up to.
     pub battle_size: i64,
     /// Every loss in a battle is told.
     pub verbose_casualties: i64,
@@ -33,6 +33,9 @@ pub struct Options {
 /// An option by its name, with its least and its most value.
 type Named = (&'static str, fn(&mut Options) -> &mut i64, [i64; 2]);
 
+/// Thousandths of the slider for the size of battles, at most.
+const MOST_BATTLE: i64 = 10_000;
+
 /// What the player can choose on the screen of the options.
 const NAMED: [Named; 10] = [
     ("damage_to_player", |o| &mut o.damage_to_player, [0, 100]),
@@ -40,7 +43,7 @@ const NAMED: [Named; 10] = [
     ("combat_ai", |o| &mut o.combat_ai, [0, 2]),
     ("campaign_ai", |o| &mut o.campaign_ai, [0, 2]),
     ("combat_speed", |o| &mut o.combat_speed, [0, 4]),
-    ("battle_size", |o| &mut o.battle_size, [0, 1000]),
+    ("battle_size", |o| &mut o.battle_size, [0, MOST_BATTLE]),
     ("verbose_casualties", |o| &mut o.verbose_casualties, [0, 1]),
     ("cheat_mode", |o| &mut o.cheat_mode, [0, 1]),
     ("realistic_headshots", |o| &mut o.realistic_headshots, [0, 1]),
@@ -93,13 +96,18 @@ pub struct Keys {
     pub released: BTreeSet<i64>,
     /// The two keys for each thing that the player can do, by `gk_` in `header_triggers.py`. 0 is none.
     pub mapped: [[i64; 2]; GAME_KEYS],
+    /// Up to two keys that have to be held together with each of them. 0 is none.
+    pub modifiers: [[i64; 2]; GAME_KEYS],
     /// Things to do that scripts have taken over, and those that they let pass once.
     pub disabled: BTreeSet<i64>,
     pub omitted: BTreeSet<i64>,
 }
 
-/// How many `gk_` there are.
-const GAME_KEYS: usize = 52;
+/// How many `gk_` WSE2 has. The original has the first 52 of them.
+const GAME_KEYS: usize = 95;
+
+/// How many keys there are.
+const KEYS: i64 = 256;
 
 impl Default for Keys {
     fn default() -> Self {
@@ -109,7 +117,8 @@ impl Default for Keys {
             mapped[at][0] = key;
         }
         let (down, clicked, released) = (none(), none(), none());
-        Self { down, clicked, released, mapped, disabled: none(), omitted: none() }
+        let modifiers = [[0; 2]; GAME_KEYS];
+        Self { down, clicked, released, mapped, modifiers, disabled: none(), omitted: none() }
     }
 }
 
@@ -126,10 +135,19 @@ const USUAL: [(usize, i64); 44] = [
 ];
 
 impl Keys {
-    /// Whether one of the keys for something to do is among these.
+    /// Whether one of the keys for something to do is among these, while those are held that belong to it.
     fn has(&self, game_key: i64, keys: &BTreeSet<i64>) -> bool {
-        let mapped = usize::try_from(game_key).ok().and_then(|at| self.mapped.get(at));
-        mapped.is_some_and(|two| two.iter().any(|key| *key != 0 && keys.contains(key)))
+        let Some(at) = usize::try_from(game_key).ok().filter(|at| *at < GAME_KEYS) else {
+            return false;
+        };
+        let is_held = |key: &i64| *key == 0 || self.down.contains(key);
+        self.mapped[at].iter().any(|key| *key != 0 && keys.contains(key))
+            && self.modifiers[at].iter().all(is_held)
+    }
+
+    /// The same for a script that asks. It holds for something to do that is not there.
+    fn says(&self, game_key: i64, keys: &BTreeSet<i64>) -> bool {
+        !is_game_key(game_key) || self.has(game_key, keys)
     }
 
     /// Whether the game itself does this now. Scripts can take that over.
@@ -146,6 +164,16 @@ impl Keys {
             && self.has(game_key, &self.clicked)
     }
 
+    /// The key for something to do: the first or the second one, or those that have to be held with it.
+    fn asked(&self, game_key: i64, other: i64, modifier: i64) -> Option<i64> {
+        let at = usize::try_from(game_key).ok().filter(|at| *at < GAME_KEYS)?;
+        let other = usize::try_from(other).ok().filter(|other| *other < 2)?;
+        match usize::try_from(modifier).ok()?.checked_sub(1) {
+            None => Some(self.mapped[at][other]),
+            Some(modifier) => self.modifiers[at].get(modifier).copied(),
+        }
+    }
+
     fn key(&self, game_key: i64, other: bool) -> i64 {
         let mapped = usize::try_from(game_key).ok().and_then(|at| self.mapped.get(at));
         mapped.map_or(0, |two| two[usize::from(other)])
@@ -158,6 +186,10 @@ impl Keys {
         let key = self.key(game_key, other);
         if key == 0 { String::new() } else { name_of(key) }
     }
+}
+
+fn is_game_key(number: i64) -> bool {
+    (0..GAME_KEYS as i64).contains(&number)
 }
 
 /// What a key is called, for the player.
@@ -211,14 +243,19 @@ fn choose(m: &mut Machine, v: Given, which: Choice, most: i64) -> bool {
     true
 }
 
-/// What the three choices for damage mean, in hundredths.
-const TO_PLAYER: [i64; 3] = [25, 50, 100];
-const TO_FRIENDS: [i64; 3] = [50, 75, 100];
+/// Turns something on or off.
+fn switch(m: &mut Machine, v: Given, which: Choice) -> bool {
+    *which(&mut m.options) = i64::from(m.get(v, 0) != 0);
+    true
+}
+
+/// What the three choices for damage mean, in hundredths. They are the same for the player and his friends.
+const DAMAGE: [i64; 3] = [25, 50, 100];
 
 /// The present choice, or hundredths if they are asked for.
-fn damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
+fn damage(m: &mut Machine, v: Given, which: Choice) -> bool {
     let hundredths = *which(&mut m.options);
-    let choice = choices.iter().position(|choice| hundredths <= *choice).unwrap_or(2) as i64;
+    let choice = [50, 75].iter().filter(|least| hundredths >= **least).count() as i64;
     m.put(v, 0, if m.get(v, 1) != 0 { hundredths } else { choice });
     true
 }
@@ -226,38 +263,49 @@ fn damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
 impl Options {
     /// How hard the fight is for the player: 0 is the easiest, and 2 is as in life.
     pub(crate) fn difficulty(&self) -> i64 {
-        TO_PLAYER.iter().position(|choice| self.damage_to_player <= *choice).unwrap_or(2) as i64
+        DAMAGE.iter().position(|choice| self.damage_to_player <= *choice).unwrap_or(2) as i64
     }
 }
 
-fn choose_damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
+/// A choice that is not there changes nothing.
+fn choose_damage(m: &mut Machine, v: Given, which: Choice) -> bool {
     let value = m.get(v, 0);
-    let in_hundredths = m.get(v, 1) != 0;
-    *which(&mut m.options) =
-        if in_hundredths { value.clamp(0, 100) } else { choices[value.clamp(0, 2) as usize] };
+    let chosen = match m.get(v, 1) != 0 {
+        true => Some(value).filter(|value| (0..=100).contains(value)),
+        false => usize::try_from(value).ok().and_then(|at| DAMAGE.get(at).copied()),
+    };
+    chosen.into_iter().for_each(|chosen| *which(&mut m.options) = chosen);
     true
 }
 
+/// Whether a key is among these. It holds for one that is not there.
+fn holds(key: i64, keys: &BTreeSet<i64>) -> bool {
+    !(0..KEYS).contains(&key) || keys.contains(&key)
+}
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
-    ("key_is_down", |m, v| m.keys.down.contains(&m.get(v, 0))),
-    ("key_clicked", |m, v| m.keys.clicked.contains(&m.get(v, 0))),
-    ("key_released", |m, v| m.keys.released.contains(&m.get(v, 0))),
-    ("game_key_is_down", |m, v| m.keys.has(m.get(v, 0), &m.keys.down)),
-    ("game_key_clicked", |m, v| m.keys.has(m.get(v, 0), &m.keys.clicked)),
-    ("game_key_released", |m, v| m.keys.has(m.get(v, 0), &m.keys.released)),
+    ("key_is_down", |m, v| holds(m.get(v, 0), &m.keys.down)),
+    ("key_clicked", |m, v| holds(m.get(v, 0), &m.keys.clicked)),
+    ("key_released", |m, v| holds(m.get(v, 0), &m.keys.released)),
+    ("game_key_is_down", |m, v| m.keys.says(m.get(v, 0), &m.keys.down)),
+    ("game_key_clicked", |m, v| m.keys.says(m.get(v, 0), &m.keys.clicked)),
+    ("game_key_released", |m, v| m.keys.says(m.get(v, 0), &m.keys.released)),
     ("game_key_get_key", |m, v| {
-        let key = m.keys.key(m.get(v, 1), m.get(v, 2) != 0);
-        m.put(v, 0, key);
+        let key = m.keys.asked(m.get(v, 1), m.get(v, 2), m.get(v, 3));
+        key.into_iter().for_each(|key| m.put(v, 0, key));
         true
     }),
     ("game_key_get_mapped_key_name", |m, v| {
-        let key = m.keys.key(m.get(v, 1), m.get(v, 2) != 0);
-        m.put_text(v, 0, name_of(key));
+        let key = m.keys.asked(m.get(v, 1), m.get(v, 2), 0);
+        key.into_iter().for_each(|key| m.put_text(v, 0, name_of(key)));
         true
     }),
     ("game_key_set_disabled", |m, v| {
-        let (key, off) = (m.get(v, 0).clamp(0, GAME_KEYS as i64), m.get(v, 1) != 0);
-        _ = if off { m.keys.disabled.insert(key) } else { m.keys.disabled.remove(&key) };
+        let key = m.get(v, 0);
+        if is_game_key(key) {
+            let (off, disabled) = (m.get(v, 1) != 0, &mut m.keys.disabled);
+            _ = if off { disabled.insert(key) } else { disabled.remove(&key) };
+        }
         true
     }),
     ("game_key_is_disabled", |m, v| m.keys.disabled.contains(&m.get(v, 0))),
@@ -270,16 +318,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.keys.omitted.clear();
         true
     }),
-    ("options_get_damage_to_player", |m, v| damage(m, v, |o| &mut o.damage_to_player, TO_PLAYER)),
-    ("options_set_damage_to_player", |m, v| {
-        choose_damage(m, v, |o| &mut o.damage_to_player, TO_PLAYER)
-    }),
-    ("options_get_damage_to_friends", |m, v| {
-        damage(m, v, |o| &mut o.damage_to_friends, TO_FRIENDS)
-    }),
-    ("options_set_damage_to_friends", |m, v| {
-        choose_damage(m, v, |o| &mut o.damage_to_friends, TO_FRIENDS)
-    }),
+    ("options_get_damage_to_player", |m, v| damage(m, v, |o| &mut o.damage_to_player)),
+    ("options_set_damage_to_player", |m, v| choose_damage(m, v, |o| &mut o.damage_to_player)),
+    ("options_get_damage_to_friends", |m, v| damage(m, v, |o| &mut o.damage_to_friends)),
+    ("options_set_damage_to_friends", |m, v| choose_damage(m, v, |o| &mut o.damage_to_friends)),
     ("options_get_combat_ai", |m, v| choice(m, v, |o| &mut o.combat_ai)),
     ("options_set_combat_ai", |m, v| choose(m, v, |o| &mut o.combat_ai, 2)),
     ("options_get_campaign_ai", |m, v| choice(m, v, |o| &mut o.campaign_ai)),
@@ -288,13 +330,19 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("options_get_combat_speed", |m, v| choice(m, v, |o| &mut o.combat_speed)),
     ("options_set_combat_speed", |m, v| choose(m, v, |o| &mut o.combat_speed, 4)),
     ("options_get_battle_size", |m, v| choice(m, v, |o| &mut o.battle_size)),
-    ("options_set_battle_size", |m, v| choose(m, v, |o| &mut o.battle_size, 1000)),
+    ("options_set_battle_size", |m, v| {
+        let size = m.get(v, 0);
+        if (0..=MOST_BATTLE).contains(&size) {
+            m.options.battle_size = size;
+        }
+        true
+    }),
     ("options_get_verbose_casualties", |m, v| choice(m, v, |o| &mut o.verbose_casualties)),
-    ("options_set_verbose_casualties", |m, v| choose(m, v, |o| &mut o.verbose_casualties, 1)),
+    ("options_set_verbose_casualties", |m, v| switch(m, v, |o| &mut o.verbose_casualties)),
     ("options_get_cheat_mode", |m, v| choice(m, v, |o| &mut o.cheat_mode)),
-    ("options_set_cheat_mode", |m, v| choose(m, v, |o| &mut o.cheat_mode, 1)),
+    ("options_set_cheat_mode", |m, v| switch(m, v, |o| &mut o.cheat_mode)),
     ("options_get_realistic_headshots", |m, v| choice(m, v, |o| &mut o.realistic_headshots)),
-    ("options_set_realistic_headshots", |m, v| choose(m, v, |o| &mut o.realistic_headshots, 1)),
+    ("options_set_realistic_headshots", |m, v| switch(m, v, |o| &mut o.realistic_headshots)),
     ("game_in_multiplayer_mode", |_, _| false),
     ("get_operation_set_version", |m, v| {
         m.put(v, 0, VERSION);

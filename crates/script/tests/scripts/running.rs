@@ -175,7 +175,7 @@ fn a_script_that_floods_whoever_listens_is_stopped() {
     let mut ready = Module::default()
         .script("speaks", "try_for_range :i 0 100000000\ndisplay_message \"again\"\ntry_end")
         .script("keeps", "try_for_range :i 0 100000000\nassign :a 1\nlua_push_int :i\ntry_end")
-        .script("counts", "lua_push_int 7\nlua_call \"count\" 5")
+        .script("counts", "lua_push_int 7\nlua_call \"count\" 1")
         .machine();
     assert!(!ready.run("speaks"));
     let (script, place, why) = stopped(&ready);
@@ -290,7 +290,7 @@ fn damage_can_be_set_as_a_choice_or_in_hundredths() {
         .machine();
     assert!(ready.run("test"));
     let found = ["$a", "$b", "$c", "$d", "$e"].map(|name| ready.global(name));
-    assert_eq!(found, [25, 60, 2, 75, 1]);
+    assert_eq!(found, [25, 60, 1, 50, 1]);
 }
 
 #[test]

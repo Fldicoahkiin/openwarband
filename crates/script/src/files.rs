@@ -1,10 +1,11 @@
 //! Files in which scripts keep dictionaries and arrays from one game to the next.
 
 use crate::{
-    machine::{Given, Machine},
+    machine::{Given, MOST_NAME, Machine},
     objects::{Array, Element, Object, fitting},
     room,
     state::Position,
+    text::within,
 };
 use openwarband_words::{Words, say};
 use std::{
@@ -26,7 +27,7 @@ const ARRAY_VERSION: i32 = 1;
 impl Machine {
     /// The file that a script means. It is given a name only, without a folder.
     pub(crate) fn file(&mut self, given: Given, at: usize, ending: &str) -> Option<PathBuf> {
-        let text = self.short_text(given, at);
+        let text = within(&self.known_text(given, at)?, MOST_NAME).to_owned();
         let name = text.trim().trim_start_matches('.').trim();
         let is_name = |letter: char| !letter.is_control() && !"<>:\"/\\|?*".contains(letter);
         if name.is_empty() || !name.chars().all(is_name) {
@@ -160,10 +161,9 @@ pub(crate) fn from_json(text: &str) -> Option<Entries> {
     Some(entries.collect())
 }
 
-/// Lines of `key = value`. Remarks and headings mean nothing.
+/// Lines of `key = value`. All others mean nothing, and there are no remarks.
 pub(crate) fn from_lines(text: &str) -> Entries {
-    let lines = text.lines().filter(|line| !line.trim_start().starts_with([';', '#', '[']));
-    let entries = lines.filter_map(|line| line.split_once('='));
+    let entries = text.lines().filter_map(|line| line.split_once('='));
     entries.map(|(key, value)| (fitting(key.trim()), fitting(value.trim()))).collect()
 }
 
@@ -181,15 +181,12 @@ pub(crate) trait Stored: Element {
 impl Stored for i64 {
     const KIND: i32 = 0;
 
-    /// WSE has four bytes for a number. Only one that does not fit takes eight.
     fn store(&self) -> Vec<u8> {
-        i32::try_from(*self)
-            .map_or(self.to_le_bytes().to_vec(), |small| small.to_le_bytes().to_vec())
+        (*self as i32).to_le_bytes().to_vec()
     }
 
     fn read(bytes: &[u8]) -> Self {
-        let small = bytes.try_into().map(|bytes| i32::from_le_bytes(bytes).into());
-        small.or_else(|_| bytes.try_into().map(i64::from_le_bytes)).unwrap_or(0)
+        bytes.try_into().map_or(0, |bytes| i32::from_le_bytes(bytes).into())
     }
 }
 

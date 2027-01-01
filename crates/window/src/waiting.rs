@@ -19,7 +19,8 @@ pub(crate) struct Waiting {
 impl Waiting {
     /// Nothing without a module.
     pub fn new(world: &World) -> Option<Self> {
-        let machine = &world.module.as_ref()?.machine;
+        let module = world.module.as_ref()?;
+        let machine = &module.machine;
         let word = |name: &str| machine.words.text(name).map(str::to_owned);
         let hints: Vec<_> = (1..=MOST_HINTS).map_while(|at| word(&format!("hint_{at}"))).collect();
         // Another one each time that something is loaded.
@@ -30,6 +31,7 @@ impl Waiting {
             ("has_hint", Datum::Number(f64::from(u8::from(hint.is_some())))),
             ("hint", Datum::Text(hint.unwrap_or_default())),
             ("hint_number", Datum::Number(at as f64 + 1.0)),
+            ("background", module.backgrounds[1].clone()),
         ];
         Some(Self {
             pages: machine.pages.clone(),

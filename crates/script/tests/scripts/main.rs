@@ -8,6 +8,7 @@ mod bridges;
 mod campaign;
 mod data;
 mod deeds;
+mod edges;
 mod events;
 mod manage;
 mod online;

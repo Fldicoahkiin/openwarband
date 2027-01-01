@@ -50,19 +50,18 @@ impl Position {
         Self { place: three(0), axes: [right, front, cross(right, front)] }
     }
 
-    /// As it stands in a dictionary: the nine numbers bit by bit, as whole ones.
+    /// As it stands in a dictionary: the nine numbers with six digits behind the point.
     pub(crate) fn written(&self) -> String {
-        let numbers = self.nine().map(|number| (number.to_bits() as i32).to_string());
-        numbers.join(",")
+        self.nine().map(|number| format!("{number:.6}")).join(",")
     }
 
     pub(crate) fn read(text: &str) -> Option<Self> {
-        let mut numbers = text.split(',').map(|word| word.trim().parse::<i32>().ok());
+        let mut numbers = text.split(',').map(|word| word.trim().parse::<f32>().ok());
         let mut nine = [0.0; 9];
         for number in &mut nine {
-            *number = f32::from_bits(numbers.next()?? as u32);
+            *number = numbers.next()?.filter(|number| number.is_finite())?;
         }
-        Some(Self::of_nine(nine))
+        numbers.next().is_none().then(|| Self::of_nine(nine))
     }
 
     /// A direction or a way of this place as the world sees it.
@@ -90,6 +89,24 @@ impl Machine {
     pub(crate) fn position(&self, given: Given, at: usize) -> Position {
         let register = usize::try_from(self.get(given, at)).unwrap_or(usize::MAX);
         self.state.positions.get(register).copied().unwrap_or_default()
+    }
+
+    /// The places in the registers that some values name. If one of them is not there, that is written down, and
+    /// there is no answer.
+    pub(crate) fn known_positions<const N: usize>(
+        &mut self,
+        given: Given,
+        at: [usize; N],
+    ) -> Option<[Position; N]> {
+        for at in at {
+            let number = self.get(given, at);
+            if usize::try_from(number).is_ok_and(|at| at < self.state.positions.len()) {
+                continue;
+            }
+            self.wrong(say!("there is no register pos{number}", "没有 pos{number} 这个位置寄存器"));
+            return None;
+        }
+        Some(at.map(|at| self.position(given, at)))
     }
 
     pub(crate) fn put_position(&mut self, given: Given, at: usize, position: Position) -> bool {
@@ -275,12 +292,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_real(v, 0, far.into())
     }),
     ("position_get_length", |m, v| {
-        let far = length(m.position(v, 1).place);
-        m.put_real(v, 0, far.into())
+        let found = m.known_positions(v, [1]);
+        found.is_none_or(|[own]| m.put_real(v, 0, length(own.place).into()))
     }),
     // It looks from the first one to the second one.
     ("position_get_vector_to_position", |m, v| {
-        let (from, to) = (m.position(v, 2).place, m.position(v, 3).place);
+        let Some([_, from, to]) = m.known_positions(v, [1, 2, 3]) else { return true };
+        let (from, to) = (from.place, to.place);
         let way = with(to, from, -1.0);
         let mut position = Position { place: from, ..Position::default() };
         position.turn(position.axes[2], -way[0].atan2(way[1]));
@@ -289,11 +307,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_real(v, 0, length(way).into())
     }),
     ("get_dot_product_of_positions", |m, v| {
-        let value = dot(m.position(v, 1).place, m.position(v, 2).place);
-        m.put_real(v, 0, value.into())
+        let found = m.known_positions(v, [1, 2]);
+        found.is_none_or(|[a, b]| m.put_real(v, 0, dot(a.place, b.place).into()))
     }),
     ("get_cross_product_of_positions", |m, v| {
-        let place = cross(m.position(v, 1).place, m.position(v, 2).place);
-        m.put_position(v, 0, Position { place, ..m.position(v, 0) })
+        let Some([to, a, b]) = m.known_positions(v, [0, 1, 2]) else { return true };
+        m.put_position(v, 0, Position { place: cross(a.place, b.place), ..to })
     }),
 ];

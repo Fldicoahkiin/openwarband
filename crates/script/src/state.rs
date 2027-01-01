@@ -44,6 +44,23 @@ pub enum Kind {
 
 impl Kind {
     pub(crate) const COUNT: usize = 11;
+
+    /// What one of them is called.
+    pub(crate) fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Troop => ("troop", "兵种"),
+            Self::Party => ("party", "队伍"),
+            Self::Faction => ("faction", "势力"),
+            Self::Scene => ("scene", "场景"),
+            Self::Template => ("party template", "队伍模板"),
+            Self::Agent => ("agent", "单位"),
+            Self::Quest => ("quest", "任务"),
+            Self::Item => ("item", "物品"),
+            Self::Player => ("player", "玩家"),
+            Self::Team => ("team", "队"),
+            Self::Prop => ("prop", "场景物件"),
+        }
+    }
 }
 
 /// The slots of all things of one kind. One that nobody has written is 0.
@@ -148,7 +165,11 @@ pub struct State {
     pub watches: BTreeMap<(Place, u32), Watch>,
     /// What the clock of the game stands at, and where it stood when each timer began.
     pub milliseconds: f64,
+    /// The same of a clock that only goes on in battles and visits.
+    pub mission_milliseconds: f64,
     pub timers: Vec<f64>,
+    /// Timers that go by the clock of the game. All others go by that of battles and visits.
+    pub timers_of_game: BTreeSet<usize>,
     /// The second kind of random numbers, once a script has asked for it.
     pub twister: Option<Twister>,
     /// What the last script that did so has returned with `return_values`.
@@ -188,6 +209,8 @@ impl Default for State {
             spent: BTreeSet::new(),
             watches: BTreeMap::new(),
             milliseconds: 0.0,
+            mission_milliseconds: 0.0,
+            timers_of_game: BTreeSet::new(),
             timers: vec![0.0; REGISTERS],
             twister: None,
             returned: vec![],

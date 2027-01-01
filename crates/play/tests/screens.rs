@@ -7,7 +7,7 @@ mod small;
 mod support;
 
 use openwarband_play::{Host, Language, Module, Options, Play, Recording, World};
-use openwarband_screens::{Blending, Font, Shape, ShapeCorner, Shelf};
+use openwarband_screens::{Blending, Datum, Font, Shape, ShapeCorner, Shelf};
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
 use support::{Folder, key, steps};
@@ -246,6 +246,22 @@ fn the_main_menu_says_what_the_player_should_know_first() {
     play.plugins.world_mut().module.as_mut().unwrap().notice = "The last start failed".into();
     let (texts, problems) = first_menu(&mut play);
     assert!(problems.is_empty() && texts.iter().any(|text| text == "The last start failed"));
+}
+
+#[test]
+fn the_main_menu_has_the_picture_that_the_module_lists() {
+    let picture = |lines: &[&str]| {
+        let folder = Folder::new("screens-background");
+        let lines: Vec<_> =
+            lines.iter().map(|id| format!("{id} 0 own 0 0 0 0 0 0 1 1 1")).collect();
+        let text = format!("{}\n{}\n", lines.len(), lines.join("\n"));
+        module().file("meshes.txt", move |_| text.clone()).write(&folder.0);
+        Module::open(&folder.0).unwrap().backgrounds
+    };
+    let usual = ["main_menu_nord", "load_screen_2"].map(|name| Datum::Text(name.to_owned()));
+    assert_eq!(picture(&["mesh_pic_bandits"]), usual);
+    let own = picture(&["mesh_pic_bandits", "mesh_main_menu_background"]);
+    assert_eq!(own, [Datum::Number(1.0), usual[1].clone()]);
 }
 
 #[test]

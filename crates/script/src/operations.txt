@@ -1094,7 +1094,7 @@
 3014 store_current_trigger w =destination
 3015 return_values w value_1? value_2? value_3? value_4? value_5? value_6? value_7? value_8? value_9? value_10? value_11? value_12? value_13? value_14? value_15? value_16?
 3016 store_num_return_values w =destination
-3017 store_return_value w =destination value?
+3017 store_return_value w =destination value
 3018 set_forced_lod w lod_level
 3019 send_message_to_url_advanced w url_string user_agent_string success_callback_script_no? failure_callback_script_no? skip_parsing? timeout?
 3020 mtsrand w value
@@ -1334,7 +1334,7 @@
 4211 str_to_num w =destination_fixed_point string_1 use_fixed_point_multiplier?
 4212 str_compare w =destination string_1 string_2 case_insensitive?
 4213 str_split w =destination string_register string_1 delimiter skip_empty? max?
-4214 str_sort w string_register count? case_insensitive? descending?
+4214 str_sort w string_register count case_insensitive? descending?
 4215 str_store_lower w string_register string_1
 4216 str_store_upper w string_register string_1
 4217 str_store_trim w string_register string_1 trim_mode?
@@ -1362,7 +1362,7 @@
 4239 str_store_item_mesh_name w string_register item_no
 4240 str_regex_match fw string_1 string_regex
 4241 str_regex_search fw string_1 string_regex
-4242 str_regex_get_matches w =destination string_register string_1 string_regex max?
+4242 str_regex_get_matches w string_register string_1 string_regex max?
 4243 str_store_regex_replace w string_register string_1 string_regex string_2
 4244 str_decode_url w string_register string_1
 4245 str_store_skill_desc w string_register skill_no

@@ -31,7 +31,7 @@ fn values_lie_on_a_stack_and_functions_leave_theirs() {
     }));
     call(&mut machine, "stack");
     let names = ["$first", "$last", "$text", "$top", "$nil", "$holds", "$after", "$sum", "$none"];
-    assert_eq!(globals(&machine, &global, names), [3, 0, 4, 2, 0, 1, 3, 42, -1]);
+    assert_eq!(globals(&machine, &global, names), [3, 0, 4, 2, 0, 1, 3, 42, 0]);
     assert_eq!(machine.state.strings[4], "done");
     let (name, values) = seen.borrow_mut().pop().unwrap();
     assert_eq!((name.as_str(), &values[0]), ("adds", &LuaValue::Text("two".into())));
@@ -40,15 +40,32 @@ fn values_lie_on_a_stack_and_functions_leave_theirs() {
 
 #[test]
 fn a_function_that_is_not_there_is_told_and_without_lua_calls_are_kept() {
-    let module = || Module::default().script("calls", "lua_push_int 1\nlua_call \"lost\" 1");
-    let (mut machine, _) = open("lost", module());
+    let module = || {
+        Module::default().script("calls", "lua_push_int 1\nlua_call \"lost\" 1\nlua_get_top $left")
+    };
+    let (mut machine, global) = open("lost", module());
     machine.lua.0 = Some(Rc::new(|_, _, _| None));
     call(&mut machine, "calls");
     assert_eq!(machine.mistakes().next().unwrap().why.en, "there is no function `lost` in Lua");
+    // The values stay where they were.
+    assert_eq!(global(&machine, "$left"), 1);
     let (mut machine, _) = open("kept", module());
     call(&mut machine, "calls");
     let told = Event::Lua { function: "lost".into(), values: vec![LuaValue::Number(1)] };
     assert_eq!(machine.take_events(), [told]);
+}
+
+#[test]
+fn a_function_can_make_the_call_fail() {
+    let script = "lua_push_int 1\nassign $holds 1\ntry_begin\nlua_call \"a_b\" 1\nelse_try\nassign $holds 0\ntry_end\nlua_to_int $gives 1\nlua_call \"a b\" 0";
+    let (mut machine, global) = open("fails", Module::default().script("calls", script));
+    machine.lua.0 = Some(Rc::new(|machine, name, values| {
+        machine.lua_fails = !values.is_empty();
+        (name == "a_b").then(|| vec![LuaValue::Number(5)])
+    }));
+    call(&mut machine, "calls");
+    assert_eq!(globals(&machine, &global, ["$holds", "$gives"]), [0, 5]);
+    assert_eq!(machine.mistakes().count(), 0);
 }
 
 #[test]
@@ -66,7 +83,7 @@ fn an_answer_from_a_page_goes_to_the_script_that_has_asked() {
         asked.iter().map(|own| (&*own.url, own.post.as_deref(), own.seconds)).collect();
     assert_eq!(
         about,
-        [("http://a.b/c", None, 30), ("http://a.b/d", None, 5), ("http://a.b/e", Some("x=1"), 30)]
+        [("http://a.b/c", None, 10), ("http://a.b/d", None, 5), ("http://a.b/e", Some("x=1"), 10)]
     );
     machine.answer_request(asked[0].number, Some("7|seven|8"));
     machine.answer_request(asked[1].number, Some("7|seven|8"));

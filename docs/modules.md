@@ -29,6 +29,7 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
 - `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file. What a module does not write is as in the program of version 1.174, which is not always what Native writes: `time_multiplier` is 0.15 then, and 0.25 in Native.
 - `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
+- `str_store_module_setting` reads a section of `module_config.ini`, so a module can keep settings of its own there.
 - Menus, dialogs and [presentations](screens.md) look as in the original. The pointer is free while one of them is open, and Escape goes to the scripts. An AI takes choices with `module`.
 - Custom Battle in the main menu runs `game_quick_start` and opens the third presentation of the module, as in the original. What it changes is gone when a campaign begins.
 - When a script sends the player into a mission, the scene opens and he walks and fights in it.
@@ -50,6 +51,7 @@ Scripts follow WSE2 1.1.5.9. Some of its rules are easy to miss:
 - A loop looks up its end again in every round. Changing its variable does not change how many rounds there are.
 - `break_loop` and `continue_loop` mean the innermost loop, however many `try_begin` are in between.
 - Dividing by 0 gives 40000000.
+- An operation that is told to use something that is not there, such as a register above 127, does nothing. What it would have written stays as it was, and the log says what is wrong. Most conditions hold then.
 - `start_presentation` opens the presentation once the script that asked for it is through.
 
 A trigger looks at its condition when its check interval is over. If the condition holds, the consequence follows after the delay, and the trigger rests for the re-arm interval. On the map these are hours, in battles and presentations seconds.
@@ -82,7 +84,8 @@ Parties go around water and mountains, by the kinds of ground in `map.txt`, and 
 | Scripts within each other | 256 deep, with 1,048,576 local variables in all |
 | A text | 1 MiB, with `{…}` in `{…}` 32 deep |
 | A text that a regular expression searches | 64 KiB |
-| Dictionaries and arrays | 256 MiB together, with up to 14 dimensions |
+| Dictionaries and arrays | 256 MiB together, with up to 14 dimensions. Whole numbers in them have 32 bits |
+| One `sleep_ms` | 10 seconds |
 | Files of a module | 64 MiB each, 1 GiB together |
 | A name | 1 KiB |
 | Parties on the map | 16,384, with 512 stacks each |

@@ -1,9 +1,10 @@
 -- What is seen while a place is loaded. The engine gives `share`: how much is there, from 0 to 1, `said`: what it does,
--- and `hint` with its number `hint_number`, if the game has any.
+-- `hint` with its number `hint_number`, if the game has any, and `background`, the picture that `meshes.txt` of the
+-- module has as `loading_background`.
 return {
 	dark = true,
 
-	{ "picture", mesh = "load_screen_2", size = { 1000, 750 } },
+	{ "picture", mesh = "{background}", size = { 1000, 750 } },
 	{ "picture", mesh = "warrider_logo",
 		at = { "({loading_game_logo_position_x} or 0.52) * 1000", "({loading_game_logo_position_y} or 0.6) * 1000" },
 		size = { "({loading_game_logo_size_x} or 0.45) * 1000", "({loading_game_logo_size_y} or 0.12) * 1000" } },

@@ -83,6 +83,8 @@ pub struct Module {
     pub(crate) plugins: String,
     /// What the player should know before he plays. The main menu says so as well.
     pub notice: String,
+    /// What lies behind the main menu and behind the screen that is seen while a place is loaded.
+    pub backgrounds: [Datum; 2],
     /// The campaign as it was before a custom battle.
     before: Option<Box<State>>,
     /// The player wants to leave the game.
@@ -273,6 +275,23 @@ impl World {
     }
 }
 
+/// The pictures that a module has in `meshes.txt` for the main menu and for loading, by their numbers there. One that is
+/// not listed is the mesh that the game itself has for it.
+fn backgrounds(folder: &openwarband_script::Folder) -> [Datum; 2] {
+    let table = folder.table("meshes.txt").ok();
+    let rows = table.as_ref().map_or(&[][..], |table| table.rows("meshes"));
+    let listed =
+        |id: &str| rows.iter().position(|row| row.text("id").is_some_and(|own| own.is(id)));
+    let both = [
+        ("mesh_main_menu_background", "main_menu_nord"),
+        ("mesh_loading_background", "load_screen_2"),
+    ];
+    both.map(|(id, usual)| match listed(id) {
+        Some(number) => Datum::Number(number as f64),
+        None => Datum::Text(usual.to_owned()),
+    })
+}
+
 impl Module {
     /// Reads the tables of a module. Its campaign begins with the first step.
     pub fn open(folder: &Path) -> Result<Self> {
@@ -314,6 +333,7 @@ impl Module {
             saved: vec![],
             plugins: String::new(),
             notice: String::new(),
+            backgrounds: backgrounds(&folder),
             trouble: String::new(),
             asks: false,
             reopens: false,
@@ -841,6 +861,7 @@ impl Module {
                 ("version".to_owned(), version),
                 ("plugins".to_owned(), plugins),
                 ("notice".to_owned(), notice),
+                ("background".to_owned(), self.backgrounds[0].clone()),
             ])
         });
         machine.show_screen("main_menu", menu.as_ref());

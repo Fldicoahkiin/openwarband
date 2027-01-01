@@ -64,7 +64,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 
 | Screen | Is given | Presses |
 |---|---|---|
-| `main_menu` | `version` of the engine; `plugins`: which of them run; `notice`: what the player should know before he plays, such as that the last start failed | `new_game`, `load_game`, `custom_battle`, `options`, `credits`, `quit` |
+| `main_menu` | `version` of the engine; `plugins`: which of them run; `notice`: what the player should know before he plays, such as that the last start failed; `background`: the picture that the module has in `meshes.txt` as `main_menu_background` | `new_game`, `load_game`, `custom_battle`, `options`, `credits`, `quit` |
 | `load_game` | `saves` with `title`, `day`, `time` and `slot`, the name of the file, `trouble`: why one could not be loaded, and `missing`: 1 if plugins are missing that it was saved with, and otherwise 0 | `choose_save`, `restore`, `restore_all_the_same`, `delete_save`, `back` |
 | `options` | The present value of each option and of each [parameter](parameters.md), by its own name, and `keys` with `text`, `first` and `second` | `done` |
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
@@ -76,7 +76,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `save_game` | `saves` as for `load_game`, with `used`, and one free row | `name_save`, `keep_save`, `drop_save`, `done` |
 | `battle` | `health`, `horse_health`, `rides`, `shoots`, `ammo`, `has_shield`, `shield` and `name`. `show_hud` of scripts takes it away | |
 | `messages` | `messages` with `text`, `colour` and `age` in seconds | |
-| `loading` | `share`, `said`, `hint` and `hint_number` | |
+| `loading` | `share`, `said`, `hint`, `hint_number` and `background`, the picture that the module has in `meshes.txt` as `loading_background` | |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 

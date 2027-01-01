@@ -2,13 +2,14 @@
 
 use crate::{
     expression::{Names, evaluate, number_length},
-    machine::{Does, Given, Machine},
+    machine::{Does, Given, MOST_NAME, Machine},
     state::State,
+    text::within,
 };
 use openwarband_words::say;
 
-/// What counts as no difference between two numbers.
-const SAME: f64 = f64::EPSILON;
+/// What counts as no difference between two numbers, however large they are.
+const SAME: f64 = f32::EPSILON as f64;
 
 /// The number at the beginning of a text, or 0.
 pub(crate) fn leading(text: &str) -> f64 {
@@ -17,27 +18,31 @@ pub(crate) fn leading(text: &str) -> f64 {
 }
 
 impl Machine {
-    fn float(&mut self, given: Given, at: usize) -> f32 {
+    fn float_register(&mut self, given: Given, at: usize) -> Option<&mut f32> {
         let number = self.get(given, at);
-        let found = usize::try_from(number).ok().and_then(|at| self.state.floats.get(at).copied());
-        found.unwrap_or_else(|| {
+        let register = usize::try_from(number).ok().filter(|at| *at < self.state.floats.len());
+        if register.is_none() {
             self.wrong(say!("there is no register fp{number}", "没有 fp{number} 这个浮点寄存器"));
-            0.0
-        })
+        }
+        self.state.floats.get_mut(register?)
+    }
+
+    /// What is in the registers that some values name, or nothing if one of them is not there.
+    fn floats<const N: usize>(&mut self, given: Given, at: [usize; N]) -> Option<[f32; N]> {
+        let mut found = [0.0; N];
+        for (found, at) in found.iter_mut().zip(at) {
+            *found = *self.float_register(given, at)?;
+        }
+        Some(found)
     }
 
     fn put_float(&mut self, given: Given, at: usize, value: f32) -> bool {
-        let number = self.get(given, at);
-        match usize::try_from(number).ok().and_then(|at| self.state.floats.get_mut(at)) {
-            Some(place) => *place = value,
-            None => self
-                .wrong(say!("there is no register fp{number}", "没有 fp{number} 这个浮点寄存器")),
-        }
+        self.float_register(given, at).into_iter().for_each(|place| *place = value);
         true
     }
 
-    pub(crate) fn float_text(&mut self, given: Given, at: usize, digits: usize) -> String {
-        format!("{:.digits$}", self.float(given, at))
+    pub(crate) fn float_text(&mut self, given: Given, at: usize, digits: usize) -> Option<String> {
+        self.floats(given, [at]).map(|[value]| format!("{value:.digits$}"))
     }
 }
 
@@ -87,23 +92,30 @@ impl Names for State {
 }
 
 fn of_one(m: &mut Machine, v: Given, function: fn(f32) -> f32) -> bool {
-    let value = function(m.float(v, 1));
-    m.put_float(v, 0, value)
+    m.floats(v, [1]).is_none_or(|[value]| m.put_float(v, 0, function(value)))
 }
 
 fn of_two(m: &mut Machine, v: Given, function: fn(f32, f32) -> f32) -> bool {
-    let value = function(m.float(v, 1), m.float(v, 2));
-    m.put_float(v, 0, value)
+    m.floats(v, [1, 2]).is_none_or(|[a, b]| m.put_float(v, 0, function(a, b)))
 }
 
-/// The first number without the second one.
-fn difference(m: &mut Machine, v: Given) -> f64 {
-    f64::from(m.float(v, 0)) - f64::from(m.float(v, 1))
+/// The same with a second number that divides.
+fn divided(m: &mut Machine, v: Given, function: fn(f32, f32) -> f32) -> bool {
+    let Some([value, by]) = m.floats(v, [1, 2]) else { return true };
+    if by == 0.0 {
+        m.wrong(say!("a number cannot be divided by 0", "不能除以 0"));
+        return true;
+    }
+    m.put_float(v, 0, function(value, by))
+}
+
+/// Asks about the first number without the second one. Without one of the registers the condition holds.
+fn difference(m: &mut Machine, v: Given, holds: fn(f64) -> bool) -> bool {
+    m.floats(v, [0, 1]).is_none_or(|[a, b]| holds(f64::from(a) - f64::from(b)))
 }
 
 fn from_position(m: &mut Machine, v: Given, part: usize) -> bool {
-    let value = m.position(v, 1).place[part];
-    m.put_float(v, 0, value)
+    m.known_positions(v, [1]).is_none_or(|[own]| m.put_float(v, 0, own.place[part]))
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
@@ -112,31 +124,29 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_float(v, 0, value)
     }),
     ("fld_str", |m, v| {
-        let value = leading(&m.text(v, 1)) as f32;
-        m.put_float(v, 0, value)
+        m.known_text(v, 1).is_none_or(|text| m.put_float(v, 0, leading(&text) as f32))
     }),
     ("fld_pos_x", |m, v| from_position(m, v, 0)),
     ("fld_pos_y", |m, v| from_position(m, v, 1)),
     ("fld_pos_z", |m, v| from_position(m, v, 2)),
-    ("fst", |m, v| {
-        let value = m.float(v, 1);
-        m.put_real(v, 0, f64::from(value))
-    }),
+    ("fst", |m, v| m.floats(v, [1]).is_none_or(|[value]| m.put_real(v, 0, f64::from(value)))),
     ("fcpy", |m, v| of_one(m, v, |value| value)),
-    ("feq", |m, v| difference(m, v).abs() <= SAME),
-    ("fgt", |m, v| difference(m, v) > 0.0),
-    ("flt", |m, v| difference(m, v) < 0.0),
-    ("fge", |m, v| difference(m, v) >= -SAME),
-    ("fle", |m, v| difference(m, v) <= SAME),
+    ("feq", |m, v| difference(m, v, |more| more.abs() <= SAME)),
+    ("fgt", |m, v| difference(m, v, |more| more > 0.0)),
+    ("flt", |m, v| difference(m, v, |more| more < 0.0)),
+    ("fge", |m, v| difference(m, v, |more| more >= -SAME)),
+    ("fle", |m, v| difference(m, v, |more| more <= SAME)),
     ("fadd", |m, v| of_two(m, v, |a, b| a + b)),
     ("fsub", |m, v| of_two(m, v, |a, b| a - b)),
     ("fmul", |m, v| of_two(m, v, |a, b| a * b)),
-    ("fdiv", |m, v| of_two(m, v, |a, b| a / b)),
+    ("fdiv", |m, v| divided(m, v, |a, b| a / b)),
     ("fmin", |m, v| of_two(m, v, f32::min)),
     ("fmax", |m, v| of_two(m, v, f32::max)),
     ("fclamp", |m, v| {
-        let (value, one, other) = (m.float(v, 1), m.float(v, 2), m.float(v, 3));
-        m.put_float(v, 0, value.max(one.min(other)).min(one.max(other)))
+        let found = m.floats(v, [1, 2, 3]);
+        found.is_none_or(|[value, one, other]| {
+            m.put_float(v, 0, value.max(one.min(other)).min(one.max(other)))
+        })
     }),
     ("fsqrt", |m, v| of_one(m, v, f32::sqrt)),
     ("fabs", |m, v| of_one(m, v, f32::abs)),
@@ -146,11 +156,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("fpow", |m, v| of_two(m, v, f32::powf)),
     ("fln", |m, v| of_one(m, v, f32::ln)),
     ("flog", |m, v| {
-        let base = if v.count > 2 { m.get(v, 2) as f32 } else { 10.0 };
-        let value = m.float(v, 1).log10() / base.log10();
-        m.put_float(v, 0, value)
+        let base = if v.count > 2 { m.get(v, 2) } else { 10 };
+        let Some([value]) = m.floats(v, [1]) else { return true };
+        if base < 2 {
+            m.wrong(say!("there is no logarithm to the base {base}", "对数的底不能是 {base}"));
+            return true;
+        }
+        m.put_float(v, 0, value.log10() / (base as f32).log10())
     }),
-    ("fmod", |m, v| of_two(m, v, |a, b| a % b)),
+    ("fmod", |m, v| divided(m, v, |a, b| a % b)),
     ("fsin", |m, v| of_one(m, v, f32::sin)),
     ("fcos", |m, v| of_one(m, v, f32::cos)),
     ("ftan", |m, v| of_one(m, v, f32::tan)),
@@ -162,10 +176,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("fatan", |m, v| of_one(m, v, f32::atan)),
     ("fatan2", |m, v| of_two(m, v, f32::atan2)),
     ("feval", |m, v| {
-        let formula = m.short_text(v, 0);
+        let Some(formula) = m.known_text(v, 0) else { return true };
+        let formula = within(&formula, MOST_NAME);
         // Reading it takes about as long as an operation for each letter.
         m.spend(formula.len() * 64);
-        if let Err(why) = evaluate(&formula, &mut m.state) {
+        if let Err(why) = evaluate(formula, &mut m.state) {
             m.wrong(why);
         }
         true

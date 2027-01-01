@@ -29,6 +29,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。模组没有写的，用 1.174 程序自己的默认值；它和 Native 写的不一定相同，例如 `time_multiplier` 是 0.15，Native 写 0.25。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
+- `str_store_module_setting` 读 `module_config.ini` 里某一节的设置，模组可以把自己的设置写在那里。
 - 菜单、对话和 [presentation](screens.md) 的样子和原版一样。打开其中一个时鼠标是自由的，Esc 交给脚本。AI 用 `module` 做选择。
 - 主菜单的“自定义战斗”和原版一样，执行 `game_quick_start`，再打开模组的第三个 presentation。它改动的东西在开始战役时还原。
 - 脚本让玩家进场景时，场景会打开，玩家在里面走动和战斗。
@@ -50,6 +51,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - 循环每一轮都重新读取终点。改循环变量不影响跑几轮。
 - `break_loop` 和 `continue_loop` 指最里面的循环，中间隔着几层 `try_begin` 都一样。
 - 除以 0 得 40000000。
+- 操作要用的东西不存在时，例如 127 以上的寄存器，它什么也不做，要写入的变量保持原样，日志里写明哪里不对。条件多数仍算成立。
 - `start_presentation` 要等调用它的脚本执行完，才打开 presentation。
 
 触发器每隔一个检查间隔看一次条件。条件成立，过了延迟执行后果，然后停一个 re-arm 间隔。单位在大地图上是小时，在战斗和 presentation 里是秒。
@@ -82,7 +84,8 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 | 一层层调用的脚本 | 256 层，局部变量一共 1,048,576 个 |
 | 一段文字 | 1 MiB，`{…}` 套 `{…}` 最多 32 层 |
 | 正则表达式查找的文字 | 64 KiB |
-| 字典和数组 | 一共 256 MiB，数组最多 14 维 |
+| 字典和数组 | 一共 256 MiB，数组最多 14 维，里面的整数是 32 位 |
+| 一次 `sleep_ms` | 10 秒 |
 | 一个模组写的文件 | 每个 64 MiB，一共 1 GiB |
 | 名称 | 1 KiB |
 | 地图上的队伍 | 16,384 支，每支 512 组兵 |

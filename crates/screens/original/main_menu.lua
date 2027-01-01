@@ -1,12 +1,13 @@
 -- The main menu. Its picture keeps its proportions, with black beside it. The engine gives its `version`, and in
--- `plugins` which of them run, and in `notice` what the player should know before he plays.
+-- `plugins` which of them run, in `notice` what the player should know before he plays, and in `background` the picture
+-- that `meshes.txt` of the module has as `main_menu_background`.
 --
 -- `game_variables.txt` of the module says where everything is: `{name}` is the number that it has there. Behind `or`
 -- stands what Native has. There the width of the screen is 1, and here it is 1000.
 return {
 	shape = 16 / 9, dark = true,
 
-	{ "picture", mesh = "main_menu_nord", size = { 1000, 750 } },
+	{ "picture", mesh = "{background}", size = { 1000, 750 } },
 	{ "picture", mesh = "warrider_logo",
 		at = { "({initial_game_logo_position_x} or 0.045) * 1000", "({initial_game_logo_position_y} or 0.54) * 1000" },
 		size = { "({initial_game_logo_size_x} or 0.2) * 1000", "({initial_game_logo_size_y} or 0.07) * 1000" } },

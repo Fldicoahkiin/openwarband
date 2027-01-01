@@ -204,7 +204,10 @@ impl Machine {
     pub(crate) fn split_answer(&mut self, answer: &str) -> [i64; 2] {
         let (mut numbers, mut texts) = (0, 0);
         for part in answer.split('|') {
-            if let Ok(number) = part.trim().parse::<i64>() {
+            // Nothing between two bars is 0.
+            let number = if part.is_empty() { Ok(0) } else { part.trim().parse::<i64>() };
+            // They have 32 bits.
+            if let Ok(number) = number.map(|number| i64::from(number as i32)) {
                 if numbers < REGISTERS {
                     self.state.registers[numbers] = number;
                     numbers += 1;

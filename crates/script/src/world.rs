@@ -390,8 +390,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("store_num_parties_destroyed", |m, v| count(m, v, 1)),
     ("store_num_parties_destroyed_by_player", |m, v| count(m, v, 2)),
     ("get_mouse_map_coordinates", |m, v| {
+        let Some([old]) = m.known_positions(v, [0]) else { return true };
+        // The map lies behind everything else, and nothing is under the pointer where it ends.
+        let is_seen = m.mission.is_none() && !m.waits_for_player();
+        if !is_seen || m.data().map.ground(m.pointer_on_map).is_none() {
+            return true;
+        }
         let place = m.data().map.stand(m.pointer_on_map);
-        m.put_position(v, 0, Position { place, ..Position::default() })
+        m.put_position(v, 0, Position { place, ..old })
     }),
     ("auto_set_meta_mission_at_end_commited", |_, _| true),
     ("faction_get_color", |m, v| {
@@ -399,16 +405,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let color = faction.and_then(|at| m.state.campaign.factions.get(at)).map(|f| f.color);
         store(m, v, color.unwrap_or(0))
     }),
+    // One that is not there counts as one.
     ("is_party_skill", |m, v| {
-        let number = m.get(v, 0);
-        let skill = usize::try_from(number).ok().and_then(|at| m.data().skills.get(at));
-        if skill.is_none() {
-            m.wrong(say!("there is no skill {number}", "没有编号是 {number} 的技能"));
-        }
-        m.data()
-            .skills
-            .get(usize::try_from(number).unwrap_or(usize::MAX))
-            .is_some_and(|skill| skill.flags & EFFECTS_PARTY != 0)
+        let skill = usize::try_from(m.get(v, 0)).ok().and_then(|at| m.data().skills.get(at));
+        skill.is_none_or(|skill| skill.flags & EFFECTS_PARTY != 0)
     }),
 ];
 

@@ -48,7 +48,7 @@ fn hold(conditions: &[&str], wanted: &str, before: &str) {
 #[test]
 fn bits_are_moved_and_turned() {
     gives(
-        "store_shr $a -9 1\nstore_lshr $b -9 1\nstore_shl $c 3 4\nstore_xor $d 12 10\nstore_not $e 5\nstore_shr $f -9 64\nstore_lshr $g -9 64\nstore_shl $h 1 64",
+        "store_shr $a -9 1\nstore_lshr $b -9 1\nstore_shl $c 3 4\nstore_xor $d 12 10\nstore_not $e 5\nstore_shr $f -9 63\nstore_lshr $g -9 63\nstore_shl $h 1 63",
         [
             ("$a", -5),
             ("$b", (-9i64 as u64 >> 1) as i64),
@@ -56,8 +56,8 @@ fn bits_are_moved_and_turned() {
             ("$d", 6),
             ("$e", -6),
             ("$f", -1),
-            ("$g", 0),
-            ("$h", 0),
+            ("$g", 1),
+            ("$h", i64::MIN),
         ],
     );
     gives(
@@ -93,7 +93,7 @@ fn a_range_of_registers_is_shuffled_and_the_others_stay() {
 fn scripts_return_several_values() {
     let mut ready = Module::default()
         .script("three", "return_values 7 8 9")
-        .script("test", "call_script script_three\nstore_num_return_values $n\nstore_return_value $a\nstore_return_value $b 3\nassign $c 5\nstore_return_value $c 4\nstore_wse_version $v 2")
+        .script("test", "call_script script_three\nstore_num_return_values $n\nstore_return_value $a 1\nstore_return_value $b 3\nassign $c 5\nstore_return_value $c 4\nstore_wse_version $v 0")
         .machine();
     assert!(ready.run("test"));
     assert_eq!(["$n", "$a", "$b", "$c", "$v"].map(|name| ready.global(name)), [3, 7, 9, 5, 5]);
@@ -150,7 +150,7 @@ fn texts_are_compared_and_searched() {
             "str_is_integer \" -42 \"",
             "str_is_integer \"4.2\"",
         ],
-        "10111010",
+        "10111110",
         "",
     );
     gives(
@@ -224,12 +224,12 @@ fn regular_expressions_search_and_replace() {
         "",
     );
     let ready = after(
-        "str_regex_get_matches $a 0 \"a1 b22 c333\" \"[0-9]+\"\nstr_regex_get_matches $b 10 \"a1 b22 c333\" \"[0-9]+\" 2\nstr_store_regex_replace s5 \"Harlaus of Praven\" \"(\\w+) of (\\w+)\" \"$2: $1 ($&) $$ $3\"\ntry_begin\nstr_regex_search \"a\" \"(\"\ntry_end",
+        "str_regex_get_matches 0 \"a1 b22 c333\" \"[0-9]+\"\nstr_regex_get_matches 10 \"a1 b22 c333\" \"[0-9]+\" 2\nstr_store_regex_replace s5 \"Harlaus of Praven\" \"(\\w+) of (\\w+)\" \"$2: $1 ($&) $$ $3\"\ntry_begin\nstr_regex_search \"a\" \"(\"\ntry_end",
         |_| (),
     );
     let strings = &ready.machine.state.strings;
-    assert_eq!(["$a", "$b"].map(|name| ready.global(name)), [3, 2]);
-    assert_eq!(strings[..3], ["1", "22", "333"]);
+    assert_eq!(strings[..4], ["1", "22", "333", ""]);
+    assert_eq!(strings[10..13], ["1", "22", ""]);
     assert!(mistakes(&ready)[0].starts_with("this regular expression makes no sense"));
     assert_eq!(strings[5], "Praven: Harlaus (Harlaus of Praven) $ $3");
 }
@@ -270,10 +270,10 @@ fn numbers_with_digits_behind_the_point_have_registers() {
         "fld 1 250\nfld 2 100",
     );
     let ready = after(
-        "init_position pos1\nposition_set_y pos1 325\nfld_pos_y 1 pos1\nstr_store_float s0 1\nstr_store_float s1 1 1\nfld 2 0\nfdiv 3 1 2\nfst $a 3\nstr_store_float s2 3\nfld 128 5",
+        "init_position pos1\nposition_set_y pos1 325\nfld_pos_y 1 pos1\nstr_store_float s0 1\nstr_store_float s1 1 1\nfld 2 0\nfln 3 2\nfst $a 3\nstr_store_float s2 3\nfld 128 5",
         |_| (),
     );
-    assert_eq!(ready.machine.state.strings[..3], ["3.25000", "3.2", "inf"]);
+    assert_eq!(ready.machine.state.strings[..3], ["3.25000", "3.2", "-inf"]);
     assert_eq!(mistakes(&ready), ["there is no register fp128"]);
 }
 
@@ -328,7 +328,7 @@ fn dictionaries_keep_texts_numbers_and_positions() {
     assert_eq!(ready.machine.state.strings[..3], ["Ymira", "nobody", "hex"]);
     hold(
         &["dict_is_empty $d", "dict_has_key $d \"a\"", "dict_has_key $d \"b\"", "dict_is_empty 5"],
-        "0100",
+        "0101",
         "dict_create $d\ndict_set_int $d \"a\" 1",
     );
     let ready =
@@ -556,7 +556,7 @@ fn arrays_and_dictionaries_have_a_limit_together() {
 
 #[test]
 fn dictionaries_and_arrays_are_part_of_a_saved_game() {
-    let script = "dict_create $d\ndict_set_int $d \"a\" 1\narray_create $x 1 1 2\narray_set_val $x \"b\" 0 1\ndict_create $e\ndict_free $d\nfld 1 0\nfdiv 2 1 1\nfld 3 125\nreturn_values 4 5";
+    let script = "dict_create $d\ndict_set_int $d \"a\" 1\narray_create $x 1 1 2\narray_set_val $x \"b\" 0 1\ndict_create $e\ndict_free $d\nfld 1 -100\nfsqrt 2 1\nfld 3 125\nreturn_values 4 5";
     let ready = after(script, |_| ());
     let mut other = Module::default().script("test", script).machine().machine;
     other.load(&ready.machine.save()).unwrap();
@@ -585,15 +585,12 @@ fn dictionaries_and_arrays_are_part_of_a_saved_game() {
 fn what_the_module_calls_things_is_told() {
     let module = Module::default()
         .file("game_variables.txt", |_| "base_companion_limit = 20\n".into())
-        .file("module.ini", |_| "module_name = Small\n".into())
-        .script("test", "str_store_item_id s0 itm_7\nstr_store_item_mesh_name s1 itm_7\nstr_store_skill_name s2 3\nstr_store_skill_desc s3 3\nstr_store_module_setting s4 \"module name\"\nstr_store_game_variable s5 \"base companion limit\"\nstr_store_item_id s6 itm_99\noptions_get_cheat_mode $a\noptions_set_cheat_mode 1\noptions_get_cheat_mode $b\noptions_get_verbose_casualties $c\noptions_get_realistic_headshots $d");
+        .file("module_config.ini", |_| "a b = 1\n[My_Part]\na_b = 2\n".into())
+        .script("test", "str_store_item_id s0 itm_7\nstr_store_item_mesh_name s1 itm_7\nstr_store_skill_name s2 3\nstr_store_skill_desc s3 3\nstr_store_module_setting s4 \"a b\" \"My Part\"\nstr_store_game_variable s5 \"base companion limit\"\nstr_store_item_id s6 itm_99\noptions_get_cheat_mode $a\noptions_set_cheat_mode 1\noptions_get_cheat_mode $b\noptions_get_verbose_casualties $c\noptions_get_realistic_headshots $d");
     let (mut machine, global) = crate::campaign::open("called", module);
     let part = machine.program().named("test").unwrap();
     assert!(machine.run(part, &[]));
-    assert_eq!(
-        machine.state.strings[..6],
-        ["itm_sword", "sword", "Some", "About it.", "Small", "20"]
-    );
+    assert_eq!(machine.state.strings[..6], ["itm_sword", "sword", "Some", "About it.", "2", "20"]);
     assert_eq!(machine.mistakes().count(), 1);
     assert_eq!(["$a", "$b", "$c", "$d"].map(|name| global(&machine, name)), [0, 1, 0, 0]);
 }

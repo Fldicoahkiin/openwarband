@@ -201,6 +201,7 @@ impl Machine {
                 "没有编号是 {number} 的 mission template"
             ));
         };
+        self.keys.disabled.clear();
         let mut mission = Mission::new(rules, next.mission as u32, next.scene);
         mission.advantage = std::mem::take(&mut self.state.campaign.advantage);
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
@@ -366,12 +367,18 @@ impl Machine {
             return false;
         }
         let place = Place::Mission(mission.template);
+        if self.sleeps[1] > 0.0 {
+            self.sleeps[1] -= f64::from(STEP) * 1000.0;
+            return true;
+        }
         if self.scene.stands_still {
             return true;
         }
         self.shape_people(place);
         let Some(mission) = &mut self.mission else { return false };
+        let begun = mission.time;
         mission.step(ground);
+        self.state.mission_milliseconds += (mission.time - begun) * 1000.0;
         true
     }
 

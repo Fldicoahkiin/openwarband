@@ -64,7 +64,7 @@ return {
 
 | 屏 | 给它什么 | 按下的名称 |
 |---|---|---|
-| `main_menu` | 引擎的版本 `version`；`plugins` 写明载入了哪些插件；`notice` 是玩之前要知道的事，例如上次没能进入游戏 | `new_game`、`load_game`、`custom_battle`、`options`、`credits`、`quit` |
+| `main_menu` | 引擎的版本 `version`；`plugins` 写明载入了哪些插件；`notice` 是玩之前要知道的事，例如上次没能进入游戏；`background` 是模组在 `meshes.txt` 里用 `main_menu_background` 登记的图 | `new_game`、`load_game`、`custom_battle`、`options`、`credits`、`quit` |
 | `load_game` | `saves`，每行有 `title`、`day`、`time` 和文件名 `slot`；读不了时有原因 `trouble`；缺了存档时开着的插件时 `missing` 是 1，否则是 0 | `choose_save`、`restore`、`restore_all_the_same`、`delete_save`、`back` |
 | `options` | 每个选项和每个[参数](parameters.md)现在的值，用它自己的名称；`keys`，每行有 `text`、`first`、`second` | `done` |
 | `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
@@ -76,7 +76,7 @@ return {
 | `save_game` | 和 `load_game` 一样的 `saves`，多一个 `used`，总留一排空的 | `name_save`、`keep_save`、`drop_save`、`done` |
 | `battle` | `health`、`horse_health`、`rides`、`shoots`、`ammo`、`has_shield`、`shield`、`name`。脚本的 `show_hud` 能让它不出现 | |
 | `messages` | `messages`，每行有 `text`、`colour` 和过了几秒 `age` | |
-| `loading` | `share`、`said`、`hint`、`hint_number` | |
+| `loading` | `share`、`said`、`hint`、`hint_number`，以及 `background`：模组在 `meshes.txt` 里用 `loading_background` 登记的图 | |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 

@@ -183,7 +183,7 @@ fn new_parties_come_in_blocks_that_are_gone_through_backwards() {
         "order",
         Module::default().script(
             "test",
-            "try_for_range :i 0 18\nspawn_around_party p_1 pt_1\nassign :new reg0\ntry_begin\neq :i 3\nremove_party :new\ntry_end\ntry_end\ntry_for_parties :p\nlua_push_int :p\ntry_end\nlua_call \"order\" 100",
+            "try_for_range :i 0 18\nspawn_around_party p_1 pt_1\nassign :new reg0\ntry_begin\neq :i 3\nremove_party :new\ntry_end\ntry_end\ntry_for_parties :p\nlua_push_int :p\ntry_end\nlua_get_top :all\nlua_call \"order\" :all",
         ),
     );
     run(&mut machine);

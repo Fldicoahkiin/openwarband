@@ -2,7 +2,7 @@
 
 use crate::{
     floats::leading,
-    machine::{Does, Given, Machine},
+    machine::{Does, Given, MOST_NAME, Machine},
     md5::md5,
     room::Growing,
     text::{MOST_TEXT, within},
@@ -27,14 +27,40 @@ impl Machine {
     }
 }
 
-/// Two texts, in small letters if case does not matter.
-fn pair(m: &mut Machine, v: Given, case: usize) -> (String, String) {
-    let (one, other) = (m.text(v, case - 2), m.text(v, case - 1));
-    if m.get(v, case) == 0 {
-        return (one, other);
+/// Two texts, in small letters if case does not matter. Only those from A to Z have any. If one of the texts is not
+/// there, that is written down.
+fn pair(m: &mut Machine, v: Given, case: usize) -> Option<(String, String)> {
+    let (mut one, mut other) = (m.known_text(v, case - 2)?, m.known_text(v, case - 1)?);
+    if m.get(v, case) != 0 {
+        m.spend(one.len() + other.len());
+        [&mut one, &mut other].into_iter().for_each(|text| text.make_ascii_lowercase());
     }
-    m.spend((one.len() + other.len()) * 4);
-    (one.to_lowercase(), other.to_lowercase())
+    Some((one, other))
+}
+
+/// Asks about two texts. It holds if one of them is not there.
+fn compared(m: &mut Machine, v: Given, holds: fn(&str, &str) -> bool) -> bool {
+    pair(m, v, 2).is_none_or(|(one, other)| holds(&one, &other))
+}
+
+/// How many letters a text has. Those that take two units of UTF-16, such as emoji, count twice, as everywhere here.
+fn length(text: &str) -> usize {
+    if text.is_ascii() { text.len() } else { text.encode_utf16().count() }
+}
+
+/// Where a letter begins, by its number. The second half of one that counts twice is where it begins as well.
+fn place(text: &str, letter: usize) -> usize {
+    if text.is_ascii() {
+        return letter.min(text.len());
+    }
+    let mut left = letter;
+    let found = text.char_indices().find(|(_, letter)| {
+        let wide = letter.len_utf16();
+        let is_here = left < wide;
+        left = left.saturating_sub(wide);
+        is_here
+    });
+    found.map_or(text.len(), |(at, _)| at)
 }
 
 fn no_letter(index: i64, count: usize) -> Words {
@@ -44,40 +70,41 @@ fn no_letter(index: i64, count: usize) -> Words {
     )
 }
 
-/// The letter with this number, counted from 0.
-fn letter(m: &mut Machine, text: &str, index: i64) -> Option<char> {
-    let found = usize::try_from(index).ok().and_then(|at| text.chars().nth(at));
+/// The unit of UTF-16 with this number, counted from 0.
+fn letter(m: &mut Machine, text: &str, index: i64) -> Option<u16> {
+    let found = usize::try_from(index).ok().and_then(|at| text.encode_utf16().nth(at));
     if found.is_none() {
-        m.wrong(no_letter(index, text.chars().count()));
+        m.wrong(no_letter(index, length(text)));
     }
     found
 }
 
-/// Whether one letter is of a kind, or all are.
+/// Whether one letter is of a kind, or all are. It holds for one that is not there.
 fn is_of(m: &mut Machine, v: Given, kind: fn(char) -> bool) -> bool {
-    let text = m.text(v, 0);
+    let Some(text) = m.known_text(v, 0) else { return true };
     match m.or(v, 1, -1) {
         -1 => text.chars().all(kind),
-        index => letter(m, &text, index).is_some_and(kind),
+        index => {
+            letter(m, &text, index).is_none_or(|unit| char::from_u32(unit.into()).is_some_and(kind))
+        }
     }
 }
 
 /// Where a text begins within another one for the first or the last time, as a number of letters. It has to
 /// begin between the two letters that are given.
 fn found(m: &mut Machine, v: Given, last: bool) -> bool {
-    let (text, wanted) = (m.text(v, 1), m.text(v, 2));
-    let count = text.chars().count() as i64;
+    let (Some(text), Some(wanted)) = (m.known_text(v, 1), m.known_text(v, 2)) else { return true };
+    let count = length(&text) as i64;
     let (start, end) = (m.or(v, 3, 0), m.or(v, 4, count - 1));
     let mut at = -1;
     if (0..count).contains(&start) && (start..count).contains(&end) {
-        let place = |letter: i64| text.char_indices().nth(letter as usize).map_or(0, |(at, _)| at);
-        let (from, to) = (place(start), place(end));
+        let [from, to] = [start, end].map(|letter| place(&text, letter as usize));
         // So much of the text that one beginning at the last letter still fits.
         let limit = text.floor_char_boundary(to + wanted.len().max(1));
         let part = &text[from..limit.max(from)];
         let found = if last { part.rfind(&wanted) } else { part.find(&wanted) };
         let found = found.filter(|place| from + place <= to);
-        at = found.map_or(-1, |place| start + part[..place].chars().count() as i64);
+        at = found.map_or(-1, |place| start + length(&part[..place]) as i64);
     }
     m.put(v, 0, at);
     true
@@ -98,13 +125,55 @@ fn replaced(text: &str, old: &str, new: &str) -> Growing {
 }
 
 fn change(m: &mut Machine, v: Given, how: fn(&str) -> String) -> bool {
-    let text = m.text(v, 1);
-    m.store_made(v, 0, &how(&text))
+    m.known_text(v, 1).is_none_or(|text| m.store_made(v, 0, &how(&text)))
 }
 
-/// Reads a text and the regular expression for it.
+/// A text as regular expressions see it: each of its bytes is a letter, and `^` is the end of a line.
+fn by_bytes(text: &str) -> String {
+    text.bytes().map(|byte| if byte == b'^' { '\n' } else { char::from(byte) }).collect()
+}
+
+/// The text back again. Where somebody has cut a letter in two, there is a mark for that.
+fn of_bytes(text: &str) -> String {
+    let bytes: Vec<_> = text.chars().map(|letter| letter as u8).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Lets `\w`, `\d` and `\s` mean letters, digits and spaces of ASCII, as they do for expressions of bytes.
+fn of_ascii(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let (mut letters, mut is_within) = (pattern.chars(), false);
+    while let Some(letter) = letters.next() {
+        if letter != '\\' {
+            is_within = if is_within { letter != ']' } else { letter == '[' };
+            out.push(letter);
+            continue;
+        }
+        let Some(after) = letters.next() else {
+            out.push(letter);
+            break;
+        };
+        let kind = match after.to_ascii_lowercase() {
+            'w' => "word",
+            'd' => "digit",
+            's' => "space",
+            _ => {
+                out.extend([letter, after]);
+                continue;
+            }
+        };
+        let (open, close) = if is_within { ("", "") } else { ("[", "]") };
+        let not = if after.is_ascii_uppercase() { "^" } else { "" };
+        out += &format!("{open}[:{not}{kind}:]{close}");
+    }
+    out
+}
+
+/// Reads a text and the regular expression for it, both as [`by_bytes`] gives them. The answer is nothing if one of
+/// them is not there or makes no sense.
 fn expression(m: &mut Machine, v: Given, at: usize, whole: bool) -> Option<(String, Regex)> {
-    let (text, mut pattern) = (m.text(v, at), m.short_text(v, at + 1));
+    let (text, pattern) = (m.known_text(v, at)?, m.known_text(v, at + 1)?);
+    let (text, mut pattern) = (by_bytes(&text), of_ascii(&by_bytes(within(&pattern, MOST_NAME))));
     m.spend(pattern.len() * 4096 + text.len() * 16);
     if text.len() > MOST_SEARCHED {
         m.wrong(say!(
@@ -145,8 +214,9 @@ fn searched<T>(m: &mut Machine, answer: Result<T, fancy_regex::Error>) -> Option
     answer.ok()
 }
 
+/// It holds for an expression that makes no sense.
 fn matches(m: &mut Machine, v: Given, whole: bool) -> bool {
-    let Some((text, regex)) = expression(m, v, 0, whole) else { return false };
+    let Some((text, regex)) = expression(m, v, 0, whole) else { return true };
     let answer = regex.is_match(&text);
     searched(m, answer).unwrap_or(false)
 }
@@ -198,13 +268,21 @@ fn replace_found(m: &mut Machine, text: &str, regex: &Regex, format: &str) -> Op
 
 /// Name and text of a skill, or nothing if there is none with this number.
 fn skill(m: &mut Machine, v: Given) -> Option<[String; 2]> {
-    let number = m.get(v, 1);
-    let found = usize::try_from(number).ok().and_then(|at| m.data().skills.get(at));
-    let texts = found.map(|skill| [skill.name.clone(), skill.text.clone()]);
-    if texts.is_none() {
-        m.wrong(say!("there is no skill {number}", "没有编号是 {number} 的技能"));
-    }
-    texts
+    let found = usize::try_from(m.get(v, 1)).ok().and_then(|at| m.data().skills.get(at));
+    found.map(|skill| [skill.name.clone(), skill.text.clone()])
+}
+
+/// The registers for texts from one on, so many of them or up to the last one. That the first one is not there is
+/// written down.
+fn registers(m: &mut Machine, v: Given, at: usize, count: i64) -> Option<std::ops::Range<usize>> {
+    let start = m.known_register(v, at)?;
+    let end = start.saturating_add(usize::try_from(count).unwrap_or(0));
+    Some(start..end.min(m.state.strings.len()))
+}
+
+/// So many at most. 0 is no limit.
+fn limit(most: i64) -> i64 {
+    if most > 0 { most } else { i64::MAX }
 }
 
 fn item(m: &mut Machine, v: Given) -> Option<usize> {
@@ -217,91 +295,80 @@ fn item(m: &mut Machine, v: Given) -> Option<usize> {
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
-    ("str_equals", |m, v| {
-        let (one, other) = pair(m, v, 2);
-        one == other
-    }),
-    ("str_contains", |m, v| {
-        let (text, part) = pair(m, v, 2);
-        text.contains(&part)
-    }),
-    ("str_starts_with", |m, v| {
-        let (text, part) = pair(m, v, 2);
-        text.starts_with(&part)
-    }),
-    ("str_ends_with", |m, v| {
-        let (text, part) = pair(m, v, 2);
-        text.ends_with(&part)
-    }),
+    ("str_equals", |m, v| compared(m, v, |one, other| one == other)),
+    ("str_contains", |m, v| compared(m, v, |text, part| text.contains(part))),
+    ("str_starts_with", |m, v| compared(m, v, |text, part| text.starts_with(part))),
+    ("str_ends_with", |m, v| compared(m, v, |text, part| text.ends_with(part))),
     ("str_is_alpha", |m, v| is_of(m, v, char::is_alphabetic)),
     ("str_is_digit", |m, v| is_of(m, v, |letter| letter.is_ascii_digit())),
     ("str_is_whitespace", |m, v| is_of(m, v, char::is_whitespace)),
     ("str_length", |m, v| {
-        let count = m.text(v, 1).chars().count();
-        m.put(v, 0, count as i64);
+        let count = m.known_text(v, 1).map(|text| length(&text) as i64);
+        count.into_iter().for_each(|count| m.put(v, 0, count));
         true
     }),
     ("str_index_of", |m, v| found(m, v, false)),
     ("str_last_index_of", |m, v| found(m, v, true)),
     ("str_get_char", |m, v| {
-        let text = m.text(v, 1);
+        let Some(text) = m.known_text(v, 1) else { return true };
         if let Some(letter) = letter(m, &text, m.get(v, 2)) {
-            m.put(v, 0, u32::from(letter).into());
+            m.put(v, 0, letter.into());
         }
         true
     }),
     ("str_to_num", |m, v| {
-        let value = leading(&m.text(v, 1));
+        let Some(value) = m.known_text(v, 1).map(|text| leading(&text)) else { return true };
         let unit = if m.get(v, 2) != 0 { m.state.multiplier as f64 } else { 1.0 };
         m.put(v, 0, (value * unit) as i64);
         true
     }),
     ("str_compare", |m, v| {
-        let (one, other) = pair(m, v, 3);
+        let Some((one, other)) = pair(m, v, 3) else { return true };
         m.put(v, 0, one.cmp(&other) as i64);
         true
     }),
     ("str_split", |m, v| {
-        let (text, sign) = (m.text(v, 2), m.text(v, 3));
-        let (first, skips) = (m.get(v, 1), m.get(v, 4) != 0);
-        let most = usize::try_from(m.get(v, 5)).ok().filter(|most| *most > 0);
-        let room = usize::try_from(first).ok().and_then(|at| m.state.strings.len().checked_sub(at));
-        let Some(room) = room.filter(|_| !sign.is_empty()) else {
-            m.wrong(say!(
-                "a text is split at another one that is not empty, into registers from s0 to s127",
-                "拆分文字要给出不为空的分隔符，结果放进 s0 到 s127"
-            ));
+        let (Some(text), Some(sign)) = (m.known_text(v, 2), m.known_text(v, 3)) else {
             return true;
         };
+        let (skips, most) = (m.get(v, 4) != 0, limit(m.get(v, 5)));
+        let Some(room) = registers(m, v, 1, most) else { return true };
+        if sign.is_empty() {
+            m.wrong(say!(
+                "a text cannot be split at nothing; write what stands between its parts",
+                "拆分文字要给出分隔符，不能为空"
+            ));
+            return true;
+        }
         let parts = text.split(&sign).filter(|part| !(skips && part.is_empty()));
         let mut count = 0;
-        for part in parts.take(most.unwrap_or(room).min(room)) {
+        for (register, part) in room.zip(parts) {
             m.spend(part.len());
-            m.state.strings[first as usize + count] = part.to_owned();
+            m.state.strings[register] = part.to_owned();
             count += 1;
         }
-        m.put(v, 0, count as i64);
+        m.put(v, 0, count);
         true
     }),
     ("str_sort", |m, v| {
-        let (first, count) = (m.get(v, 0), m.or(v, 1, 128));
         let (any_case, is_down) = (m.get(v, 2) != 0, m.get(v, 3) != 0);
-        let strings = &mut m.state.strings;
-        let start = usize::try_from(first).unwrap_or(usize::MAX).min(strings.len());
-        let end = strings.len().min(start.saturating_add(usize::try_from(count).unwrap_or(0)));
-        let list = &mut strings[start..end];
+        let Some(all) = registers(m, v, 0, m.get(v, 1)) else { return true };
+        let list = &mut m.state.strings[all];
         let bytes: usize = list.iter().map(String::len).sum();
-        list.sort_by_cached_key(|text| if any_case { text.to_lowercase() } else { text.clone() });
+        match any_case {
+            true => list.sort_by_cached_key(|text| text.to_ascii_lowercase()),
+            false => list.sort(),
+        }
         if is_down {
             list.reverse();
         }
         m.spend(bytes * 8);
         true
     }),
-    ("str_store_lower", |m, v| change(m, v, str::to_lowercase)),
-    ("str_store_upper", |m, v| change(m, v, str::to_uppercase)),
+    ("str_store_lower", |m, v| change(m, v, str::to_ascii_lowercase)),
+    ("str_store_upper", |m, v| change(m, v, str::to_ascii_uppercase)),
     ("str_store_trim", |m, v| {
-        let text = m.text(v, 1);
+        let Some(text) = m.known_text(v, 1) else { return true };
         let text = match m.get(v, 2) {
             0 => text.trim(),
             1 => text.trim_start(),
@@ -311,17 +378,21 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.store_made(v, 0, text)
     }),
     ("str_store_replace", |m, v| {
-        let (text, old, new) = (m.text(v, 1), m.text(v, 2), m.text(v, 3));
+        let [text, old, new] = [1, 2, 3].map(|at| m.known_text(v, at));
+        let Some(((text, old), new)) = text.zip(old).zip(new) else { return true };
         m.store_made(v, 0, replaced(&text, &old, &new).text())
     }),
     ("str_store_md5", |m, v| {
-        let text = m.text(v, 1);
+        // What ends a line in a text of a module does so here.
+        let Some(text) = m.known_text(v, 1).map(|text| text.replace('^', "\n")) else {
+            return true;
+        };
         m.spend(text.len() * 4);
         m.store_made(v, 0, &md5(text.as_bytes()))
     }),
     ("str_store_substring", |m, v| {
-        let text = m.text(v, 1);
-        let count = text.chars().count() as i64;
+        let Some(text) = m.known_text(v, 1) else { return true };
+        let count = length(&text) as i64;
         let start = m.or(v, 2, 0);
         let length = m.or(v, 3, count.saturating_sub(start));
         if start < 0 || length < 0 || start.saturating_add(length) > count {
@@ -331,16 +402,19 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             ));
             return true;
         }
-        let part: String = text.chars().skip(start as usize).take(length as usize).collect();
-        m.store_made(v, 0, &part)
+        let [from, to] = [start, start + length].map(|letter| place(&text, letter as usize));
+        m.store_made(v, 0, &text[from..to])
     }),
     ("str_store_reverse", |m, v| change(m, v, |text| text.chars().rev().collect())),
     ("str_store_join", |m, v| {
-        let (first, count, sign) = (m.get(v, 1), m.get(v, 2), m.text(v, 3));
-        let start = usize::try_from(first).unwrap_or(usize::MAX);
-        let count = usize::try_from(count).unwrap_or(0);
+        let Some(all) = registers(m, v, 1, m.get(v, 2)) else { return true };
+        if all.is_empty() {
+            return true;
+        }
+        // Without anything between them, they stand right behind each other.
+        let sign = if v.count > 3 { m.known_text(v, 3) } else { None }.unwrap_or_default();
         let mut out = Growing::default();
-        for (at, text) in m.state.strings.iter().skip(start).take(count).enumerate() {
+        for (at, text) in m.state.strings[all].iter().enumerate() {
             if (at > 0 && !out.push(&sign)) || !out.push(text) {
                 break;
             }
@@ -350,22 +424,23 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("str_store_replace_spaces_with_underscores", |m, v| change(m, v, |t| t.replace(' ', "_"))),
     ("str_store_replace_underscores_with_spaces", |m, v| change(m, v, |t| t.replace('_', " "))),
     ("str_store_multiplayer_profile_name", |m, v| {
-        let number = m.get(v, 1);
-        if number != 0 {
-            m.wrong(say!("there is no profile {number}", "没有编号是 {number} 的多人角色"));
+        if m.get(v, 1) != 0 {
             return true;
         }
         let name = m.state.player_name.clone();
         m.store_made(v, 0, &name)
     }),
     ("str_store_module_setting", |m, v| {
-        // With a section, the file with the options of WSE2 is meant.
-        let name = m.short_text(v, 1).replace(' ', "_");
-        let found = m.data().settings.get(&name).filter(|_| v.count < 3).cloned();
+        let (Some(name), Some(section)) = (m.known_text(v, 1), m.known_text(v, 2)) else {
+            return true;
+        };
+        let place = [section, name].map(|own| within(&own, MOST_NAME).replace(' ', "_"));
+        let found = m.data().sections.get(&place).cloned();
         m.store_made(v, 0, &found.unwrap_or_default())
     }),
     ("str_store_game_variable", |m, v| {
-        let name = m.short_text(v, 1).replace(' ', "_");
+        let Some(name) = m.known_text(v, 1) else { return true };
+        let name = within(&name, MOST_NAME).replace(' ', "_");
         let found = m.data().game_variables.get(&name).cloned();
         m.store_made(v, 0, &found.unwrap_or_default())
     }),
@@ -373,8 +448,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("str_store_skill_desc", |m, v| skill(m, v).is_none_or(|[_, text]| m.store_made(v, 0, &text))),
     ("str_store_float", |m, v| {
         let digits = usize::try_from(m.or(v, 2, 5)).unwrap_or(5).min(100);
-        let text = m.float_text(v, 1, digits);
-        m.store_made(v, 0, &text)
+        m.float_text(v, 1, digits).is_none_or(|text| m.store_made(v, 0, &text))
     }),
     ("str_sanitize", |m, v| {
         let register = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
@@ -392,32 +466,28 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.store_made(v, 0, &mesh)
     }),
     ("str_is_integer", |m, v| {
-        let text = m.text(v, 0);
+        let Some(text) = m.known_text(v, 0) else { return true };
         let text = text.trim();
-        text.strip_prefix('-').unwrap_or(text).bytes().all(|byte| byte.is_ascii_digit())
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
     }),
     ("str_regex_match", |m, v| matches(m, v, true)),
     ("str_regex_search", |m, v| matches(m, v, false)),
     ("str_regex_get_matches", |m, v| {
-        let Some((text, regex)) = expression(m, v, 2, false) else { return true };
-        let most = usize::try_from(m.get(v, 4)).ok().filter(|most| *most > 0);
-        let first = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
-        let room = m.state.strings.len().saturating_sub(first);
-        let mut count = 0;
-        for found in regex.find_iter(&text).take(most.unwrap_or(room).min(room)) {
+        let Some((text, regex)) = expression(m, v, 1, false) else { return true };
+        let Some(room) = registers(m, v, 0, limit(m.get(v, 3))) else { return true };
+        for (register, found) in room.zip(regex.find_iter(&text)) {
             let Some(found) = searched(m, found) else { break };
             m.spend((text.len() - found.start()) * 4 + 4096);
-            m.state.strings[first + count] = found.as_str().to_owned();
-            count += 1;
+            m.state.strings[register] = of_bytes(found.as_str());
         }
-        m.put(v, 0, count as i64);
         true
     }),
     ("str_store_regex_replace", |m, v| {
         let Some((text, regex)) = expression(m, v, 1, false) else { return true };
-        let format = m.text(v, 3);
+        let Some(format) = m.known_text(v, 3).map(|text| by_bytes(&text)) else { return true };
         match replace_found(m, &text, &regex, &format) {
-            Some(made) => m.store_made(v, 0, made.text()),
+            Some(made) => m.store_made(v, 0, &of_bytes(made.text())),
             None => true,
         }
     }),

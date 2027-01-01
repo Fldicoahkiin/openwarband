@@ -429,18 +429,36 @@ fn keys_do_what_the_player_has_set_unless_a_script_takes_them() {
 }
 
 #[test]
+fn a_script_can_have_the_game_stand_still_for_a_while() {
+    let module = Module::default()
+        .script("sleeps", "sleep_ms 100\nsleep_ms 50")
+        .script("asks", "store_application_time $now");
+    let (mut machine, global) = open("sleeps", module);
+    call(&mut machine, "sleeps");
+    (0..5).for_each(|_| machine.step(50.0));
+    call(&mut machine, "asks");
+    assert_eq!(global(&machine, "$now"), 100);
+    // However long a script wants it, it ends.
+    (0..9).for_each(|_| call(&mut machine, "sleeps"));
+    machine.call("sleep_ms", &[crate::handed(i64::MAX)]).unwrap();
+    (0..201).for_each(|_| machine.step(50.0));
+    call(&mut machine, "asks");
+    assert_eq!(global(&machine, "$now"), 150);
+}
+
+#[test]
 fn clocks_go_on_with_the_steps_of_the_game() {
     let module = Module::default()
-        .script("sets", "timer_reset 3\nmtsrand 5489\nstore_mul :most 65536 65536\nval_sub :most 1\nmtrand $first 0 :most")
-        .script("asks", "timer_get_elapsed_time $passed 3\ntimer_get_elapsed_time $other 4\nstore_application_time $all\nget_time $now\nget_time $local 1");
+        .script("sets", "timer_reset 3 1\ntimer_reset 5\nmtsrand 5489\nstore_mul :most 65536 65536\nval_sub :most 1\nmtrand $first 0 :most")
+        .script("asks", "timer_get_elapsed_time $passed 3\ntimer_get_elapsed_time $other 5\nstore_application_time $all\nget_time $now\nget_time $local 1");
     let (mut machine, global) = open("clocks", module);
     machine.now = [1000, 4600];
     machine.step(100.0);
     call(&mut machine, "sets");
-    (0..5).for_each(|_| machine.step(50.0));
+    (0..5).for_each(|_| machine.step(500.0));
     call(&mut machine, "asks");
     let names = ["$passed", "$other", "$all", "$now", "$local"];
-    assert_eq!(names.map(|name| global(&machine, name)), [250, 350, 350, 1000, 4600]);
+    assert_eq!(names.map(|name| global(&machine, name)), [2, 0, 2600, 1000, 4600]);
     // The first number of the standard generator with this seed.
     assert_eq!(global(&machine, "$first"), 3_499_211_612);
 }

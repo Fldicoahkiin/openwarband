@@ -248,6 +248,8 @@ pub struct Machine {
     pub hurry: f64,
     /// Something lies over the game that the player has opened himself, and time stands still.
     pub holds: bool,
+    /// Milliseconds for which a script wants the whole game to stand still, and a battle or visit in it.
+    pub(crate) sleeps: [f64; 2],
     /// What scripts show over the picture.
     pub screens: Screens,
     /// The files that menus and talks are made from.
@@ -302,6 +304,8 @@ pub struct Machine {
     pub(crate) struck: Vec<Struck>,
     /// What functions in Lua a script can call.
     pub lua: Lua,
+    /// A function in Lua wants the `lua_call` that runs it to fail. It says so here.
+    pub lua_fails: bool,
     pub editing: Editing,
     pub touching: Touching,
     /// How much nearer everything looks when the player looks closely.
@@ -400,6 +404,7 @@ impl Machine {
             storage: None,
             keys: Keys::default(),
             holds: false,
+            sleeps: [0.0; 2],
             waits: false,
             hurry: 1.0,
             screens: Screens::default(),
@@ -431,6 +436,7 @@ impl Machine {
             struck: vec![],
             missions: 0,
             lua: Lua::default(),
+            lua_fails: false,
             editing: Editing::default(),
             touching: Touching::default(),
             zoom: 1.0,
@@ -911,6 +917,10 @@ impl Machine {
 
     /// A text by a value: a register for texts, or a text of the module. It is not filled in.
     fn text_at(&self, value: i64) -> &str {
+        self.find_text(value).map_or("", String::as_str)
+    }
+
+    fn find_text(&self, value: i64) -> Option<&String> {
         let (texts, at) = match kind(value) {
             0 => (&self.state.strings, value),
             QUICK_STRING => (&self.texts.quick, number(value)),
@@ -918,7 +928,7 @@ impl Machine {
             GIVEN_TEXT => (&self.given_texts, number(value)),
             _ => (&self.texts.strings, self.number_at(value)),
         };
-        usize::try_from(at).ok().and_then(|at| texts.get(at)).map_or("", String::as_str)
+        usize::try_from(at).ok().and_then(|at| texts.get(at))
     }
 
     /// The text that a value stands for, with everything in it filled in.
@@ -950,19 +960,48 @@ impl Machine {
         out
     }
 
+    /// The same, or nothing if there is no such text, which is written down.
+    pub(crate) fn known_text(&mut self, given: Given, at: usize) -> Option<String> {
+        let value = if at < given.count { self.raw(given, at) } else { -1 };
+        if self.find_text(value).is_none() {
+            let number = if at < given.count { self.get(given, at) } else { -1 };
+            self.wrong(match kind(value) {
+                0 if value >= 0 => {
+                    say!(
+                        "there is no register s{number} for texts",
+                        "没有 s{number} 这个文字寄存器"
+                    )
+                }
+                _ => {
+                    say!("there is no text with the number {number}", "没有编号是 {number} 的文字")
+                }
+            });
+            return None;
+        }
+        Some(self.text(given, at))
+    }
+
     /// A name, or another text that many things have one of.
     pub(crate) fn short_text(&mut self, given: Given, at: usize) -> String {
         within(&self.text(given, at), MOST_NAME).to_owned()
     }
 
+    /// The register for texts that a value names, or nothing if there is none, which is written down.
+    pub(crate) fn known_register(&mut self, given: Given, at: usize) -> Option<usize> {
+        let number = self.get(given, at);
+        let register = usize::try_from(number).ok().filter(|at| *at < self.state.strings.len());
+        if register.is_none() {
+            self.wrong(say!(
+                "there is no register s{number} for texts",
+                "没有 s{number} 这个文字寄存器"
+            ));
+        }
+        register
+    }
+
     pub(crate) fn put_text(&mut self, given: Given, at: usize, text: String) {
-        let register = self.get(given, at);
-        match usize::try_from(register).ok().and_then(|at| self.state.strings.get_mut(at)) {
-            Some(place) => *place = text,
-            None => self.wrong(say!(
-                "there is no register s{register} for texts",
-                "没有 s{register} 这个文字寄存器"
-            )),
+        if let Some(register) = self.known_register(given, at) {
+            self.state.strings[register] = text;
         }
     }
 

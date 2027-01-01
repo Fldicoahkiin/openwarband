@@ -7,7 +7,7 @@ use crate::{
     sight::Holder,
     teams::look_at_all,
 };
-use glam::{Mat3, Quat, Vec3, Vec3Swizzles};
+use glam::{Mat3, Quat, Vec3};
 use openwarband_mission::{
     AgentId, Extras, Frame, MOST_CHANGED, MOST_CHANGED_OF_ALL, Mission, Turn, on_what,
 };
@@ -317,23 +317,22 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_position(v, 1, Position::from(Frame { at, axes: ray.axes }))
     }),
     ("position_align_to_ground", |m, v| {
-        let (up, sets) = (or(m, v, 1, 0) != 0, or(m, v, 2, 0) != 0);
-        let mut frame = Frame::from(m.position(v, 0));
+        let (ahead, sets) = (or(m, v, 1, 0) != 0, or(m, v, 2, 0) != 0);
+        let Some([position]) = m.known_positions(v, [0]) else { return true };
+        let mut frame = Frame::from(position);
         let below = [Vec3::Z * 0.5, Vec3::NEG_Z * FAR].map(|off| frame.at + off);
         let Some(touch) = m.ask_ground(|ground| ground.touches(below[0], below[1])) else {
             return true;
         };
-        // The way ahead stays as it is, seen from above.
+        // Whatever way it looked, it turns to the north first.
         let normal = touch.normal;
-        let ahead = frame.axes.y_axis.with_z(0.0).normalize_or(Vec3::Y);
-        let along = (ahead - normal * ahead.dot(normal)).normalize_or(Vec3::Y);
-        frame.axes = match up {
-            true => Mat3::from_cols(along.cross(normal), along, normal),
-            false => {
-                // It leans forwards and backwards, and not to its sides.
-                let slope = along.z.atan2(along.xy().length());
-                Mat3::from_cols(ahead.cross(Vec3::Z), ahead, Vec3::Z) * Mat3::from_rotation_x(slope)
-            }
+        let right = match ahead {
+            true => normal.cross(Vec3::Z).normalize_or(Vec3::X),
+            false => Vec3::Y.cross(normal).normalize_or(Vec3::X),
+        };
+        frame.axes = match ahead {
+            true => Mat3::from_cols(right, normal, right.cross(normal)),
+            false => Mat3::from_cols(right, normal.cross(right), normal),
         };
         if sets {
             frame.at = touch.at;
