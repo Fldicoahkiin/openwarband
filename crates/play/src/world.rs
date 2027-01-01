@@ -205,11 +205,6 @@ impl World {
         self.camera.start(foot + DVec3::Z * 1.4, yaw, &self.scene);
     }
 
-    /// Whether others play the same game, who do not wait for this computer.
-    pub fn is_shared(&self) -> bool {
-        self.module.as_ref().is_some_and(|module| module.others.is_some())
-    }
-
     /// Where the engine's own camera looks: to the left of +Y, and upwards.
     pub(crate) fn camera_looks(&self) -> [f64; 2] {
         if self.sight().is_some() { self.watch.looks() } else { self.camera.looks() }

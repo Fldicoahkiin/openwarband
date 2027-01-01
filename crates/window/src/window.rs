@@ -457,8 +457,6 @@ fn play_one(
     let mut told = String::new();
     let mut settled = false;
     let mut times = Times::default();
-    // Seconds that a step has taken lately.
-    let mut step_takes = 0.0;
     let mut before = start;
     let (mut pictures, mut counted) = (0u32, start);
     loop {
@@ -472,13 +470,7 @@ fn play_one(
         // The game waits for whoever changes the scene as well.
         let free = free && !bench.on;
         let due = match free {
-            true => {
-                let shared = session.play.plugins.world().is_shared();
-                session.play.advance(
-                    length,
-                    if shared { openwarband_play::MOST_STEPS } else { affords(step_takes) },
-                )
-            }
+            true => session.play.advance(length),
             false => Due { steps: 0, part: session.part, lost: Ticks::default() },
         };
         lost += due.lost.0 as i64;
@@ -566,12 +558,7 @@ fn play_one(
             return Ok(Some(over));
         }
         if free {
-            let began = Instant::now();
             session.play.run(due, length);
-            if due.steps > 0 {
-                let takes = began.elapsed().as_secs_f64() / due.steps as f64;
-                step_takes += (takes - step_takes) * 0.25;
-            }
             session.follow_mission();
             session.part = due.part;
             session.hear(due.played(length).seconds())?;
@@ -639,14 +626,6 @@ fn play_one(
             None => {}
         }
     }
-}
-
-/// How many steps a picture makes up for if each takes so many seconds. Where the computer does not get done with
-/// them, the game goes on slowly, and the pictures still come one after the other.
-fn affords(step_takes: f64) -> u64 {
-    /// Seconds that the steps of a picture may take together.
-    const MOST: f64 = 0.025;
-    ((MOST / step_takes.max(1e-6)) as u64).clamp(1, openwarband_play::MOST_STEPS)
 }
 
 /// Lets this thread run as soon as there is an event, even when all processors are busy. It only
