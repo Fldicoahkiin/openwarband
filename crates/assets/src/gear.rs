@@ -200,10 +200,10 @@ impl Chooser {
             arms.has_blade = fights.is_some();
         }
         // Nobody goes without one, if there is any.
-        if fights.is_none() && !arms.can_fight {
+        if fights.is_none() && !arms.has_polearm && !arms.has_blade {
             fights = self.take(left, &[POLEARM], true);
+            arms.has_polearm = fights.is_some();
         }
-        arms.can_fight |= fights.is_some();
         let more = fights
             .or_else(|| self.take(left, &[THROWN], false))
             .or_else(|| self.take(left, &blades, false));
@@ -235,10 +235,8 @@ struct Arms {
     has_ammunition: bool,
     has_free_hand: bool,
     has_shield: bool,
-    /// These two are of the kind that everybody takes one of.
     has_polearm: bool,
     has_blade: bool,
-    can_fight: bool,
 }
 
 #[cfg(test)]
@@ -347,5 +345,13 @@ mod tests {
         // No shield goes with an axe for both hands, and another quiver is better than nothing.
         assert_eq!(takes(&[4, 2, 1]), [4]);
         assert_eq!(takes(&[0, 1, 1, 4]), [0, 1, 4, 1]);
+    }
+
+    #[test]
+    fn a_polearm_that_nobody_goes_without_is_the_only_one() {
+        // With the number -1, the draws of 0, 2 and 9 are 0.991, 0.512 and 0.332. None is below 0.283, so that he gets the
+        // dearest one below 0.567. For the next place, 0.332 would be low enough.
+        let table: [(i64, i64); 10] = std::array::from_fn(|item| (POLEARM, item as i64 % 9 * 10));
+        assert_eq!(chosen(SOLDIER, &table, &[0, 2, 9]).0, [(0, 2)]);
     }
 }
