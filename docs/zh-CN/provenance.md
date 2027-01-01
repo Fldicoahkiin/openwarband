@@ -17,10 +17,10 @@ OpenWarband 照原版的规则重新写成，贡献代码的人要说得清每�
    - [Warband Script Enhancer](https://github.com/Ruslan-700/WSE) 4.8.5，作者 cmpxchg8b，K700 接着维护。原版引擎的数据结构和四百多个操作看它。
    - [TerrainGen](https://github.com/Swyter/warband-terraingen)，作者 cmpxchg8b，由 Swyter 找回。它从地形代码生成和原版一样的地形。
    - [ModuleSystem++](https://github.com/Swyter/modulesystem-plus-plus)，作者 cmpxchg8b，是模块系统的编译器。
-4. 战团 1.174 程序的规则说明。伤害、速度、镜头这类文件里没有写的规则，从程序本身读出来。读程序的人用自己的话写下规则：什么时候算、用到什么、公式、上下限和例外；写引擎的人只看这份说明，不看代码。
+4. 战团 1.174 和 WSE2 1.1.5.9 程序的规则说明。伤害、速度、镜头这类文件里没有写的规则，从程序本身读出来。读程序的人用自己的话写下规则：什么时候算、用到什么、公式、上下限和例外；写引擎的人只看这份说明，不看代码。
 5. 运行中的游戏：用来核对规则，或补上还缺的。用脚本操作读出数值，不照画面估计。已经量过的在[量出来的数值](measurements.md)里。
 
-WSE2 加的操作，看 [WSE2](https://github.com/Ruslan-700/WSE2-Releases) 公开的说明和头文件，那里没写的，在运行中的 WSE2 里量。
+WSE2 加的操作，看 [WSE2](https://github.com/Ruslan-700/WSE2-Releases) 公开的说明和头文件，那里没写或写错的，同样从 WSE2 的程序里读成规则说明。
 
 <a id="use"></a>
 ## 怎样用
@@ -30,6 +30,5 @@ WSE2 加的操作，看 [WSE2](https://github.com/Ruslan-700/WSE2-Releases) 公�
 <a id="limits"></a>
 ## 不能用的
 
-- 游戏本身的代码，不管是反编译的还是泄露的，都不放进仓库、议题和拉取请求。
-- WSE 和 WSE2 只用作者公开的源码、说明、头文件和更新记录。不反编译它们，也不用 WSE2 的 `.pdb`。
+- 游戏和 WSE2 的代码，不管是反编译的还是泄露的，都不放进仓库、议题和拉取请求。作者公开的源码、说明、头文件和更新记录可以用。
 - 仓库里不放游戏的文件、着色器和文字，也不放用它们做出的图片。测试从 `OPENWARBAND_GAME` 指定的文件夹读取游戏。
