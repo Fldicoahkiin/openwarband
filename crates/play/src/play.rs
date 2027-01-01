@@ -126,7 +126,7 @@ impl Play {
             }
         }
         if let Some(recording) = self.recording.as_mut().filter(|_| !self.full) {
-            recording.frames.push(length);
+            recording.frames.push(due.played(length));
         }
         self.check_room();
         self.plugins.frame(self.shown(due.part), due.played(length), due.part, mouse);
@@ -150,9 +150,9 @@ impl Play {
         self.input.let_go(self.clock.now());
     }
 
-    /// The half of [`Self::frame`] that comes before [`Self::run`].
-    pub fn advance(&mut self, length: Ticks) -> Due {
-        self.clock.advance(length)
+    /// The half of [`Self::frame`] that comes before [`Self::run`], with no more than so many steps.
+    pub fn advance(&mut self, length: Ticks, most: u64) -> Due {
+        self.clock.advance_by_at_most(length, most)
     }
 
     /// The moment that a picture shows. It is up to one step behind the last step, because what

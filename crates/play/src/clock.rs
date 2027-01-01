@@ -65,9 +65,14 @@ pub struct Clock {
 
 impl Clock {
     pub fn advance(&mut self, elapsed: Ticks) -> Due {
+        self.advance_by_at_most(elapsed, MOST_STEPS)
+    }
+
+    /// The same for a computer that does not get done with more than so many steps in time.
+    pub fn advance_by_at_most(&mut self, elapsed: Ticks, most: u64) -> Due {
         self.spare += elapsed.0;
         let due = self.spare / Ticks::STEP.0;
-        let steps = due.min(MOST_STEPS);
+        let steps = due.min(most.clamp(1, MOST_STEPS));
         let lost = Ticks((due - steps) * Ticks::STEP.0);
         self.spare -= due * Ticks::STEP.0;
         self.steps += steps;
@@ -105,6 +110,17 @@ mod tests {
         let due = clock.advance(Ticks::from_seconds(2.0));
         assert_eq!((due.steps, due.lost), (MOST_STEPS, Ticks((120 - MOST_STEPS) * Ticks::STEP.0)));
         assert_eq!(clock.advance(Ticks::STEP).steps, 1);
+    }
+
+    #[test]
+    fn a_slow_computer_makes_up_for_fewer_steps_and_loses_the_rest() {
+        let mut clock = Clock::default();
+        let due = clock.advance_by_at_most(Ticks(Ticks::STEP.0 * 4), 1);
+        assert_eq!((due.steps, due.lost), (1, Ticks(Ticks::STEP.0 * 3)));
+        // What has been played of that time leads to the same step and the same picture.
+        let mut again = Clock::default();
+        let length = Ticks(Ticks::STEP.0 * 4);
+        assert_eq!(again.advance(due.played(length)), Due { lost: Ticks(0), ..due });
     }
 
     #[test]
