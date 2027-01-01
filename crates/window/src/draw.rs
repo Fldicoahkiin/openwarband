@@ -315,7 +315,8 @@ impl<'a> Drawer<'a> {
         self.screens.is_some()
     }
 
-    /// Lays this over everything else, from the next picture on until the next time. Nothing without screens.
+    /// Lays this over everything else, from the next picture on until the next time, but not while the player is asked
+    /// for something that nobody may hide. Nothing without screens.
     pub fn write_over(&mut self, open: Option<&openwarband_screens::Screens>) -> Result<()> {
         let open = open.zip(self.screens.as_mut());
         self.has_top = open.is_some();
@@ -949,7 +950,9 @@ impl<'a> Drawer<'a> {
         // Menus lie over the names on the map.
         let names = self.names.filter(|_| self.on_map);
         let screens = self.screens.iter().map(|screens| screens.sheet);
-        let top = self.top.filter(|_| self.has_top);
+        // A module may have its own page for the numbers, and with that it could hide what the player is asked.
+        let asks = world.module.as_ref().is_some_and(|own| own.machine.screens.has_sealed());
+        let top = self.top.filter(|_| self.has_top && !asks);
         let sheets: Vec<_> = veil.into_iter().chain(names).chain(screens).chain(top).collect();
         let over = Over { strokes: &strokes, sheets: &sheets };
         let report = self.renderer.render_over(self.target, &frame, over)?;

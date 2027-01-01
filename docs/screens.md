@@ -81,7 +81,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `question` | `question`, `yes` and `no` of `question_box`, or of what the inventory asks before it closes | `say_yes`, `say_no` |
 | `messages` | `messages` with `text`, `colour` and `age` in seconds | |
 | `loading` | `share`, `said`, `hint`, `hint_number` and `background`, the picture that the module has in `meshes.txt` as `loading_background` | |
-| `performance` | The [numbers of how fast the game runs](script.md#performance), named at the beginning of [performance.lua](../crates/screens/original/performance.lua). It lies over everything else | |
+| `performance` | The [numbers of how fast the game runs](script.md#performance), named at the beginning of [performance.lua](../crates/screens/original/performance.lua). It lies over everything else but the question about opening a page | |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 

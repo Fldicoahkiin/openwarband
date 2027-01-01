@@ -85,6 +85,11 @@ impl Screens {
         open.find(|screen| self.is_sealed(screen)).map(|screen| screen.presentation)
     }
 
+    /// Whether the player is asked for something that no module and no plugin may hide or change, see [`SEALED`].
+    pub fn has_sealed(&self) -> bool {
+        self.sealed().is_some()
+    }
+
     /// What the controls of a screen look like.
     pub(crate) fn controls_of(&self, screen: &Screen) -> Arc<Controls> {
         if self.is_sealed(screen) { Controls::original() } else { self.controls.0.clone() }

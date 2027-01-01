@@ -81,7 +81,7 @@ return {
 | `question` | `question_box` 的 `question`、`yes`、`no`，或者物品窗口关闭前问的那一句 | `say_yes`、`say_no` |
 | `messages` | `messages`，每行有 `text`、`colour` 和过了几秒 `age` | |
 | `loading` | `share`、`said`、`hint`、`hint_number`，以及 `background`：模组在 `meshes.txt` 里用 `loading_background` 登记的图 | |
-| `performance` | [运行情况](script.md#performance)的各个数，名称写在 [performance.lua](../../crates/screens/original/performance.lua) 开头。它盖在别的上面 | |
+| `performance` | [运行情况](script.md#performance)的各个数，名称写在 [performance.lua](../../crates/screens/original/performance.lua) 开头。它盖在别的上面，只有问要不要打开网址时不出现 | |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 
