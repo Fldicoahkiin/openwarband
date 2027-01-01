@@ -5,7 +5,7 @@ use openwarband_mission::{
     Actions, AgentId, Arrival, Frame, Gear, Ground, Item, ItemKind, Kind, Level, Mission, Origin,
     Rulebook, STEP, Side, Touch, behavior,
 };
-use std::{f32::consts::PI, sync::Arc};
+use std::{cell::Cell, f32::consts::PI, sync::Arc};
 
 /// Two swords, of which the second one hurts more, a bow and arrows.
 const ITEMS: &str = "itemsfile version 3
@@ -61,8 +61,9 @@ fn go(mission: &mut Mission, ground: &dyn Ground, seconds: f32) {
     (0..(seconds / STEP) as usize).for_each(|_| mission.step(ground));
 }
 
-/// Level ground with a wall across Y 5.
-struct Wall;
+/// Level ground with a wall across Y 5, that counts who asks for it.
+#[derive(Default)]
+struct Wall(Cell<usize>);
 
 impl Ground for Wall {
     fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
@@ -70,6 +71,7 @@ impl Ground for Wall {
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        self.0.set(self.0.get() + 1);
         let wall = Touch { at: to.with_y(5.0), normal: Vec3::NEG_Y, thing: None };
         ((from.y < 5.0) != (to.y < 5.0)).then_some(wall).or_else(|| Level.touches(from, to))
     }
@@ -94,9 +96,57 @@ fn an_enemy_whom_somebody_sees_alarms_him() {
     // At his side as well, but not behind him unless he is very close.
     assert!(alarms(1, Vec3::X * 20.0, &Level));
     assert!(!alarms(1, Vec3::Y * -3.0, &Level) && alarms(1, Vec3::Y * -1.5, &Level));
-    assert!(!alarms(1, Vec3::Y * 20.0, &Wall) && alarms(1, Vec3::Y * 4.0, &Wall));
+    let wall = Wall::default();
+    assert!(!alarms(1, Vec3::Y * 20.0, &wall) && alarms(1, Vec3::Y * 4.0, &wall));
     // Neither friends nor those who are no enemies.
     assert!(!alarms(0, Vec3::Y * 20.0, &Level) && !alarms(2, Vec3::Y * 20.0, &Level));
+}
+
+#[test]
+fn he_looks_around_many_times_a_second_and_makes_up_his_mind_at_once() {
+    for level in [0, 30] {
+        let mut mission = mission();
+        let guard = come(&mut mission, 0, Vec3::ZERO, 0.0, &[SWORD]);
+        mission.agents.minds[guard].level = level;
+        // Long after the last time that he thought of what to do.
+        go(&mut mission, &Level, 3.0);
+        let other = come(&mut mission, 1, Vec3::Y * 30.0, 0.0, &[]);
+        mission.agents.minds[other].steered = true;
+        let quiet = (0..60).take_while(|_| {
+            mission.step(&Level);
+            !mission.agents.minds[guard].alarmed
+        });
+        let waited = (quiet.count() + 1) as f32 * STEP;
+        // Somebody of level 0 waits for 0.14 seconds at most, and one of level 30 for 0.125.
+        assert!(waited < if level == 0 { 0.16 } else { 0.145 }, "{level}: {waited}");
+        let mind = &mission.agents.minds[guard];
+        assert_eq!((mind.behavior, mind.behavior_target), (behavior::MELEE, Some(other)));
+    }
+}
+
+#[test]
+fn he_finds_the_only_enemy_whom_he_can_see_among_all_the_others() {
+    let mut mission = mission();
+    let guard = come(&mut mission, 0, Vec3::ZERO, 0.0, &[]);
+    // Seven thousand stand behind the wall, and one before it, farther away than all of them.
+    for n in 0..7000 {
+        let at = Vec3::new((n % 100) as f32 - 50.0, 6.0 + (n / 100) as f32, 0.0);
+        let other = come(&mut mission, 1, at, 0.0, &[]);
+        mission.agents.minds[other].steered = true;
+    }
+    let last = come(&mut mission, 1, Vec3::X * 200.0, 0.0, &[]);
+    mission.agents.minds[last].steered = true;
+    mission.agents.bodies.iter_mut().for_each(|body| body.fixed = true);
+    let wall = Wall::default();
+    let mut steps = 0;
+    while !mission.agents.minds[guard].alarmed {
+        let before = wall.0.get();
+        mission.step(&wall);
+        steps += 1;
+        // He takes several steps for them, so that no step takes long.
+        assert!(wall.0.get() - before <= 2000 && steps < 20, "{} in step {steps}", wall.0.get());
+    }
+    assert!(steps >= 4, "{steps}");
 }
 
 #[test]
@@ -126,7 +176,8 @@ fn whoever_is_not_alarmed_only_goes_where_a_script_sends_him() {
     };
     assert_eq!(state(&mission), (behavior::IDLE, false, None));
     assert!(mission.agents.bodies[guard].at.length() < 0.01);
-    mission.agents.minds[guard].goes = Some(Frame::upright(Vec3::X * 5.0, 0.0));
+    // On this way the other one stays behind him.
+    mission.agents.minds[guard].goes = Some(Frame::upright(Vec3::Y * -5.0, PI));
     mission.agents.minds[guard].rethinks = true;
     go(&mut mission, &Level, 0.1);
     assert_eq!(state(&mission), (behavior::GO_TO_POS, false, None));

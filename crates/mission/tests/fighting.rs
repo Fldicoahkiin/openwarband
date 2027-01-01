@@ -96,6 +96,7 @@ fn figure() -> Figure {
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO; 2], radius: 0.25 }],
         items: [14, 19],
         foot: Some(FOOT),
+        head: None,
     }
 }
 

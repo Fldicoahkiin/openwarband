@@ -542,7 +542,8 @@ Visitors and residents come as many as the record says or scripts have named. Fo
 - Every scene has the entry points 0 to 127. Those that its file lacks are close to its middle, or for `sf_auto_entry_points` at both ends of the field. 11 people stand in a row, 1.2 metres from each other, and the next row 1.8 metres behind them. Where something is in the way, or what they would stand on is too steep, they stand closer. The bare ground may be as steep as it likes.
 - Every 16 steps people come in at the first place of a point again. `mtef_no_auto_reset` stops that for the point with the number of the record, which may be another one than the point of the record.
 - `entry_point_set_position` moves where players come in who play with others, and not the people of records.
-- Only the player has a weapon in his hand when he comes, with `mtf_battle_mode` or `mtf_arena_fight`. All others take one when they begin to fight. They do so once they are alarmed: from the beginning with `aif_start_alarmed`, or when they see an enemy within 300 metres, or when a friend within 10 metres is alarmed. Before that they stand around, or go where a script sends them.
+- Only the player has a weapon in his hand when he comes, with `mtf_battle_mode` or `mtf_arena_fight`. All others take one when they begin to fight. They do so once they are alarmed: from the beginning with `aif_start_alarmed`, or when they see an enemy within 300 metres, or when a friend within 10 metres is alarmed. They look around about eight times a second, from their eyes to the heads of the others, and see nobody behind their backs who is farther away than 2 metres. Before that they stand around, or go where a script sends them.
+- All of them together look at 2,000 heads in a step. With more hidden enemies than that it takes longer until somebody notices the one whom he can see.
 
 <a id="gear"></a>
 ### What people take along

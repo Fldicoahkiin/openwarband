@@ -747,6 +747,7 @@ impl Machine {
             return true;
         };
         let (able, flags, division) = (troop.able(), troop.flags, troop.class as i32);
+        let level = i32::try_from(troop.level).unwrap_or(0);
         let most = troop.most_health(&self.rules) as f32;
         let left = 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0;
         let mut gear = gear_of(&troop.things, &rules.items);
@@ -786,7 +787,8 @@ impl Machine {
         // Everybody else has nothing in his hands until he takes it.
         let is_armed = self.online.role != Role::Alone || is_player && self.fights();
         let came = self.let_come(arrival, horse, who, |mission, id| {
-            mission.agents.minds[id].alarmed = alarmed;
+            let mind = &mut mission.agents.minds[id];
+            (mind.alarmed, mind.level) = (alarmed, level);
             // Whoever comes hurt can get healthy again.
             let life = &mut mission.agents.lives[id];
             (life.most, life.begun) = (most.max(1.0), most.max(1.0));

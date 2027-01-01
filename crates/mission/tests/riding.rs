@@ -76,6 +76,7 @@ fn figure(bones: usize, capsule: Capsule) -> Figure {
         capsules: vec![capsule],
         items: [bones - 1; 2],
         foot: None,
+        head: None,
     }
 }
 

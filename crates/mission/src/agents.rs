@@ -225,6 +225,8 @@ pub struct Mind {
     pub behavior: i32,
     pub combat_state: i32,
     pub alarmed: bool,
+    /// The level of his troop: the higher it is, the sooner he notices an enemy.
+    pub level: i32,
     /// Where a script sends him, and whether he fights on the way.
     pub goes: Option<Frame>,
     pub fights: bool,
@@ -256,6 +258,7 @@ impl Default for Mind {
             behavior: 0,
             combat_state: 0,
             alarmed: false,
+            level: 0,
             goes: None,
             fights: true,
             flees: false,

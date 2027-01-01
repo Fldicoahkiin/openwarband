@@ -214,6 +214,8 @@ pub struct Mission {
     pub(crate) handled: Vec<(AgentId, Handled)>,
     /// Somebody goes through what he has done already: nothing comes of it for the others.
     pub(crate) replays: bool,
+    /// Whose turn it is next to look around for an enemy.
+    pub(crate) looks_next: AgentId,
     /// A server somewhere else decides what comes of it. Here nothing is shot, dropped or picked up; whoever follows
     /// the server does that.
     pub follows: bool,
@@ -270,6 +272,7 @@ impl Mission {
             handled: vec![],
             replays: false,
             follows: false,
+            looks_next: 0,
             past: Past::default(),
         }
     }

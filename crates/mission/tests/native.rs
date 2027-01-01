@@ -3,8 +3,8 @@
 use glam::Vec3;
 use openwarband_assets::Library;
 use openwarband_mission::{
-    Arrival, FIGHTING, Fighting, Frame, Gear, Item, Kind, Level, Mission, Origin, Rulebook, STEP,
-    Side, Way,
+    Arrival, FIGHTING, Fighting, Frame, Gear, Ground, Item, Kind, Level, Mission, Origin, Rulebook,
+    STEP, Side, Touch, Way,
 };
 use openwarband_module::Settings;
 use openwarband_table::Parameters;
@@ -103,6 +103,69 @@ fn weapons_of_the_original_hit_where_they_should() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Level ground with a wall across Y 5 that is so high.
+struct Wall(f32);
+
+impl Ground for Wall {
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+        Level.walk(foot, radius, way)
+    }
+
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        let at = from.lerp(to, (5.0 - from.y) / (to.y - from.y));
+        let stops = (from.y < 5.0) != (to.y < 5.0) && at.z < self.0;
+        stops.then_some(Touch { at, normal: Vec3::NEG_Y, thing: None })
+    }
+
+    fn terrain(&self, at: glam::Vec2) -> Option<f32> {
+        Level.terrain(at)
+    }
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn somebody_looks_from_his_head_over_a_wall() {
+    let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
+    let library = Library::open(&game, "Native").unwrap();
+    let rules = Arc::new(Rulebook::open(&game, "Native", &library).unwrap());
+    let sees = |high: f32, saddle: bool, yaw: f32| {
+        let mut mission = Mission::new(rules.clone(), 0, 0);
+        mission.set_relation(0, 1, -1);
+        for (team, kind, at) in [
+            (0, Kind::Human, Vec3::ZERO),
+            (1, Kind::Human, Vec3::Y * 10.0),
+            (-1, Kind::Horse, Vec3::ZERO),
+        ] {
+            let who = Arrival {
+                kind,
+                origin: Origin { troop: 1, party: -1, entry: 0, dna: 0 },
+                able: Default::default(),
+                at: Frame::upright(at, if team == 0 { yaw } else { 0.0 }),
+                health: 50.0,
+                side: Side { team, group: team, ..Side::default() },
+                gear: Gear::default(),
+                scale: 1.0,
+            };
+            if kind == Kind::Human || saddle {
+                let id = mission.arrive(who).unwrap();
+                mission.agents.minds[id].steered = team != 0;
+            }
+        }
+        if saddle {
+            mission.agents.mount(0, Some(2));
+        }
+        // He breathes, and moves his head.
+        (0..120).for_each(|_| mission.step(&Wall(high)));
+        mission.agents.minds[0].alarmed
+    };
+    // The bone is about 1.54 metres high, and the eyes are 0.2 above it. Both of them look over the wall.
+    assert!(sees(1.68, false, 0.0) && !sees(1.8, false, 0.0));
+    // From a horse he looks down to the other one, who stands as far behind the wall as he before it.
+    assert!(sees(1.9, true, 0.0) && !sees(2.5, true, 0.0));
+    // His face looks away.
+    assert!(!sees(0.0, false, std::f32::consts::PI));
 }
 
 /// Fifteen men charge one who stands still, as in "A crowd against one man" in `docs/measurements.md`.

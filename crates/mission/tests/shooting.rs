@@ -82,6 +82,7 @@ fn rules() -> Rulebook {
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
         items: [14, 19],
         foot: None,
+        head: None,
     });
     rules
 }

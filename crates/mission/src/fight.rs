@@ -420,6 +420,8 @@ pub struct Figure {
     pub items: [usize; 2],
     /// The foot that kicks.
     pub foot: Option<usize>,
+    /// The head, from which he looks around.
+    pub head: Option<usize>,
 }
 
 impl PartialEq for Figure {

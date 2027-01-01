@@ -58,6 +58,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `ai.apart` | 1 | 0.1, 100 | chosen for this engine | Metres between two people of a division that holds a place. |
 | `ai.breaks` | 15 | 0, 1000 | chosen for this engine | Metres from the enemy at which a division that charges breaks its rows, and each goes for his own. |
 | `ai.close` | 4 | 0, 1000 | chosen for this engine | Metres within which he takes a weapon for fighting nearby instead. |
+| `ai.eyes` | 1.6 | 0, 100 | chosen for this engine | Metres from the feet of somebody to his eyes and to what others see of him, if nothing is known of his bones. |
 | `ai.guards` | 6 | 0, 1000 | chosen for this engine | Metres within which he goes for an enemy though he is told to hold a place. |
 | `ai.holds` | 0.18 | 0, 60 | set after measurements of the original | Seconds at most that he holds a strike that is ready before he releases it. |
 | `ai.mounts` | 20 | 0, 1000 | chosen for this engine | Metres from which somebody goes to a horse without a rider when he is told to ride. |

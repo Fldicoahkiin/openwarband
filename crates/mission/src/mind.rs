@@ -10,7 +10,7 @@ use crate::{
     shoot::flat,
     step::{Squares, each},
 };
-use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
+use glam::{Affine3A, Quat, Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 use std::collections::{BTreeMap, HashMap};
 
@@ -37,7 +37,7 @@ pub(crate) mod mordr {
     pub const RETREAT: i32 = 14;
 }
 
-pub static THINKING: [Parameter; 14] = [
+pub static THINKING: [Parameter; 15] = [
     Parameter::number("ai.mounts", 20.0, [0.0, 1000.0], Origin::Unknown, || {
         say!(
             "Metres from which somebody goes to a horse without a rider when he is told to ride.",
@@ -113,6 +113,12 @@ pub static THINKING: [Parameter; 14] = [
             "自己人站在正前方多少米以内时，他停在后面等。"
         )
     }),
+    Parameter::number("ai.eyes", 1.6, [0.0, 100.0], Origin::Unknown, || {
+        say!(
+            "Metres from the feet of somebody to his eyes and to what others see of him, if nothing is known of his bones.",
+            "不知道一个人的骨骼时，他的眼睛离脚多少米，别人看他时也看这个高度。"
+        )
+    }),
     Parameter::whole("ai.row", 10.0, [1.0, 1000.0], Origin::Unknown, || {
         say!("How many of them stand side by side.", "列队时一排站几个人。")
     }),
@@ -135,6 +141,7 @@ pub struct Thinking {
     pub breaks: f32,
     pub shares: f32,
     pub room: f32,
+    pub eyes: f32,
 }
 
 impl Thinking {
@@ -155,6 +162,7 @@ impl Thinking {
             breaks: number("ai.breaks"),
             shares: number("ai.shares"),
             room: number("ai.room"),
+            eyes: number("ai.eyes"),
         }
     }
 }
@@ -191,6 +199,10 @@ pub struct Thought {
     /// When he thinks again of what he does at all, and of where he goes.
     thinks_at: f64,
     moves_at: f64,
+    /// When he looks around again as long as nothing has alarmed him, and at how many enemies he has looked since he began
+    /// to.
+    looks_at: f64,
+    looked: usize,
     /// The place that he goes to, if he does not go for somebody.
     place: Option<Frame>,
     /// What he has chosen his weapon for, and when he chooses again while he goes for somebody.
@@ -225,15 +237,48 @@ struct Lane {
 /// Metres on the way within which a division gets into its rows.
 const SPREADS: f32 = 6.0;
 
-/// Those of a team in a large square of the ground.
+/// Those of a team in a large square of the ground, and the corners of the box that they are in.
 struct Square {
     at: [i32; 2],
     team: i32,
     people: Vec<(AgentId, Vec3)>,
+    low: Vec3,
+    high: Vec3,
 }
 
 /// Everybody by these, to find who is nearest.
-struct Field(Vec<Square>);
+struct Field {
+    squares: Vec<Square>,
+    /// Which one it is, by its place and its team.
+    known: HashMap<([i32; 2], i32), usize>,
+}
+
+/// What somebody looks from, and where his face points.
+struct Eyes {
+    at: Vec3,
+    ahead: Vec3,
+}
+
+impl Eyes {
+    /// Whether he looks to where something is, or it is very close.
+    fn face(&self, at: Vec3) -> bool {
+        let way = at - self.at;
+        way.length() < FEELS || way.normalize_or_zero().dot(self.ahead) > BEHIND
+    }
+
+    /// Whether he may look to something that is anywhere within a ball.
+    fn may_face(&self, middle: Vec3, radius: f32) -> bool {
+        let way = middle - self.at;
+        let far = way.length();
+        if far <= radius + FEELS {
+            return true;
+        }
+        // The cosine of the angle to the side of the ball that is nearest to where he looks.
+        let (ahead, wide) = (way.dot(self.ahead) / far, radius / far);
+        let beside = (1.0 - ahead * ahead).max(0.0).sqrt();
+        ahead * (1.0 - wide * wide).sqrt() + beside * wide > BEHIND
+    }
+}
 
 /// Metres on each side of one of these.
 const WIDE: f32 = 16.0;
@@ -244,27 +289,38 @@ const HEARS: f32 = 10.0;
 const SEES: f32 = 300.0;
 const BEHIND: f32 = -0.3;
 const FEELS: f32 = 2.0;
-/// So many enemies he looks out for, the nearest ones first.
-const WATCHES: usize = 16;
-/// Metres from the feet of somebody to his eyes.
-const EYES: f32 = 1.6;
+/// Metres from the bone of the head to the eyes, towards the top of the head, and straight up to what others see of it.
+const ABOVE: f32 = 0.2;
+/// No part of somebody is farther than this from a point that is so far above his feet.
+const REACHES: f32 = 2.0;
+const MIDDLE: f32 = 1.6;
+
+/// Seconds after which he looks around again: at least, how many more by chance, and by his level. The last one is for a
+/// `reduce_combat_ai` of 2.
+const LOOKS: [f32; 4] = [0.05, 0.03, 0.2, 0.04];
+/// At so many heads all of them together look in a step, where the squares of the ground that they look at count as much as
+/// one head for each so many. Whoever has not had his turn then is the first one in the next step.
+const MOST_LOOKS: usize = 2000;
+const SQUARES: usize = 64;
 
 /// Seconds after which he chooses his weapon again while he goes for somebody, and how many more at most by chance.
 const CHOOSES: [f64; 2] = [10.0, 20.0];
 
 impl Field {
     fn new(people: impl Iterator<Item = (AgentId, i32, Vec3)>) -> Self {
-        let mut found: HashMap<([i32; 2], i32), usize> = HashMap::new();
+        let mut known: HashMap<([i32; 2], i32), usize> = HashMap::new();
         let mut squares: Vec<Square> = vec![];
         for (id, team, place) in people {
             let at = [place.x, place.y].map(|v| (v / WIDE).floor() as i32);
-            let square = *found.entry((at, team)).or_insert_with(|| {
-                squares.push(Square { at, team, people: vec![] });
+            let square = *known.entry((at, team)).or_insert_with(|| {
+                squares.push(Square { at, team, people: vec![], low: place, high: place });
                 squares.len() - 1
             });
-            squares[square].people.push((id, place));
+            let square = &mut squares[square];
+            square.people.push((id, place));
+            (square.low, square.high) = (square.low.min(place), square.high.max(place));
         }
-        Self(squares)
+        Self { squares, known }
     }
 
     /// The nearest one who will do, with so many metres more for each as `more` says. Of two who are as near,
@@ -276,7 +332,7 @@ impl Field {
         good: impl Fn(AgentId) -> bool,
         more: impl Fn(AgentId) -> f32,
     ) -> Option<AgentId> {
-        let squares = self.0.iter().enumerate().filter(|(_, square)| teams(square.team));
+        let squares = self.squares.iter().enumerate().filter(|(_, square)| teams(square.team));
         let mut order: Vec<(f32, usize)> = squares
             .map(|(n, square)| {
                 let low = Vec2::from(square.at.map(|v| v as f32 * WIDE));
@@ -290,7 +346,7 @@ impl Field {
             if best.is_some_and(|(far, _)| least.sqrt() > far) {
                 break;
             }
-            for &(id, place) in &self.0[n].people {
+            for &(id, place) in &self.squares[n].people {
                 let far = place.distance(at) + more(id);
                 if best.is_none_or(|own| (far, id) < own) && good(id) {
                     best = Some((far, id));
@@ -300,31 +356,30 @@ impl Field {
         best.map(|(_, id)| id)
     }
 
-    /// Those who will do and are no farther away than this, the nearest ones first, and not more than so many.
-    fn near(
-        &self,
-        at: Vec3,
-        far: f32,
-        most: usize,
-        teams: impl Fn(i32) -> bool,
-        good: impl Fn(AgentId) -> bool,
-    ) -> Vec<AgentId> {
-        let is_near = |square: &&Square| {
-            let low = Vec2::from(square.at.map(|v| v as f32 * WIDE));
-            at.xy().clamp(low, low + WIDE).distance(at.xy()) <= far && teams(square.team)
-        };
-        let people = self.0.iter().filter(is_near).flat_map(|square| &square.people);
-        let people = people.map(|&(id, place)| (place.distance(at), id));
-        let mut found: Vec<_> = people.filter(|(away, id)| *away <= far && good(*id)).collect();
-        let order =
-            |a: &(f32, AgentId), b: &(f32, AgentId)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
-        if found.len() > most {
-            found.select_nth_unstable_by(most, order);
-            found.truncate(most);
-        }
-        found.sort_unstable_by(order);
-        found.into_iter().map(|(_, id)| id).collect()
+    /// Whether anybody of these teams will do who is no farther away than this.
+    fn has_near(&self, at: Vec3, far: f32, teams: &[i32], good: impl Fn(AgentId) -> bool) -> bool {
+        let [low, high] = [-far, far].map(|by| ((at.xy() + by) / WIDE).floor().as_ivec2());
+        let squares = (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |y| [x, y]));
+        let known = squares.flat_map(|at| teams.iter().map(move |team| (at, *team)));
+        let squares = known.filter_map(|key| self.known.get(&key));
+        let mut people = squares.flat_map(|square| &self.squares[*square].people);
+        people.any(|(id, place)| place.distance(at) <= far && good(*id))
     }
+
+    /// The teams that have somebody.
+    fn teams(&self) -> Vec<i32> {
+        let mut teams: Vec<i32> = self.squares.iter().map(|square| square.team).collect();
+        teams.sort_unstable();
+        teams.dedup();
+        teams
+    }
+}
+
+/// What somebody has found who looks for an enemy. If there was no time for all of them, it is at how many he has looked.
+enum Looked {
+    Enemy,
+    Nobody,
+    SoFar(usize),
 }
 
 /// The yaw of a direction along the ground: 0 is Y, and more is to the left.
@@ -366,59 +421,170 @@ impl Mission {
             && !self.agents.minds[id].steered
     }
 
-    /// Alarms those of these who see an enemy, or have a friend nearby who is alarmed already. Nobody gets calm again.
-    fn alarm(&mut self, due: &[AgentId], field: &Field, ground: &dyn Ground) {
-        let quiet = due.iter().filter(|id| !self.agents.minds[**id].alarmed);
-        let alarmed: Vec<AgentId> = quiet
-            .copied()
-            .filter(|&id| {
-                let (at, own) = (self.agents.frame(id).at, self.agents.sides[id].team);
-                let any = self.has_relations();
-                let friends = |team: i32| any || self.relation_of_teams(own, team) > 0;
-                let is_alarmed = |other: AgentId| {
-                    other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
-                };
-                let enemies = |team: i32| any || self.relation_of_teams(own, team) < 0;
-                let is_enemy = |other: AgentId| other != id && self.relation(id, other) < 0;
-                !field.near(at, HEARS, 1, friends, is_alarmed).is_empty() || {
-                    let enemies = field.near(at, SEES, WATCHES, enemies, is_enemy);
-                    enemies.into_iter().any(|other| self.sees(id, other, ground))
+    /// Everybody who lives, by where he is.
+    fn field(&self) -> Field {
+        let agents = &self.agents;
+        let people =
+            agents.iter().filter(|id| agents.is_alive(*id) && agents.kinds[*id] == Kind::Human);
+        Field::new(people.map(|id| (id, agents.sides[id].team, agents.frame(id).at)))
+    }
+
+    /// Lets these look around whom nothing has alarmed so far. An enemy whom somebody sees alarms him, and so does a friend
+    /// nearby who is alarmed already. Then he makes up his mind at once. Nobody gets calm again.
+    fn look_around(&mut self, quiet: &[AgentId], field: &Field, ground: &dyn Ground) {
+        let teams = field.teams();
+        let any = self.has_relations();
+        // For each team, its friends, and the squares with its enemies.
+        let mut known: BTreeMap<i32, (Vec<i32>, Vec<usize>)> = BTreeMap::new();
+        for id in quiet {
+            let own = self.agents.sides[*id].team;
+            known.entry(own).or_insert_with(|| {
+                let is = |other: i32| self.relation_of_teams(own, other);
+                let friends = teams.iter().copied().filter(|other| any || is(*other) > 0);
+                let squares = field.squares.iter().enumerate();
+                let enemies = squares.filter(|(_, square)| any || is(square.team) < 0);
+                (friends.collect(), enemies.map(|(n, _)| n).collect())
+            });
+        }
+        let (mut left, mut heads) = (MOST_LOOKS, HashMap::new());
+        let first = quiet.partition_point(|id| *id < self.looks_next);
+        let mut alarmed = vec![];
+        for &id in quiet[first..].iter().chain(&quiet[..first]) {
+            if left == 0 {
+                break;
+            }
+            self.looks_next = id + 1;
+            let (friends, enemies) = &known[&self.agents.sides[id].team];
+            let at = self.agents.frame(id).at;
+            let is_alarmed = |other: AgentId| {
+                other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
+            };
+            if field.has_near(at, HEARS, friends, is_alarmed) {
+                alarmed.push(id);
+                continue;
+            }
+            let before = self.agents.thoughts[id].looked;
+            let looked = self.look_for(id, before, (field, enemies), ground, &mut left, &mut heads);
+            match looked {
+                Looked::Enemy => alarmed.push(id),
+                Looked::Nobody => {
+                    let [least, varies, slow, ease] = LOOKS;
+                    let level = self.agents.minds[id].level.max(0) as f32;
+                    let wait = least + varies * self.draw(id) + slow / (level + 10.0) + ease;
+                    let thought = &mut self.agents.thoughts[id];
+                    (thought.looked, thought.looks_at) = (0, self.time + f64::from(wait));
                 }
-            })
-            .collect();
+                Looked::SoFar(so_far) => self.agents.thoughts[id].looked = so_far,
+            }
+        }
         for id in alarmed {
-            self.agents.minds[id].alarmed = true;
+            let mind = &mut self.agents.minds[id];
+            (mind.alarmed, mind.rethinks) = (true, true);
         }
     }
 
-    /// Whether somebody looks to where another one is, and nothing is between them.
-    fn sees(&self, id: AgentId, other: AgentId, ground: &dyn Ground) -> bool {
-        let [eyes, head] = [id, other].map(|who| {
-            let saddle = if self.agents.riding[who].horse.is_some() { SADDLE } else { 0.0 };
-            self.agents.frame(who).at + Vec3::Z * (EYES * self.agents.bodies[who].scale + saddle)
-        });
-        let (way, look) = (head - eyes, self.agents.bodies[id].look);
+    /// Looks for an enemy in these squares, the nearest ones first. `before` says at how many of them he has looked already,
+    /// and `left` at how many heads anybody may still look in this step.
+    fn look_for(
+        &self,
+        id: AgentId,
+        before: usize,
+        (field, squares): (&Field, &[usize]),
+        ground: &dyn Ground,
+        left: &mut usize,
+        heads: &mut HashMap<AgentId, Vec3>,
+    ) -> Looked {
+        if squares.is_empty() {
+            return Looked::Nobody;
+        }
+        let (at, eyes) = (self.agents.frame(id).at, self.eyes(id));
+        *left = left.saturating_sub(squares.len() / SQUARES);
+        let mut order: Vec<(f32, usize)> = vec![];
+        for &n in squares {
+            let Square { low, high, .. } = field.squares[n];
+            let (away, middle) = (at.clamp(low, high).distance(at), (low + high) / 2.0);
+            let radius = low.distance(high) / 2.0 + REACHES;
+            if away <= SEES && eyes.may_face(middle + Vec3::Z * MIDDLE, radius) {
+                order.push((away, n));
+            }
+        }
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let people = order.iter().flat_map(|(_, n)| &field.squares[*n].people);
+        let mut looked = 0;
+        for &(other, place) in people {
+            let is_enemy = other != id && self.relation(id, other) < 0;
+            if !is_enemy
+                || place.distance(at) > SEES
+                || !eyes.may_face(place + Vec3::Z * MIDDLE, REACHES)
+            {
+                continue;
+            }
+            looked += 1;
+            if looked <= before {
+                continue;
+            }
+            if *left == 0 {
+                return Looked::SoFar(looked - 1);
+            }
+            *left -= 1;
+            let head = *heads.entry(other).or_insert_with(|| self.head(other));
+            if eyes.face(head) && ground.touches(eyes.at, head).is_none() {
+                return Looked::Enemy;
+            }
+        }
+        Looked::Nobody
+    }
+
+    /// The bone of the head of somebody, if his body is known.
+    fn skull(&self, id: AgentId) -> Option<Affine3A> {
+        let rules = self.rules.clone();
+        let figure = rules.figure.as_ref()?;
+        self.bones(figure, id).get(figure.head?).copied()
+    }
+
+    /// Where the eyes of somebody are if his body is not known.
+    fn usual_eyes(&self, id: AgentId) -> Vec3 {
+        let saddle = if self.agents.riding[id].horse.is_some() { SADDLE } else { 0.0 };
+        let high = self.thinking.eyes * self.agents.bodies[id].scale + saddle;
+        self.agents.frame(id).at + Vec3::Z * high
+    }
+
+    fn eyes(&self, id: AgentId) -> Eyes {
+        // In the bone, Y points to the top of the head, and Z ahead.
+        let part = |bone: &Affine3A, axis: Vec3| bone.transform_vector3(axis).normalize_or_zero();
+        if let Some(bone) = self.skull(id) {
+            let at = Vec3::from(bone.translation) + part(&bone, Vec3::Y) * ABOVE;
+            return Eyes { at, ahead: part(&bone, Vec3::Z) };
+        }
+        let look = self.agents.bodies[id].look;
         let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
-        let is_before = way.normalize_or_zero().dot(ahead) > BEHIND || way.length() < FEELS;
-        is_before && ground.touches(eyes, head).is_none()
+        Eyes { at: self.usual_eyes(id), ahead }
+    }
+
+    /// What others see of somebody if they see him.
+    fn head(&self, id: AgentId) -> Vec3 {
+        let skull = self.skull(id).map(|bone| Vec3::from(bone.translation) + Vec3::Z * ABOVE);
+        skull.unwrap_or_else(|| self.usual_eyes(id))
     }
 
     /// Decides for everybody what he does in this step.
     pub(crate) fn think(&mut self, ground: &dyn Ground) {
         let now = self.time;
         let all: Vec<AgentId> = (0..self.agents.len()).filter(|id| self.thinks(*id)).collect();
+        let is_quiet = |id: &AgentId| {
+            !self.agents.minds[*id].alarmed && self.agents.thoughts[*id].looks_at <= now
+        };
+        let quiet: Vec<AgentId> = all.iter().copied().filter(is_quiet).collect();
+        let field = (!quiet.is_empty()).then(|| self.field());
+        if let Some(field) = &field {
+            self.look_around(&quiet, field, ground);
+        }
         let due = |id: &AgentId| {
             self.agents.thoughts[*id].thinks_at <= now || self.agents.minds[*id].rethinks
         };
         let due: Vec<AgentId> = all.iter().copied().filter(due).collect();
         if !due.is_empty() {
-            let people = self
-                .agents
-                .iter()
-                .filter(|id| self.agents.is_alive(*id) && self.agents.kinds[*id] == Kind::Human);
-            let team = |id: AgentId| self.agents.sides[id].team;
-            let field = Field::new(people.map(|id| (id, team(id), self.agents.frame(id).at)));
-            self.alarm(&due, &field, ground);
+            let field = field.unwrap_or_else(|| self.field());
             self.ask_rows();
             let (places, lanes) = (self.places(), self.lanes());
             // How many go for whom.
