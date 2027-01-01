@@ -46,7 +46,7 @@ pub use law::Law;
 pub use leaps::Leaps;
 pub use mind::{THINKING, Thinking, Thought, behavior};
 pub use mission::{
-    DIVISIONS, Draw, Entry, MOST_AGENTS, MOST_BLOWS, Mission, Orders, Rulebook, TEAMS, Team,
+    DIVISIONS, Entry, MOST_AGENTS, MOST_BLOWS, Mission, Orders, Rulebook, TEAMS, Team,
 };
 pub use mount::Mounts;
 pub use moves::{Going, Moves};

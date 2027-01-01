@@ -2,13 +2,12 @@
 
 use crate::{
     Actions, Attack, Blow, Blows, Draws, Fighting, Figure, Handled, Horses, ItemKind, ItemType,
-    Laws, Leaps, Missile, Mounts, Moves, Paths, PropKind, Shooting, Sort, ThingId, Things,
-    Thinking, Walking,
+    Laws, Leaps, Missile, Mounts, Moves, Paths, PropKind, Shooting, Things, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
     past::Past,
     rules::Asks,
 };
-use glam::{Mat3, Vec2, Vec3};
+use glam::{Mat3, Vec2};
 use openwarband_table::{Parameters, Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -88,15 +87,6 @@ pub struct Entry {
     pub frame: Frame,
     /// The scene has none of this number, so one was made up.
     pub generated: bool,
-}
-
-/// A prop beside which the players of a team come in, if it is there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Draw {
-    /// All props of this kind.
-    Kind(i64),
-    /// One of them, by its place in the scene.
-    One(ThingId),
 }
 
 /// Blows that may wait for their effect at once, when scripts add some.
@@ -204,8 +194,8 @@ pub struct Mission {
     pub duels: bool,
     /// Those that have touched somebody in the last step and have had no effect yet.
     pub(crate) blows: Vec<Blow>,
-    /// Where players of each team come in rather than elsewhere.
-    pub draws: [Option<Draw>; TEAMS],
+    /// The kind of the props beside which the players of each team come in rather than elsewhere.
+    pub draws: [Option<i64>; TEAMS],
     /// What others decide.
     pub(crate) asks: Asks,
     /// What stands in the scene.
@@ -499,17 +489,6 @@ impl Mission {
         for team in &mut self.teams {
             team.leader = team.leader.filter(|leader| *leader != id);
         }
-    }
-
-    /// Where the props stand that draw the players of a team.
-    pub fn draws_of(&self, team: i64) -> Vec<Vec3> {
-        let draw = usize::try_from(team).ok().and_then(|team| *self.draws.get(team)?);
-        let ids = match &draw {
-            Some(Draw::Kind(kind)) => self.things.of(Sort::Prop, *kind),
-            Some(Draw::One(id)) => std::slice::from_ref(id),
-            None => &[],
-        };
-        ids.iter().filter_map(|id| Some(self.things.get(*id)?.frame().at)).collect()
     }
 
     /// Adds a blow to those of this step. False if there are too many already.

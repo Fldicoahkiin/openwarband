@@ -16,7 +16,7 @@ use crate::{
     text::{MOST_TEXT, within},
     triggers::Place,
 };
-use openwarband_mission::{Draw, Gear, Item, ItemKind, Kind as Being, TEAMS, Thing};
+use openwarband_mission::{Gear, Item, ItemKind, Kind as Being, TEAMS, Thing};
 use openwarband_words::say;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -748,10 +748,7 @@ impl Machine {
         }
         // Those of the chosen props that are of the kind of a team draw its players to them, and the others keep them
         // away. Without a kind for either of the first two teams, none of them counts.
-        let kind = |team: i64| match mission.draws.get(usize::try_from(team).ok()?)? {
-            Some(Draw::Kind(kind)) => Some(*kind),
-            _ => None,
-        };
+        let kind = |team: i64| *mission.draws.get(usize::try_from(team).ok()?)?;
         let counts = kind(0).is_some() || kind(1).is_some();
         let chosen = self.online.effectors.iter().flatten().filter(|_| counts);
         let chosen = chosen.filter_map(|prop| mission.things.get(mission.things.find(*prop)?));
@@ -986,7 +983,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if let (Ok(team), Some(mission)) = (team, &mut m.mission)
             && let Some(draw) = mission.draws.get_mut(team)
         {
-            *draw = (kind >= 0).then_some(Draw::Kind(kind));
+            *draw = (kind >= 0).then_some(kind);
         }
         true
     }),
