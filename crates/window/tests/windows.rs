@@ -360,3 +360,73 @@ async fn a_campaign_goes_on_through_the_windows_of_things_and_of_the_party() {
     game.end().await;
     std::fs::remove_dir_all(setups).unwrap();
 }
+
+/// Viking Conquest has pictures of its own behind both windows, a button that shows what a troop can become, and menus
+/// of towns that are presentations over a scene.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs OPENWARBAND_GAME with Viking Conquest, a graphics card and openwarband-mcp"]
+async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
+    const MODULE: &str = "Viking Conquest";
+    let setups = std::env::temp_dir().join(format!("openwarband-viking-{}", std::process::id()));
+    let options = ["--campaign", "--module", MODULE, "--agent", "test", "--texts", "en"];
+    let options = [&options[..], &["--setups", setups.to_str().unwrap()]].concat();
+    let game = Game::run(&named("OPENWARBAND_GAME"), None, &options, |_| ()).await;
+    // The sandbox, which begins on the map. The choice has no words of its own.
+    game.call("wait", json!({ "steps": 3 })).await;
+    module(&game, json!({ "press": "Wounds:", "value": 2 })).await;
+    to_the_map(&game, Takes::First).await;
+    assert_eq!(window(&key(&game, "i").await), "inventory");
+    picture(&game, "viking-1-inventory").await;
+    press(&game, "done", 1).await;
+
+    let soldier = number(MODULE, "troops.txt", "trp_frisian_basic");
+    call(&game, "party_add_members", &[PARTY, soldier, 6]).await;
+    let told = key(&game, "p").await;
+    module(&game, json!({ "press": row(&told, &stored_name(&game, soldier).await) })).await;
+    picture(&game, "viking-2-party").await;
+    press(&game, "show_upgrades", 1).await;
+    game.call("wait", json!({ "steps": 3 })).await;
+    let told = module(&game, json!({})).await;
+    assert_eq!(told["screen"]["texts"][0], "Troop Tree", "{told}");
+    picture(&game, "viking-3-troop-tree").await;
+    press(&game, "Done", 1).await;
+    game.call("wait", json!({ "steps": 3 })).await;
+    let told = module(&game, json!({})).await;
+    assert_eq!(window(&told), "party", "{told}");
+    press(&game, "done", 1).await;
+
+    call(&game, "troop_add_gold", &[PLAYER, 50_000]).await;
+    for _ in 0..20 {
+        to_the_map(&game, Takes::Last).await;
+        if module(&game, json!({ "go": "p_town_4" })).await["menu"]["id"] == "menu_town" {
+            break;
+        }
+    }
+    game.call("wait", json!({ "seconds": 1 })).await;
+    press(&game, "Trade with locals.", 1).await;
+    game.call("wait", json!({ "steps": 5 })).await;
+    let told = choose(&game, "Trade with the weaponsmith").await;
+    assert_eq!(window(&told), "inventory", "{told}");
+    picture(&game, "viking-4-trade").await;
+    let gold = stored(&game, "store_troop_gold", &[0, PLAYER]).await;
+    let bag = buttons(&told, "bag");
+    let free = bag.iter().position(|button| button["text"].is_null()).unwrap() as u64;
+    press(&game, "theirs", 1).await;
+    press(&game, "bag", free + 1).await;
+    let told = press(&game, "done", 1).await;
+    assert_eq!(told["menu"]["id"], "menu_town_trade", "{told}");
+    let paid = stored(&game, "store_troop_gold", &[0, PLAYER]).await;
+    assert!(paid < gold);
+    let bought = [0, PLAYER, BAGGAGE + free as i64];
+    let thing = stored(&game, "troop_get_inventory_slot", &bought).await;
+    assert!(thing >= 0);
+    module(&game, json!({ "save": "windows" })).await;
+    game.end().await;
+    let again = [&options[1..], &["--load", "windows"]].concat();
+    let game = Game::run(&named("OPENWARBAND_GAME"), None, &again, |_| ()).await;
+    assert_eq!(stored(&game, "store_troop_gold", &[0, PLAYER]).await, paid);
+    assert_eq!(stored(&game, "troop_get_inventory_slot", &bought).await, thing);
+    assert_eq!(count(&game, soldier).await, 6);
+    game.end().await;
+    std::fs::remove_dir_all(setups).unwrap();
+}

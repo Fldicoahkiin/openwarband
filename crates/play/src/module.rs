@@ -815,7 +815,8 @@ impl Module {
         self.machine.screens.read()
     }
 
-    /// Something of the uppermost screen, by its name or by what stands on it, and in which line there are several.
+    /// Something of the uppermost screen, by its name, by what stands on it or else beside it, and in which line there
+    /// are several.
     fn handle(&self, what: &str, line: usize, is_field: bool) -> Result<Handle, Words> {
         let handles = self.reading().map(|reading| reading.handles).unwrap_or_default();
         let handles = handles.into_iter().filter(|handle| (handle.kind == "field") == is_field);
@@ -824,7 +825,9 @@ impl Module {
         let find = |of: fn(&Handle) -> &str| {
             handles.iter().filter(|handle| is(of(handle))).nth(line.max(1) - 1)
         };
-        let found = find(|handle| &handle.name).or_else(|| find(|handle| &handle.text));
+        let found = find(|handle| &handle.name)
+            .or_else(|| find(|handle| &handle.text))
+            .or_else(|| find(|handle| &handle.beside));
         let Some(handle) = found else {
             let named = |handle: &Handle| match handle.name.is_empty() {
                 true => handle.text.clone(),

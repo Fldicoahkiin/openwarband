@@ -61,6 +61,8 @@ pub async fn make_character(game: &Game, told: &Value) {
 pub async fn to_the_map(game: &Game, takes: Takes) {
     // How often he has waited in the present scene.
     let mut waited = 0;
+    // Nothing was there the last time. What a script has asked for opens with the next step.
+    let mut is_quiet = false;
     for _ in 0..200 {
         let told = module(game, json!({ "call": "get_player_agent_no", "values": [0] })).await;
         let choices = told["menu"]["choices"].as_array().map_or(1, Vec::len);
@@ -74,6 +76,9 @@ pub async fn to_the_map(game: &Game, takes: Takes) {
                 let troop = module(game, call).await["stored"][0].clone();
                 let call = json!({ "call": "start_mission_conversation", "values": [troop] });
                 module(game, call).await;
+            } else if waited > 2 * PATIENCE {
+                // What he has to do here is not for him.
+                module(game, json!({ "call": "finish_mission", "values": [0] })).await;
             } else if waited > PATIENCE {
                 game.call("press", json!({ "keys": ["tab"] })).await;
             }
@@ -92,14 +97,24 @@ pub async fn to_the_map(game: &Game, takes: Takes) {
         } else if told["screen"]["name"].as_str().is_some_and(|name| name.parse::<i64>().is_ok()) {
             // A presentation of the module. Some characters choose a banner behind the last menu, and the window in
             // which they are made comes after that.
-            module(game, json!({ "call": "presentation_set_duration", "values": [0] })).await;
+            let buttons = told["screen"]["buttons"].as_array().unwrap();
+            let goes_on = |button: &&Value| {
+                let text = button["text"].as_str().unwrap_or("").to_lowercase();
+                ["done", "continue", "start", "accept"].iter().any(|word| text.starts_with(word))
+            };
+            let done = buttons.iter().rev().find(goes_on).map(|button| button["text"].clone());
+            let ends = json!({ "call": "presentation_set_duration", "values": [0] });
+            module(game, done.map_or(ends, |text| json!({ "press": text }))).await;
         } else if told["menu"].is_object() {
             waited = 0;
             module(game, json!({ "choose": if takes == Takes::First { 1 } else { choices } }))
                 .await;
-        } else {
+        } else if is_quiet {
             return;
         }
+        is_quiet = told["menu"].is_null()
+            && told["talk"].is_null()
+            && told["screen"]["name"].as_str().is_none_or(|name| name == "messages");
         // Scenes are loaded, and left, between two steps.
         game.call("wait", json!({ "steps": 3 })).await;
     }
