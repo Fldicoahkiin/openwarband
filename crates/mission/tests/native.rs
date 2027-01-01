@@ -81,7 +81,11 @@ fn weapons_of_the_original_hit_where_they_should() {
     ] {
         for way in Way::ALL.into_iter().filter(|way| can(weapon, *way)) {
             let name = weapon.unwrap_or("fists");
+            // These two are blows with the left hand, which never hits anybody.
+            let is_left = weapon.is_none() && matches!(way, Way::Thrust | Way::Left);
             match hit(weapon, way, near) {
+                Some(_) if is_left => wrong.push(format!("{name} {way:?} hits with the left hand")),
+                None if is_left => (),
                 Some((bone, height, raw, when)) => {
                     println!(
                         "{name} {way:?}: bone {bone}, {height:.2} m, {raw} points, at {when:.2}"
