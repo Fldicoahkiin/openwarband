@@ -76,6 +76,7 @@ impl Machine {
             self.open_anew();
         }
         self.state.milliseconds += milliseconds;
+        self.state.campaign.rate(milliseconds, &self.options);
         // Time only goes on while the player is on his way somewhere, or waits. If he waits in a hurry, he still goes on.
         if self.waits && self.hurry <= 1.0 && self.mission.is_none() && !self.waits_for_player() {
             self.halt();

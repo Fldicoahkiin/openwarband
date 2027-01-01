@@ -484,6 +484,8 @@ pub struct Campaign {
     /// How hungry the party of the player is, from 0 to 1, if its food is not left to the scripts.
     pub hunger: f64,
     pub allows_ironman: bool,
+    /// Milliseconds that were played, and the same times how hard the game was then.
+    pub(crate) rated: [f64; 2],
     /// Numbers that are kept for achievements.
     #[serde(with = "pairs")]
     pub achievements: BTreeMap<(i64, i64), i64>,

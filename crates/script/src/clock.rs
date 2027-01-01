@@ -1,7 +1,9 @@
 //! Operations with clocks, the second kind of random numbers, and what the program around the game can do.
 
 use crate::{
+    campaign::Campaign,
     machine::{Does, Machine},
+    outside::Options,
     state::State,
 };
 use openwarband_words::say;
@@ -100,6 +102,33 @@ const MOST_SLEEP: f64 = 10_000.0;
 /// The seed that the generator has if nobody gives one.
 const USUAL: u32 = 5489;
 
+/// The damage to the player counts as if it were at least so much. The slider of the original goes no further down.
+const LEAST_DAMAGE: f64 = 0.1;
+/// What it is worth that the player can save whenever he wants.
+const SAVES: f64 = 0.75;
+
+/// How hard the game is, in hundredths, by what the player has chosen. Couching a lance and choosing the side of a parry
+/// are easy here, as they are in the original at the beginning.
+fn rating(options: &Options) -> f64 {
+    let damage = |hundredths: i64| hundredths as f64 / 100.0;
+    let own = 1.0 + 0.15 * damage(options.damage_to_player).max(LEAST_DAMAGE).log2();
+    let friends = 1.0 - 0.8 * (1.0 - damage(options.damage_to_friends));
+    let combat = 1.0 - 0.09 * options.combat_ai as f64;
+    let campaign = 1.0 - 0.15 * options.campaign_ai as f64;
+    let size = 1.0 + 0.15 * (options.battle_size as f64 / 1000.0 - 0.5);
+    let lance = 0.95;
+    let speed = 0.9 + 0.05 * options.combat_speed as f64;
+    (100.01 * SAVES * combat * campaign * friends * own * size * lance * speed).trunc()
+}
+
+impl Campaign {
+    /// Counts how hard the game is for so long.
+    pub(crate) fn rate(&mut self, milliseconds: f64, options: &Options) {
+        self.rated[0] += milliseconds;
+        self.rated[1] += milliseconds * rating(options);
+    }
+}
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("mtsrand", |m, v| {
         m.state.twister = Some(Twister::new(m.get(v, 0) as u32));
@@ -166,14 +195,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.state.campaign.allows_ironman = m.get(v, 0) != 0;
         true
     }),
-    // How hard the game is, in hundredths: the mean of what the player has chosen.
     ("get_average_game_difficulty", |m, v| {
-        let options = &m.options;
-        let ai = 100 - options.combat_ai * 50;
-        let campaign = 100 - options.campaign_ai * 50;
-        let speed = options.combat_speed * 25;
-        let damage = options.damage_to_player + options.damage_to_friends;
-        m.put(v, 0, (damage + ai + campaign + speed) / 5);
+        let [played, points] = m.state.campaign.rated;
+        let mean = if played > 0.0 { points / played } else { rating(&m.options) };
+        m.put(v, 0, mean as i64);
         true
     }),
     ("order_flag_is_active", |_, _| false),
@@ -195,6 +220,26 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_hard_the_game_is_goes_by_the_choices_and_by_how_long_they_were_there() {
+        let usual = Options::default();
+        let hard = Options {
+            damage_to_player: 100,
+            damage_to_friends: 100,
+            combat_ai: 0,
+            campaign_ai: 0,
+            combat_speed: 4,
+            battle_size: 1000,
+            ..usual.clone()
+        };
+        let easy = Options { damage_to_player: 0, damage_to_friends: 0, ..usual.clone() };
+        assert_eq!([&usual, &hard, &easy].map(rating), [37.0, 84.0, 5.0]);
+        let mut campaign = Campaign::default();
+        campaign.rate(1000.0, &usual);
+        campaign.rate(3000.0, &hard);
+        assert_eq!(campaign.rated, [4000.0, 289_000.0]);
+    }
 
     /// The ten thousandth number, by the standard of C++ for `mt19937`.
     #[test]
