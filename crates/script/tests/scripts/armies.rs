@@ -617,6 +617,40 @@ fn both_sides_face_each_other_in_a_scene_that_makes_its_entry_points_itself() {
 }
 
 #[test]
+fn players_come_in_all_over_a_field_that_makes_its_entry_points_itself() {
+    let module = Module::default().file("scenes.txt", |_| {
+        "scenesfile version 1\n 1\nscn_field field 1280 none none 0.0 0.0 100.0 100.0 -0.5 0x0 \n  0 \n  0 \n outer_terrain_plain \n".into()
+    });
+    let (mut machine, _) = war("field-online", module, &[DEFENDERS, ATTACKERS]);
+    machine.host(None);
+    machine.state.campaign.next.mission = 0;
+    let (low, high) = (Vec2::splat(24.0), Vec2::splat(396.0));
+    machine.begin_mission(rules(), &Stage { bounds: [low, high], ..Stage::default() }).unwrap();
+    let mission = machine.mission.as_ref().unwrap();
+    let point = |number: i64| mission.entry(number).unwrap().frame;
+    let ahead = |frame: Frame| frame.axes * Vec3::Y;
+    // Two for each side, ten metres from each other.
+    for first in [0, 32] {
+        let way = point(first + 1).at - point(first).at;
+        assert!(way.distance(ahead(point(first)) * 10.0) < 1e-3, "{first}: {way}");
+    }
+    assert!(ahead(point(0)).dot(ahead(point(32))) < -0.99);
+    // The others are in the field and look to its middle. None of the first 64 is close to another one.
+    let middle = ((low + high) / 2.0).extend(0.0);
+    for number in (2..32).chain(34..70) {
+        let own = point(number);
+        let share = (own.at.truncate() - low) / (high - low);
+        assert!(share.cmpge(Vec2::splat(0.1)).all() && share.cmple(Vec2::splat(0.9)).all());
+        assert!(ahead(own).dot((middle - own.at).normalize()) > 0.999, "{number}");
+        let close = (0..64).filter(|other| *other != number);
+        let close = close.map(|other| point(other).at.distance(own.at)).fold(f32::MAX, f32::min);
+        assert!(close >= 3.0, "{number}: {close}");
+    }
+    // The next one is where points without a place are: in rows of eight behind the middle.
+    assert!(point(70).at.distance(middle + Vec3::new(7.0, 9.0, 0.0)) < 1e-3);
+}
+
+#[test]
 fn a_scene_has_128_entry_points_whatever_its_file_says() {
     let (mut machine, _) = war("points", Module::default(), &[DEFENDERS]);
     machine.ground = Some(Rc::new(Level));

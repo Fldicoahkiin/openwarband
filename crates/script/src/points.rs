@@ -24,11 +24,13 @@ const APART: f32 = 1.2;
 const ROWS_APART: f32 = 1.8;
 const ROW: i64 = 11;
 const ASIDE: f32 = 0.6;
-/// Nobody stands so much higher or lower than the one before him, or on ground that is as steep as this. Nothing is
-/// between them so high above their feet.
+/// Nobody stands so much higher or lower than the one before him, or on something that is as steep as this. Nothing is
+/// between them so high above their feet. The bare ground may be as steep as it likes.
 const STEP: f32 = 2.0;
 const STEEP: f32 = 0.35;
 const FREE: f32 = 0.7;
+/// What is no farther than this from the bare ground belongs to it.
+const SAME: f32 = 0.01;
 /// If somebody cannot stand there, he tries so many places so close to the one before him, and then so many other rows.
 const TRIES: usize = 100;
 const NEAR: f32 = 0.6;
@@ -46,6 +48,8 @@ const FAR: f32 = 10_000.0;
 const CRACK: f32 = 0.005;
 const AROUND: f32 = 50.0;
 const MOST_TRIES: usize = 2000;
+/// Metres between two points where people come in who play with others.
+const LONELY: f32 = 3.0;
 
 /// Where the next one stands who comes in at an entry point.
 #[derive(Clone, Copy, Debug, Default)]
@@ -165,23 +169,30 @@ impl Machine {
         if self.online.role == Role::Alone {
             return;
         }
-        // Where several people play, each side has more of them, and the others are all over the field.
+        // Where several people play, each side has one more, and the others are all over the field.
         let before = |own: Frame| Frame { at: own.at + own.axes * Vec3::Y * 10.0, ..own };
         points[1] = before(points[0]);
         points[32] = points[4];
         points[33] = before(points[32]);
         let middle = ((low + high) / 2.0).extend(0.0);
-        points[34..37].fill(Frame::upright(middle, ahead));
-        for n in (5..32).chain(37..64) {
-            let free = (0..TRIES).map(|_| {
+        // Those that have no place yet count as if they were at 0.
+        let mut known = [Vec3::ZERO; 64];
+        for n in (0..5).chain(32..34) {
+            known[n] = points[n].at;
+        }
+        for n in (2..32).chain(34..70) {
+            let mut at = middle;
+            for _ in 0..TRIES {
                 let [along, beside] = [(); 2].map(|()| 0.1 + 0.8 * self.state.dice() as f32);
-                (low + (high - low) * Vec2::new(along, beside)).extend(0.0)
-            });
-            let others = points[5..n].iter().map(|own| own.at).collect::<Vec<_>>();
-            let apart = |at: &Vec3| others.iter().all(|other| other.distance(*at) >= 3.0);
-            let at = free.into_iter().find(apart).unwrap_or(middle);
+                at = (low + (high - low) * Vec2::new(along, beside)).extend(0.0);
+                let mut others = (0..).zip(&known).filter(|(other, _)| *other != n);
+                if others.all(|(_, other)| other.distance(at) >= LONELY) {
+                    break;
+                }
+            }
             let way = middle - at;
             points[n] = Frame::upright(at, (-way.x).atan2(way.y));
+            known.get_mut(n).into_iter().for_each(|own| *own = at);
         }
     }
 
@@ -191,7 +202,10 @@ impl Machine {
             return Some(at.extend(before.z));
         }
         let [top, bottom] = [STEP, -STEP].map(|up| at.extend(before.z + up));
-        let found = self.touches(top, bottom).filter(|found| found.normal.z > STEEP)?;
+        let found = self.touches(top, bottom)?;
+        if found.normal.z <= STEEP {
+            self.terrain(found.at).filter(|height| (height - found.at.z).abs() < SAME)?;
+        }
         let [from, to] = [before, found.at].map(|foot| foot + Vec3::Z * FREE);
         self.touches(from, to).is_none().then_some(at.extend(found.at.z))
     }

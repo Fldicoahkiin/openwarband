@@ -46,7 +46,7 @@ impl Ground for Field {
 }
 
 /// A mission with these records, in a scene whose entry points 0 and 3 are at the middle and at Y 50.
-fn scene(name: &str, ground: Field, records: &str) -> Machine {
+fn scene(name: &str, ground: impl Ground + 'static, records: &str) -> Machine {
     let records = records.to_owned();
     let module = Module::default().file("mission_templates.txt", move |_| {
         let count = records.lines().count();
@@ -113,6 +113,32 @@ fn they_go_up_and_down_with_the_ground() {
     is(all[1], [1.2, 0.0, 0.42]);
     is(all[10], [12.0, 0.0, 1.5]);
     is(all[11], [-0.6, -1.8, 0.42]);
+}
+
+#[test]
+fn bare_ground_may_be_as_steep_as_it_likes() {
+    // It goes down by more than three metres for each metre, within the two that somebody may stand lower.
+    let steep = Field { height: |at| Some((at.x - 0.9).max(0.0) * -4.0), wall: None };
+    let mut machine = scene("points-bare", Bare(steep), ONE);
+    come(&mut machine, 0, 2);
+    is(places(&machine)[1], [1.2, 0.0, -0.9]);
+}
+
+/// All of it is the bare ground.
+struct Bare(Field);
+
+impl Ground for Bare {
+    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
+        foot
+    }
+
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        self.0.touches(from, to)
+    }
+
+    fn terrain(&self, at: Vec2) -> Option<f32> {
+        (self.0.height)(at)
+    }
 }
 
 #[test]
