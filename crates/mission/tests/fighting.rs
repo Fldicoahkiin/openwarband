@@ -14,7 +14,7 @@ use std::sync::Arc;
 const KEEPS: u32 = 0x0420_000a;
 const RELEASES: u32 = 0x8220_000a;
 const ONCE: u32 = 0x0200_000f;
-const LIST: [(&str, u32, f32); 34] = [
+const LIST: [(&str, u32, f32); 36] = [
     ("stand_single", 0, 1.0),
     ("ready_slashright_onehanded", KEEPS, 0.35),
     ("release_slashright_onehanded", RELEASES, 0.6),
@@ -27,6 +27,8 @@ const LIST: [(&str, u32, f32); 34] = [
     ("ready_slashright_twohanded", KEEPS, 0.35),
     ("release_slashright_twohanded", RELEASES, 0.6),
     ("release_slashright_twohanded_continue", 0x0220_0001, 0.4),
+    ("ready_swingright_fist", KEEPS, 0.35),
+    ("release_swingright_fist", RELEASES, 0.6),
     ("defend_right_onehanded", 0x0200_000e, 0.75),
     ("defend_right_onehanded_keep", 0x0400_000e, 2.0),
     ("defend_right_onehanded_parry_1", ONCE, 0.6),
@@ -93,7 +95,6 @@ fn figure() -> Figure {
         clips: Arc::new(Clips::default()),
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO; 2], radius: 0.25 }],
         items: [14, 19],
-        hands: [13, 18],
         foot: Some(FOOT),
     }
 }
@@ -211,6 +212,19 @@ fn a_script_lets_the_left_hand_move_the_weapon_of_the_right_one() {
     assert_eq!((hits(1.4, false, FOOT), hits(1.4, true, FOOT)), (vec![], vec![SWORD]));
     // The right hand hits nobody then, as somebody without a left one shows.
     assert_eq!((hits(1.0, false, 99), hits(1.0, true, 99)), (vec![SWORD], vec![]));
+}
+
+#[test]
+fn somebody_without_a_weapon_strikes_with_his_right_hand_only() {
+    // One of his hands is as far ahead as his foot, and he has no other one.
+    let hits = |left_hits: bool, items: [usize; 2]| {
+        let mut mission = duel(1.0, &[], &[]);
+        mission.agents.extras_mut(0).left_hits = left_hits;
+        Arc::make_mut(&mut mission.rules).figure.as_mut().unwrap().items = items;
+        strike(&mut mission, 0).len()
+    };
+    assert_eq!((hits(false, [99, FOOT]), hits(false, [FOOT, 99])), (1, 0));
+    assert_eq!((hits(true, [99, FOOT]), hits(true, [FOOT, 99])), (0, 1));
 }
 
 #[test]

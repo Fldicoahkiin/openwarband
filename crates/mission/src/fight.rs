@@ -416,10 +416,8 @@ pub struct Figure {
     pub skeleton: Skeleton,
     pub clips: Arc<Clips>,
     pub capsules: Vec<Capsule>,
-    /// The bones that carry what the left and the right hand hold.
+    /// The bones that carry what the left and the right hand hold. Whoever strikes without a weapon does it with them.
     pub items: [usize; 2],
-    /// The left and the right hand, for whoever strikes without a weapon.
-    pub hands: [usize; 2],
     /// The foot that kicks.
     pub foot: Option<usize>,
 }
@@ -427,7 +425,7 @@ pub struct Figure {
 impl PartialEq for Figure {
     /// Two are the same if weapons hit them in the same way.
     fn eq(&self, other: &Self) -> bool {
-        (self.items, self.hands, &self.capsules) == (other.items, other.hands, &other.capsules)
+        (self.items, &self.capsules) == (other.items, &other.capsules)
     }
 }
 
@@ -683,7 +681,7 @@ impl Mission {
                         {
                             (doing.attack, doing.direction) = (Attack::Readying, way as i32);
                             (doing.strikes, doing.has_hit) = (Some((way, grip as u8)), false);
-                            doing.blades = [None; 2];
+                            doing.blade = None;
                             doing.begun = doing.begun.wrapping_add(1);
                         }
                         _ if doing.channels[1].action().is_none() => {
@@ -720,7 +718,7 @@ impl Mission {
     }
 
     /// A weapon on its way that meets nobody may meet a prop that notices it.
-    fn strike_prop(&mut self, ground: &dyn Ground, by: AgentId, way: Way, blades: &[[Vec3; 2]]) {
+    fn strike_prop(&mut self, ground: &dyn Ground, by: AgentId, way: Way, end: Vec3) {
         let at = self.agents.frame(by).at;
         let progress = self.agents.doing[by].channels[1].progress;
         let [from, until] = self.fighting.prop;
@@ -730,8 +728,7 @@ impl Mission {
             return;
         }
         let chest = at + Vec3::Z * 1.2;
-        let met = blades.iter().find_map(|[_, end]| ground.touches(chest, *end));
-        let Some(Touch { at, thing, .. }) = met else { return };
+        let Some(Touch { at, thing, .. }) = ground.touches(chest, end) else { return };
         let law = self.rules.laws.damage.run.clone();
         let (damage, _) = law(self, &Swing { by, to: by, way, pace: 1.0 });
         let struck = Struck { by, weapon: self.held(by), missile: None, damage, at };
@@ -768,25 +765,15 @@ impl Mission {
         let squares = Squares::new(places, longest + ARMS + late);
         // Where the weapon of each one is, and whom it meets there.
         let met = each(&all, |&(by, length)| {
-            let weapon = self.held(by);
-            let bones = self.bones(figure, by);
-            // Without a weapon, either hand may be the one that strikes.
             let is_left = self.agents.extras(by).is_some_and(|own| own.left_hits);
-            let hands = match weapon {
-                Some(_) => &figure.items[usize::from(!is_left)..][..1],
-                None => &figure.hands[..],
-            };
-            let blades: Vec<[Vec3; 2]> = (hands.iter())
-                .filter_map(|hand| bones.get(*hand))
-                .map(|hand| [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end)))
-                .collect();
+            let bones = self.bones(figure, by);
+            let hand = bones.get(figure.items[usize::from(!is_left)])?;
+            let blade = [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end));
             let frame = self.agents.frame(by);
             let (at, reach) = (frame.at, length + ARMS);
             // How the weapon moves by itself, seen from the one who strikes.
             let back = frame.axes.transpose();
-            let now = std::array::from_fn(|n| {
-                blades.get(n).map(|blade| blade.map(|end| back * (end - frame.at)))
-            });
+            let now = blade.map(|end| back * (end - frame.at));
             let good = |to: &AgentId| {
                 *to != by
                     && self.relation(by, *to) < 0
@@ -802,40 +789,37 @@ impl Mission {
             let touched = near.into_iter().find_map(|to| {
                 let figure = rules.body(self.agents.kinds[to])?;
                 let bones = self.bones_seen(figure, by, to);
-                if !blades.iter().any(|blade| self.meets_hull(to, *blade)) {
+                if !self.meets_hull(to, blade) {
                     return None;
                 }
-                let found = blades.iter().enumerate().find_map(|(hand, blade)| {
-                    let thick = self.fighting.thick;
-                    Some((hand, shape::touches(*blade, thick, &figure.capsules, &bones)?))
-                })?;
-                Some((to, found))
+                let thick = self.fighting.thick;
+                Some((to, shape::touches(blade, thick, &figure.capsules, &bones)?))
             });
-            (blades, now, touched)
+            Some((blade, now, touched))
         });
-        for ((by, ..), (blades, now, touched)) in all.into_iter().zip(met) {
+        for ((by, _), met) in all.into_iter().zip(met) {
+            let Some((blade, now, touched)) = met else { continue };
             let Some((way, _)) = self.agents.doing[by].strikes else { continue };
             let (weapon, frame) = (self.held(by), self.agents.frame(by));
             let at = frame.at;
-            let was = std::mem::replace(&mut self.agents.doing[by].blades, now);
-            let Some((to, (hand, (capsule, place)))) = touched else {
-                self.strike_prop(ground, by, way, &blades);
+            let was = self.agents.doing[by].blade.replace(now);
+            let Some((to, (capsule, place))) = touched else {
+                self.strike_prop(ground, by, way, blade[1]);
                 continue;
             };
             self.meets_one(by, to);
             let from = (at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
             let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);
             let bone = own.capsules[capsule].bone;
-            let [grip, point] = blades[hand];
+            let [grip, point] = blade;
             let along = (place - grip).length() / (point - grip).length().max(1e-3);
-            let ends =
-                now[hand].zip(was[hand]).map(|(now, was)| [now[0] - was[0], now[1] - was[1]]);
+            let ends = was.map(|was| [now[0] - was[0], now[1] - was[1]]);
             let own = ends.map(|[from, to]| frame.axes * from.lerp(to, along.min(1.0)) / STEP);
             let meets = self.over_ground(by) - self.over_ground(to);
             // A thrust goes where the weapon points, even while the arm comes back already.
             let own = match way {
                 Way::Thrust => {
-                    let points = (blades[hand][1] - blades[hand][0]).normalize_or_zero();
+                    let points = (point - grip).normalize_or_zero();
                     own.map(|own| points * own.length().max(THRUSTS))
                 }
                 _ => own,

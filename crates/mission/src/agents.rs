@@ -195,8 +195,8 @@ pub struct Doing {
     /// From when on he can jump or kick again, and use his weapon in another way.
     pub leaps_again: f64,
     pub switches_again: f64,
-    /// Where the weapon was in the step before, or both hands, seen from himself.
-    pub blades: [Option<[Vec3; 2]>; 2],
+    /// Where the weapon was in the step before, or the hand, seen from himself.
+    pub blade: Option<[Vec3; 2]>,
     /// Seconds that he has been parrying.
     pub parries_for: f32,
     /// What he is putting away, and what he wants to do with his things as soon as he can, until when.

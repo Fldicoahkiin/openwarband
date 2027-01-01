@@ -75,7 +75,6 @@ fn figure(bones: usize, capsule: Capsule) -> Figure {
         clips: Arc::new(Clips::default()),
         capsules: vec![capsule],
         items: [bones - 1; 2],
-        hands: [bones - 1; 2],
         foot: None,
     }
 }

@@ -38,26 +38,17 @@ impl Rulebook {
         if let Ok(horse) = library.skeleton("skel_horse") {
             let (skeleton, clips) = (Skeleton::new(horse), clips.clone());
             let capsules = capsules(&text, "skel_horse");
-            rules.mount = Some(Figure {
-                skeleton,
-                clips,
-                capsules,
-                items: [0; 2],
-                hands: [0; 2],
-                foot: None,
-            });
+            rules.mount = Some(Figure { skeleton, clips, capsules, items: [0; 2], foot: None });
         }
         let capsules = capsules(&text, "skel_human");
         let find = |name: &str| skeleton.bones.iter().position(|bone| bone.name == name);
-        let hands = [find("hand.L"), find("hand.R"), find("item.R")];
-        let [Some(left), Some(right), Some(item)] = hands else {
+        let [Some(left), Some(right)] = ["item.L", "item.R"].map(find) else {
             let what = say!("the skeleton `skel_human` has no hands", "骨架 `skel_human` 里没有手");
             return Err(Problem::new(0, what).in_file("skeletons.brf"));
         };
-        let (items, hands) = ([find("item.L").unwrap_or(left), item], [left, right]);
         let foot = find("foot.R");
         let skeleton = Skeleton::new(skeleton);
-        rules.figure = Some(Figure { skeleton, clips, capsules, items, hands, foot });
+        rules.figure = Some(Figure { skeleton, clips, capsules, items: [left, right], foot });
         Ok(rules)
     }
 }
