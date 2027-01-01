@@ -4,8 +4,8 @@
 use crate::{
     Position,
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
-    campaign::{AT_HAND, open},
-    dealing::{GoodsKind, PeopleKind},
+    campaign::{Troop, open},
+    dealing::{GoodsKind, IS_MERCHANT, PeopleKind},
     decide::rule_scripts,
     machine::{Machine, Source},
     online::{Role, Setting},
@@ -807,9 +807,13 @@ impl Machine {
         if number == self.state.campaign.player_troop {
             self.player_comes();
         }
-        // A hero whom no script has dressed yet has all of his things in his baggage.
-        let hero = self.state.campaign.troop(number).filter(|troop| troop.is_hero());
-        if hero.is_some_and(|troop| troop.things.iter().take(AT_HAND).all(Option::is_none)) {
+        let has_player = self.mission.as_ref().is_some_and(|mission| mission.player.is_some());
+        let is_player =
+            who.player.is_none() && number == self.state.campaign.player_troop && !has_player;
+        // The player has only what he has put on, and who sells things keeps the best for that.
+        let sells = |troop: &Troop| troop.is_hero() && troop.flags & IS_MERCHANT != 0;
+        let is_led = is_player || who.player.is_some();
+        if !is_led && !self.state.campaign.troop(number).is_some_and(sells) {
             self.equip(number);
         }
         let troops = &self.state.campaign.troops;
@@ -867,7 +871,6 @@ impl Machine {
             scale,
         };
         let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
-        let is_player = who.player.is_none() && number == self.state.campaign.player_troop;
         let is_online = who.player.is_some();
         self.let_come(arrival, horse, who.player, |mission, id| {
             mission.agents.minds[id].alarmed = alarmed;
@@ -875,7 +878,7 @@ impl Machine {
             if alarmed || is_online {
                 mission.draw_weapon(id);
             }
-            if is_player && mission.player.is_none() {
+            if is_player {
                 mission.player = Some(id);
                 if let Some(team) = mission.team_mut(team.into()) {
                     team.leader = Some(id);

@@ -145,9 +145,10 @@ impl Machine {
         }
     }
 
-    /// The player has made a character, so the campaign begins.
+    /// The player has made a character, so the campaign begins. He puts on the best that he has got so far.
     pub fn character_is_made(&mut self) {
         self.state.campaign.shown.making = Making::Done;
+        self.equip(self.state.campaign.player_troop);
         self.tell_module("game_reset_player_party_name", &[]);
         if self.tables.menus.len() > 1 {
             self.jump(Some(MENU_BEHIND_CHARACTER));

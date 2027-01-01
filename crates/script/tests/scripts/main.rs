@@ -8,6 +8,7 @@ mod bridges;
 mod campaign;
 mod data;
 mod deeds;
+mod dressing;
 mod edges;
 mod events;
 mod hits;
