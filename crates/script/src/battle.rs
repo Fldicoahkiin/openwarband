@@ -739,15 +739,16 @@ impl Machine {
             let leaves = who.record.map_or(0, |record| record.leaves);
             self.choose_gear(number, dna as i32, leaves);
         }
-        let troops = &self.state.campaign.troops;
-        let troop = usize::try_from(number).ok().and_then(|number| troops.get(number)).cloned();
-        let Some(troop) = troop else {
-            self.wrong(say!("there is no troop {number}", "没有编号是 {number} 的兵种"));
-            return true;
-        };
         let Some(rules) = self.mission.as_ref().map(|mission| mission.rules.clone()) else {
             return true;
         };
+        let Some(troop) = self.state.campaign.troop(number) else {
+            self.wrong(say!("there is no troop {number}", "没有编号是 {number} 的兵种"));
+            return true;
+        };
+        let (able, flags, division) = (troop.able(), troop.flags, troop.class as i32);
+        let most = troop.most_health(&self.rules) as f32;
+        let left = 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0;
         let mut gear = gear_of(&troop.things, &rules.items);
         if let Some(record) = who.record {
             record.dress(&mut gear, &rules.items);
@@ -756,23 +757,21 @@ impl Machine {
             gear = own;
         }
         let class = gear.class(&rules.items);
-        let most = troop.most_health(&self.rules) as f32;
         // Hungry soldiers of the player are weaker, where his party has a place for food.
         let campaign = &self.state.campaign;
         let is_hungry = who.party == campaign.main_party && !is_hero && self.has_food_place();
         let hunger = if is_hungry { campaign.hunger as f32 } else { 0.0 };
         let share = 1.0 - (hunger - 0.5).clamp(0.0, 0.5);
         let horse = gear.items[8].take();
-        let division = troop.class as i32;
-        let skin = self.data().skins.get((troop.flags & SKIN) as usize).copied().unwrap_or(1.0);
+        let skin = self.data().skins.get((flags & SKIN) as usize).copied().unwrap_or(1.0);
         let scale = self.size_by_script(number, None, who.player).unwrap_or(skin);
         let team = who.team;
         let arrival = Arrival {
             kind: Kind::Human,
             origin: Origin { troop: number, party: who.party, entry: who.entry, dna },
-            able: troop.able(),
+            able,
             at: who.at,
-            health: most * share * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
+            health: most * share * left,
             side: Side {
                 team,
                 group: who.group.unwrap_or(team),
