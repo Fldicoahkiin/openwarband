@@ -12,7 +12,7 @@ use std::{f32::consts::FRAC_PI_2, sync::Arc};
 const KEEPS: u32 = 0x0420_000a;
 const ONCE: u32 = 0x0220_000a;
 /// The name, `acf_`, `amf_` and the seconds of each movement.
-const LIST: [(&str, u32, u32, f32); 33] = [
+const LIST: [(&str, u32, u32, f32); 35] = [
     ("stand_unarmed", 0, 0, 1.0),
     ("stand_single", 0, 0, 1.0),
     ("run_forward", 0, 0, 1.0),
@@ -46,6 +46,8 @@ const LIST: [(&str, u32, u32, f32); 33] = [
     ("dismount_horse", 0x4100, 0x0380_0040, 1.1),
     ("lancer_ride_4", 0x101, 0, 0.5),
     ("lancer_ride_4_no_shield", 0x101, 0, 0.5),
+    ("horse_jump", 0, 0x0200_0046, 0.8),
+    ("horse_jump_end", 0, 0x0200_0043, 0.4),
 ];
 
 /// A sword that also strikes from a horse, a courser: speed 50, maneuver 44, charge 12, which only somebody with
@@ -506,6 +508,86 @@ fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
     assert_eq!(rears(3.0, LANCE, Way::Thrust), (false, false));
     assert_eq!(rears(8.0, LANCE, Way::Over), (false, false));
     assert_eq!(rears(8.0, SWORD, Way::Thrust), (false, false));
+}
+
+#[test]
+fn whoever_is_ridden_down_costs_the_horse_speed() {
+    // The speed of the horse right after it has met somebody, who stands in its way or to the side of it.
+    let after = |team: i32, aside: f32| {
+        let mut field = Field::new();
+        let (man, horse) = field.rider(0, Vec3::ZERO);
+        field.0.agents.bodies[horse].speed.y = 9.0;
+        field.0.agents.controls[man].go = Vec2::Y;
+        let other = field.man(team, Vec3::new(aside, 2.0, 0.0));
+        let before = |field: &Field| field.0.agents.bodies[horse].speed.y;
+        let mut speed = before(&field);
+        for _ in 0..30 {
+            field.step(STEP);
+            let now = before(&field);
+            if now < speed {
+                return (now / speed, field.0.agents.lives[other].health < 100.0);
+            }
+            speed = now;
+        }
+        (1.0, false)
+    };
+    // 0.75 - 0.014 x 12 of its speed towards an enemy, and 0.4 towards a friend.
+    let (enemy, hurts) = after(1, 0.0);
+    assert!((enemy - (1.0 - 0.582)).abs() < 0.01 && hurts, "{enemy}");
+    let (friend, hurts) = after(0, 0.0);
+    assert!((friend - 0.6).abs() < 0.01 && !hurts, "{friend}");
+    // Somebody whom it only grazes hardly holds it up, and it does not meet one who is 0.8 metres beside it.
+    let (grazed, hurts) = after(1, 0.7);
+    assert!((0.7..0.99).contains(&grazed) && hurts, "{grazed}");
+    assert_eq!(after(1, 0.8), (1.0, false));
+}
+
+#[test]
+fn a_horse_jumps_if_it_is_fast_enough_and_not_again_at_once() {
+    let jumps = |fast: f32, seconds: f32| {
+        let mut field = Field::new();
+        let (man, horse) = field.rider(0, Vec3::ZERO);
+        field.0.agents.bodies[horse].speed.y = fast;
+        (field.0.agents.controls[man].go, field.0.agents.controls[man].jumps) = (Vec2::Y, true);
+        let (mut highest, mut count, mut floats) = (0.0f32, 0, false);
+        for _ in 0..(seconds / STEP) as usize {
+            field.step(STEP);
+            let body = &field.0.agents.bodies[horse];
+            highest = highest.max(body.at.z);
+            count += usize::from(body.lifts.is_some() && !floats);
+            floats = body.lifts.is_some();
+        }
+        (highest, count)
+    };
+    // 6 metres a second upwards, and the air takes 0.002 of the square of its whole speed from it: 1.705 metres.
+    let (highest, count) = jumps(9.0, 3.5);
+    assert!((highest - 1.705).abs() < 0.005, "{highest}");
+    assert_eq!((count, jumps(9.0, 5.0).1), (1, 2));
+    assert_eq!(jumps(1.0, 0.5), (0.0, 0));
+}
+
+#[test]
+fn a_horse_rears_at_a_wall_and_two_that_press_on_each_other_turn_away() {
+    let mut field = Field::new();
+    let (man, horse) = field.rider(0, Vec3::ZERO);
+    field.0.agents.bodies[horse].yaw = -FRAC_PI_2;
+    field.0.agents.bodies[horse].speed.y = 9.0;
+    field.0.agents.controls[man].go = Vec2::Y;
+    // What takes more than 5.2 metres a second from it makes it rear, and it stands then.
+    let walls = Walls(vec![1.0]);
+    (0..12).for_each(|_| field.0.step(&walls));
+    assert_eq!(field.does(horse, 0), "horse_rear");
+    assert_eq!(field.0.agents.bodies[horse].speed.y, 0.0);
+
+    let mut field = Field::new();
+    let riders = [Vec3::ZERO, Vec3::new(0.3, 1.9, 0.0)].map(|at| field.rider(0, at));
+    field.0.agents.bodies[riders[1].1].yaw = std::f32::consts::PI;
+    riders.iter().for_each(|(man, _)| field.0.agents.controls[*man].go = Vec2::Y);
+    field.step(0.2);
+    // The other one is to the right of each of them.
+    for (_, horse) in riders {
+        assert!(field.0.agents.strides[horse].turns > 0.1);
+    }
 }
 
 /// Level ground with walls that run from the south to the north, by how far they are in the east.

@@ -1,4 +1,4 @@
-164 may be open
+154 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -71,7 +71,7 @@ mission/horses.rs	ALONE	said horses#speed	5
 mission/horses.rs	COUCHES	said horses#couch	6.5
 mission/horses.rs	FITS	said horses#gaits	0.01 2.1 2.0 3.9 3.8 6.3 6.2
 mission/horses.rs	HIGH	said horses#jumps	1.05 1.15
-mission/horses.rs	JUMPS	said horses#jumps	3.5 4.0 6.0
+mission/horses.rs	JUMPS	said horses#jumps	3.5 6.0
 mission/horses.rs	LONG	said horses#jumps	0.3 0.67
 mission/horses.rs	PULLS_WITH_LANCE	said horses#turning	0.7
 mission/horses.rs	SHIES	said horses#jumps	0.21
@@ -380,16 +380,6 @@ parameter	proficiency_costs.74	open experience#points	2
 parameter	proficiency_costs.75	open experience#points	2
 parameter	troop.gold_teaches_least	open experience#sources	75
 parameter	troop.gold_teaches_most	open experience#sources	114
-parameter	walk.ahead	open walking#body	0.355
-parameter	walk.climbs	open walking#falls	0.7
-parameter	walk.first	open walking#acceleration	0.83
-parameter	walk.gains	open walking#acceleration	7.3
-parameter	walk.head	open walking#body	1.635
-parameter	walk.loses	open walking#acceleration	7
-parameter	walk.side	open walking#body	0.3025
-parameter	walk.steepest	open walking#body	62.5
-parameter	walk.step	open walking#body	0.565
-parameter	walk.turns	open walking#turning	4.5
 play/battle.rs	AHEAD	file header_triggers.py	0
 play/battle.rs	ATTACK	file header_triggers.py	6
 play/battle.rs	BACK	file header_triggers.py	1

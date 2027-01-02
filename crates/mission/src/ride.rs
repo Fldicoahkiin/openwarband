@@ -10,7 +10,19 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 use std::f32::consts::PI;
 
-pub static RIDING: [Parameter; 6] = [
+pub static RIDING: [Parameter; 7] = [
+    Parameter::number(
+        "horse.jumps_again",
+        4.0,
+        [0.0, 60.0],
+        Origin::File(CONFIG, "fHorseJumpCooldown"),
+        || {
+            say!(
+                "Seconds from the beginning of a jump until a horse can jump again.",
+                "马起跳以后过多少秒才能再跳。"
+            )
+        },
+    ),
     Parameter::number(
         "horse.runs_down",
         3.5,
@@ -83,6 +95,7 @@ pub static RIDING: [Parameter; 6] = [
 /// [`RIDING`] at present.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Horses {
+    pub jumps_again: f32,
     pub runs_down: f32,
     pub rears: bool,
     pub stopped_from: f32,
@@ -95,6 +108,7 @@ impl Horses {
     pub fn of(parameters: &Parameters) -> Self {
         let number = |name| parameters.value(name) as f32;
         Self {
+            jumps_again: number("horse.jumps_again"),
             runs_down: number("horse.runs_down"),
             rears: parameters.is_on("horse.rears"),
             stopped_from: number("horse.stopped_from"),

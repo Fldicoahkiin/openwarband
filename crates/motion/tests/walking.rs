@@ -1,4 +1,4 @@
-//! How people walk, beside what was measured in the original: see `docs/measurements.md`.
+//! How people walk, by the rules of the original: see `docs/measurements.md`.
 
 mod support;
 
@@ -83,17 +83,17 @@ fn slope(degrees: f32) -> Vec<Vec3> {
 fn he_starts_and_stops_as_quickly_as_in_the_original() {
     let mut lane = Lane::new(&[]);
     let mut way = lane.go(FAST, 5.0);
-    // 2.95 of 3.53 for the first two seconds, and all of it a second later.
+    // 7.33 metres a second more in each second, up to 1 / 1.2 of his speed for the first two seconds, and all of it a second later.
     let first = [0.1, 0.2, 0.3, 0.6, 1.0, 1.8].map(|time| speed(&way, time));
     println!("at first {first:.2?}, later {:.2} {:.2}", speed(&way, 2.5), speed(&way, 3.5));
-    for (speed, original) in first.into_iter().zip([0.96, 1.65, 2.37, 2.93, 2.93, 2.93]) {
-        assert!((speed - original).abs() < 0.35, "{speed} and not {original}");
+    for (speed, original) in first.into_iter().zip([0.73, 1.47, 2.2, 2.92, 2.92, 2.92]) {
+        assert!((speed - original).abs() < 0.2, "{speed} and not {original}");
     }
     assert!((3.1..3.35).contains(&speed(&way, 2.5)) && (speed(&way, 3.5) - FAST).abs() < 0.03);
     way.extend(lane.go(0.0, 1.0));
     let stops = [5.1, 5.2, 5.3, 5.4, 5.6].map(|time| speed(&way, time));
     println!("and stops {stops:.2?}");
-    for (speed, original) in stops.into_iter().zip([2.8, 2.1, 1.4, 0.7, 0.0]) {
+    for (speed, original) in stops.into_iter().zip([2.77, 2.03, 1.3, 0.57, 0.0]) {
         assert!((speed - original).abs() < 0.35, "{speed} and not {original}");
     }
 }
@@ -102,14 +102,14 @@ fn he_starts_and_stops_as_quickly_as_in_the_original() {
 fn a_wall_stops_him_at_once_and_as_far_from_his_middle() {
     let mut lane = Lane::new(&[[Vec3::new(-3.0, EDGE, 0.0), Vec3::new(3.0, EDGE + 0.5, 3.0)]]);
     let way = lane.go(FAST, 6.0);
-    let near = way.iter().position(|at| EDGE - at.y < 0.47).unwrap();
+    let near = way.iter().position(|at| EDGE - at.y < 0.41).unwrap();
     println!(
         "{:.2} m/s just before, then {:.3} m away",
         speed(&way, near as f32 * STEP - 0.05),
         EDGE - lane.at().y
     );
     assert!(speed(&way, near as f32 * STEP - 0.05) > 0.95 * FAST);
-    assert!((EDGE - lane.at().y - 0.355).abs() < 0.01, "{}", lane.at());
+    assert!((EDGE - lane.at().y - 0.3).abs() < 0.01, "{}", lane.at());
 }
 
 #[test]
@@ -122,13 +122,13 @@ fn he_passes_what_people_of_the_original_pass() {
         lane.go(FAST, 7.0);
         lane.at()
     };
-    for (wide, passes) in [(0.615, true), (0.595, false)] {
+    for (wide, passes) in [(0.61, true), (0.59, false)] {
         let wide = wide * size;
         let side = |x: f32| [v(x, EDGE, 0.0), v(x + 1.0, EDGE + 2.0, 3.0)];
         let at = past(&[side(wide / 2.0), side(-wide / 2.0 - 1.0)]);
         assert_eq!(at.y > EDGE + 2.5, passes, "a gap of {wide} m: {at}");
     }
-    for (low, passes) in [(1.64, true), (1.63, false)] {
+    for (low, passes) in [(1.76, true), (1.74, false)] {
         let low = low * size;
         let at = past(&[[v(-3.0, EDGE, low), v(3.0, EDGE + 0.5, 3.0)]]);
         assert_eq!(at.y > EDGE + 1.0, passes, "below a beam at {low} m: {at}");
@@ -143,7 +143,7 @@ fn he_passes_what_people_of_the_original_pass() {
             assert!((at.z - high).abs() < 0.02, "on a step of {high} m he is at {at}");
         } else {
             // One that is only a few millimetres too high may stop him up to 10 cm later.
-            let far = EDGE - at.y - 0.355 * size;
+            let far = EDGE - at.y - 0.3 * size;
             assert!((-0.1..0.02).contains(&far), "before a step of {high} m: {at}");
         }
     }
@@ -162,12 +162,12 @@ fn steps_slow_him_down_only_once_he_is_on_them() {
 
 #[test]
 fn slopes_slow_him_down_and_the_steepest_ones_stop_him() {
-    // Metres a second along the slope, for somebody whose fastest is 3.5.
+    // Metres a second along the slope, for somebody whose fastest is 3.5: 3.5 x (1 - 0.8 x sin) / cos.
     for (degrees, original) in [
-        (30.0, Some(2.45)),
-        (40.0, Some(2.25)),
-        (50.0, Some(2.13)),
-        (61.5, Some(2.17)),
+        (30.0, Some(2.42)),
+        (40.0, Some(2.22)),
+        (50.0, Some(2.11)),
+        (61.5, Some(2.18)),
         (64.0, None),
     ] {
         let mut lane = Lane::new(&[]);
@@ -185,7 +185,7 @@ fn slopes_slow_him_down_and_the_steepest_ones_stop_him() {
         };
         let speed = 0.5 * high / f32::to_radians(degrees).sin() / (to - from);
         println!("{degrees} degrees: {speed:.2} m/s, and {original} in the original");
-        assert!((speed - original).abs() < 0.4);
+        assert!((speed - original).abs() < 0.2);
     }
 }
 
@@ -201,7 +201,7 @@ fn he_turns_as_fast_as_in_the_original() {
     }
     let speed = PI * 0.9 / (turned as f32 * STEP);
     println!("{speed:.2} radians a second");
-    assert!((4.2..4.6).contains(&speed));
+    assert!((4.4..4.9).contains(&speed));
 }
 
 #[test]

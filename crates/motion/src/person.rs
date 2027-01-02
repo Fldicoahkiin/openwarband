@@ -42,6 +42,8 @@ const THEN: f32 = 1.0;
 const CLIMBS: f32 = 0.2;
 const DESCENDS: f32 = -0.1;
 const CLIMBS_ON: f32 = 1.5;
+/// The share of his speed that somebody loses for each metre that he gets higher on a metre of a slope.
+const UPHILL: f32 = 0.8;
 /// Metres a second below which somebody is not on his way.
 const STANDS: f32 = 0.1;
 /// Half the thickness, in metres, of what looks for obstacles that are only a little too high to step on.
@@ -903,8 +905,11 @@ impl Person {
         if self.climbs <= 0.0 || walk.climbs >= 1.0 {
             return first;
         }
-        // He has that speed along the slope, and what he goes with counts over the ground.
-        first.min(walk.climbs / (1.0 + rises.max(0.0).powi(2)).sqrt())
+        match rises > CLIMBS {
+            // For each metre along the slope.
+            true => first * (1.0 - UPHILL * rises / (1.0 + rises * rises).sqrt()),
+            false => first * walk.climbs,
+        }
     }
 
     /// Takes away the states of layers that have come to their end.

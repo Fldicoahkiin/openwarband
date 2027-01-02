@@ -156,8 +156,8 @@ pub fn rounds(pace: i32, speed: f32, size: f32) -> f32 {
     speed.abs() / (long * size.max(0.1))
 }
 
-/// How fast a horse has to go to jump, how long it waits until it does so again, and how fast it goes up then.
-pub const JUMPS: [f32; 3] = [3.5, 4.0, 6.0];
+/// How fast a horse has to be at least to jump, and the metres a second upwards with which it does.
+pub const JUMPS: [f32; 2] = [3.5, 6.0];
 
 /// What has held a horse up lately: the sum of the speed that it has lost, and whether it rears now that it has lost so much
 /// more of it.

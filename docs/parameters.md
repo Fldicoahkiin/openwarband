@@ -136,6 +136,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 |---|---|---|---|---|
 | `horse.charge` | 1 | 0, 1000 | `horse_charge_damage_multiplier` in `module.ini` of the original | The damage of a horse that runs into somebody, as a factor. |
 | `horse.couched` | 0.65 | 0, 1000 | `couched_lance_damage_multiplier` in `module.ini` of the original | The damage of a lance under the arm of a rider, as a factor. |
+| `horse.jumps_again` | 4 | 0, 60 | `fHorseJumpCooldown` in `rgl_config.ini` of the original | Seconds from the beginning of a jump until a horse can jump again. |
 | `horse.rears` | 1 | 0, 1 | `horses_rear_with_attack` in `module.ini` of the original | With 1, a horse rears that runs into the thrust of a long weapon. |
 | `horse.runs_down` | 3.5 | 0, 1000 | `fHorseBumpMinSpeed` in `rgl_config.ini` of the original | Metres a second from which on a horse runs into people instead of pushing them aside. |
 | `horse.stopped_by` | 1.3 | 0, 100 | `fLancePikeEffectMinLength` in `rgl_config.ini` of the original | Metres that such a weapon is long at least. |
@@ -414,15 +415,15 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
-| `walk.ahead` | 0.355 | 0, 10 | measured, its rule is still missing | How many metres from his middle a wall stops him that he walks into, for somebody who is 1.8 m high. Taller people have more, as with the next three. |
+| `walk.ahead` | 0.3 | 0, 10 | fixed in the program of the original | How many metres from his middle a wall stops him that he walks into, for somebody who is 1.8 m high. Taller people have more, as with the next three. |
 | `walk.brakes` | off |  | chosen for this engine | He slows down before a wall. Without it, he goes on until it stops him. |
-| `walk.climbs` | 0.7 | 0.1, 1 | measured, its rule is still missing | The share of his speed that he has on the way up a step or a slope, and for a while after that. With 1 it makes no difference. |
-| `walk.first` | 0.83 | 0.1, 1 | measured, its rule is still missing | The share of his speed that he has for the first two seconds on his way. It takes another second to all of it. With 1 he has it from the start. |
-| `walk.gains` | 7.3 | 0.1, 1000 | measured, its rule is still missing | How quickly somebody gets faster, in metres a second for each second. A graph that says `change` for its speed has its own. |
-| `walk.head` | 1.635 | 0.1, 10 | measured, its rule is still missing | How many metres above the ground there has to be room for him. |
-| `walk.loses` | 7 | 0.1, 1000 | measured, its rule is still missing | How quickly he gets slower, in the same way. |
-| `walk.side` | 0.3025 | 0.01, 10 | measured, its rule is still missing | How many metres of room he needs to each side of his middle. |
-| `walk.steepest` | 62.5 | 0, 89 | measured, its rule is still missing | How many degrees steep a slope may be that he gets up. |
-| `walk.step` | 0.565 | 0, 10 | measured, its rule is still missing | How many metres a step may rise. |
+| `walk.climbs` | 0.7 | 0.1, 1 | fixed in the program of the original | The share of his speed that he has on his way up steps, and for a while after that. On a slope he loses 0.8 of it for each metre that he gets higher on a metre of the slope. With 1 neither makes a difference. |
+| `walk.first` | 0.833 | 0.1, 1 | fixed in the program of the original | The share of his speed that he has for the first two seconds on his way. It takes another second to all of it. With 1 he has it from the start. |
+| `walk.gains` | 7.33 | 0.1, 1000 | fixed in the program of the original | How quickly somebody gets faster, in metres a second for each second. That is for an agility of 5 and nothing to carry. A graph that says `change` for its speed has its own. |
+| `walk.head` | 1.75 | 0.1, 10 | fixed in the program of the original | How many metres above the ground there has to be room for him. |
+| `walk.loses` | 7.33 | 0.1, 1000 | fixed in the program of the original | How quickly he gets slower, in the same way. |
+| `walk.side` | 0.3 | 0.01, 10 | fixed in the program of the original | How many metres of room he needs to each side of his middle. |
+| `walk.steepest` | 62.5 | 0, 89 | chosen for this engine | How many degrees steep a slope may be that he gets up. |
+| `walk.step` | 0.565 | 0, 10 | chosen for this engine | How many metres a step may rise. |
 | `walk.turn_gains` | 0 | 0, 1000 | chosen for this engine | How quickly his turning gets faster and slower, in radians a second for each second. With 0 it does at once. |
-| `walk.turns` | 4.5 | 0, 1000 | measured, its rule is still missing | How fast he turns at most, in radians a second. A graph that says `turns` has its own. |
+| `walk.turns` | 4.8 | 0, 1000 | fixed in the program of the original | How fast he turns at most, in radians a second. A graph that says `turns` has its own. |

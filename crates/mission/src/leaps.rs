@@ -140,7 +140,7 @@ impl Mission {
 
     /// Lets a horse jump that is fast enough for it.
     fn leap_with(&mut self, horse: AgentId) {
-        let [least, again, lifts] = horses::JUMPS;
+        let [least, lifts] = horses::JUMPS;
         let kind = self.agents.gear[horse].items[8].and_then(|item| item.of(&self.rules.items));
         let is_free = self.goes_by_himself(horse)
             && self.agents.bodies[horse].lifts.is_none()
@@ -154,7 +154,7 @@ impl Mission {
         let start = self.leap_start(horse);
         self.agents.bodies[horse].lifts = Some(lifts);
         let doing = &mut self.agents.doing[horse];
-        doing.leaps_again = self.time + f64::from(again);
+        doing.leaps_again = self.time + f64::from(self.horses.jumps_again);
         if let Some(jump) = self.rules.leaps.horse_jumps {
             doing.channels[0].start(&self.rules.actions, jump, &start);
         }

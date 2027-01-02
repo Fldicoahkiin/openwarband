@@ -404,7 +404,7 @@ fn a_plugin_changes_how_people_behave_for_as_long_as_it_runs() {
         let log = log(&mut play);
         assert_eq!(
             log[..2],
-            ["walk.brakes true false plugin test", "walk.first 1 0.83 plugin test"]
+            ["walk.brakes true false plugin test", "walk.first 1 0.833 plugin test"]
         );
         let missing = "there is no parameter \"walk.brake\". Did you mean `walk.brakes`?";
         assert!(log[2].contains(missing), "{}", log[2]);
