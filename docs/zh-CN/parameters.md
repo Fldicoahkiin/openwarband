@@ -355,16 +355,17 @@
 
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
+| `shot.as_firearm` | 0 | 0, 1 | 原版 `module.ini` 里的 `use_crossbow_as_firearm` | 写 1 时，弩和枪按另一组数散布，弩可以边走边装。 |
 | `shot.friction` | 0.002 | 0, 1 | 原版 `module.ini` 里的 `air_friction_arrow` | 空气让箭慢下来多少，按速度的平方算。 |
 | `shot.friction_bullet` | 0.002 | 0, 1 | 原版 `module.ini` 里的 `air_friction_bullet` | 对子弹是多少。 |
 | `shot.lies` | 180 | 0, 86400 | 原版 `rgl_config.ini` 里的 `fMissileItemPruneTime` | 射出去的东西在打中的地方留多少秒。 |
+| `shot.loads_in_parts` | 0 | 0, 1 | 原版 `module.ini` 里的 `use_phased_reload` | 写 1 时，单人游戏里装枪被打断以后，从断的地方接着装。 |
 | `shot.penetrates` | 30 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_offset` | 盾没有抗性时，多少点伤害能射穿它。 |
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_factor` | 盾的抗性每一点再加多少。 |
+| `shot.pistol_at_once` | 0 | 0, 1 | 原版 `module.ini` 里的 `shorter_pistol_aiming` | 写 1 时，手枪举起来以后和弩一样很快就能开火。 |
 | `shot.power_draw` | 0.14 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_draw` | 强弓每一级让弓的伤害多几成。 |
 | `shot.power_throw` | 0.1 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_throw` | 强掷每一级让投掷的伤害多几成。 |
 | `shot.speed_power` | 1.9 | 1, 2 | 原版 `module.ini` 里的 `missile_damage_speed_power` | 箭矢的伤害按剩下的速度的几次方变。 |
-| `shot.spread` | 0.03 | 0, 1 | 还没有照原版核对 | 熟练度是 0 的人，射出去最多偏多少弧度。 |
-| `shot.spread_by_proficiency` | 0.01 | 0, 1 | 还没有照原版核对 | 熟练度每一点把它除小多少：0.01 是到 100 点时减半。 |
 
 <a id="trade"></a>
 ## `trade`

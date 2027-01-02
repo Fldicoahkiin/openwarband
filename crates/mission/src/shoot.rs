@@ -1,16 +1,16 @@
 //! Bows, crossbows and what is thrown: how somebody shoots, how a missile flies, and whom it hits.
 //!
-//! A missile has its own speed from `item_kinds1.txt`, falls, and is slowed by the air as `module.ini` says. How far shots go
-//! astray has not been compared with the original yet.
+//! The rules are those of [`crate::aiming`]. This part knows who shoots with what, and whom a missile meets on its way.
 
 use crate::{
     Actions, AgentId, Attack, Blow, CONFIG, Defence, Ground, Handled, Hurts, Item, ItemKind,
-    ItemType, Kind, Mission, Start, Struck, ThingId, Way,
+    ItemType, Kind, Mission, PropKind, Start, Stride, Struck, ThingId, Way,
+    aiming::{self, Aim, Air, Errs, Moment, Shooter, Spread, Throw},
     contact::first_bone,
     damage::{self, Flying},
     fight::{self, How},
     itp, melee, shape,
-    step::{STEP, Squares, each_hard},
+    step::{Squares, each_hard},
 };
 use glam::{Affine3A, BVec4A, Quat, Vec2, Vec3, Vec3Swizzles, Vec4};
 use openwarband_table::{Origin, Parameter, Parameters, Words, say};
@@ -19,16 +19,11 @@ use openwarband_table::{Origin, Parameter, Parameters, Words, say};
 const MOST_LYING: usize = 512;
 const MOST_FLYING: usize = 1 << 14;
 pub(crate) const GRAVITY: f32 = 9.8;
-/// Metres above his feet from which somebody shoots, and in front of his middle.
-const HIGH: f32 = 1.5;
-const AHEAD: f32 = 0.5;
-/// Seconds after which a missile that has hit nothing is gone.
-const LONGEST: f64 = 20.0;
 
 const INI: &str = "module.ini";
 const SKILLS: &str = "skills.txt";
 
-pub static SHOOTING: [Parameter; 10] = [
+pub static SHOOTING: [Parameter; 11] = [
     Parameter::number(
         "shot.friction",
         0.002,
@@ -115,18 +110,42 @@ pub static SHOOTING: [Parameter; 10] = [
             )
         },
     ),
-    Parameter::number("shot.spread", 0.03, [0.0, 1.0], Origin::Unknown, || {
-        say!(
-            "Radians by which the shots of somebody without any proficiency go astray, at most.",
-            "熟练度是 0 的人，射出去最多偏多少弧度。"
-        )
-    }),
-    Parameter::number("shot.spread_by_proficiency", 0.01, [0.0, 1.0], Origin::Unknown, || {
-        say!(
-            "How much each point of proficiency divides that by: 0.01 halves it at 100.",
-            "熟练度每一点把它除小多少：0.01 是到 100 点时减半。"
-        )
-    }),
+    Parameter::number(
+        "shot.as_firearm",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "use_crossbow_as_firearm"),
+        || {
+            say!(
+                "With 1, crossbows and firearms go astray by other numbers, and a crossbow is loaded on the way.",
+                "写 1 时，弩和枪按另一组数散布，弩可以边走边装。"
+            )
+        },
+    ),
+    Parameter::number(
+        "shot.loads_in_parts",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "use_phased_reload"),
+        || {
+            say!(
+                "With 1, whoever plays alone and was kept from loading a firearm goes on where he was.",
+                "写 1 时，单人游戏里装枪被打断以后，从断的地方接着装。"
+            )
+        },
+    ),
+    Parameter::number(
+        "shot.pistol_at_once",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "shorter_pistol_aiming"),
+        || {
+            say!(
+                "With 1, a pistol shoots as soon after it was raised as a crossbow.",
+                "写 1 时，手枪举起来以后和弩一样很快就能开火。"
+            )
+        },
+    ),
 ];
 
 /// [`SHOOTING`] at present.
@@ -140,8 +159,9 @@ pub struct Shooting {
     pub penetrates_by_shield: f32,
     pub power_draw: f32,
     pub power_throw: f32,
-    pub spread: f32,
-    pub spread_by_proficiency: f32,
+    pub as_firearm: bool,
+    pub loads_in_parts: bool,
+    pub pistol_at_once: bool,
 }
 
 impl Shooting {
@@ -156,8 +176,9 @@ impl Shooting {
             penetrates_by_shield: number("shot.penetrates_by_shield"),
             power_draw: number("shot.power_draw"),
             power_throw: number("shot.power_throw"),
-            spread: number("shot.spread"),
-            spread_by_proficiency: number("shot.spread_by_proficiency"),
+            as_firearm: parameters.is_on("shot.as_firearm"),
+            loads_in_parts: parameters.is_on("shot.loads_in_parts"),
+            pistol_at_once: parameters.is_on("shot.pistol_at_once"),
         }
     }
 }
@@ -173,8 +194,6 @@ impl Default for Shooting {
 pub struct Shot {
     pub ready: Option<u16>,
     pub release: Option<u16>,
-    /// Only for those that have to be loaded after each shot.
-    pub reload: Option<u16>,
 }
 
 /// By the number of [`shot`].
@@ -193,8 +212,48 @@ const NAMES: [&str; 9] = [
 pub(crate) fn shots(actions: &Actions) -> [Shot; NAMES.len()] {
     NAMES.map(|name| {
         let find = |start: &str| actions.find(&format!("{start}_{name}"));
-        Shot { ready: find("ready"), release: find("release"), reload: find("reload") }
+        Shot { ready: find("ready"), release: find("release") }
     })
+}
+
+/// The movements with which weapons are loaded.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Loads {
+    /// On foot, and on a horse.
+    crossbow: [Option<u16>; 2],
+    /// By `itcf_reload_mask`, and then from the beginning and with what is left to do.
+    pistol: [Option<u16>; 3],
+    musket: [Option<u16>; 4],
+}
+
+impl Loads {
+    pub fn new(actions: &Actions) -> Self {
+        let find = |name: &str| actions.find(&format!("reload_{name}"));
+        Self {
+            crossbow: ["crossbow", "crossbow_horseback"].map(find),
+            pistol: ["pistol", "pistol", "pistol_half"].map(find),
+            musket: ["musket", "musket_full", "musket_two_third", "musket_one_third"].map(find),
+        }
+    }
+
+    fn has(&self, action: Option<u16>) -> bool {
+        let mut all = self.crossbow.iter().chain(&self.pistol).chain(&self.musket);
+        action.is_some() && all.any(|own| *own == action)
+    }
+
+    /// How much of a firearm is loaded once this movement has got so far. Whoever goes on later does not have to do that again.
+    fn part(&self, action: Option<u16>, progress: f32, before: u8) -> u8 {
+        let [_, full, two_third, _] = self.musket;
+        let now = match action {
+            None => 0,
+            own if own == full && progress > 0.8 => 2,
+            own if own == full && progress > 0.33 => 1,
+            own if own == two_third && progress > 0.7 => 2,
+            own if own == self.pistol[1] && progress > 0.5 => 1,
+            _ => 0,
+        };
+        before.max(now)
+    }
 }
 
 /// Which of the movements belong to a weapon: `itcf_shoot_mask` in `header_items.py`.
@@ -212,6 +271,13 @@ pub(crate) fn shot(kind: &ItemKind, rides: bool) -> Option<usize> {
         _ => return None,
     })
 }
+
+/// Metres from a metre above the feet of somebody, or of a horse, within which all of him is.
+const BODY: f32 = 2.0;
+/// Metres that the tip goes into the scene, and into a prop.
+const STICKS: [f32; 2] = [0.02, 0.12];
+/// Metres a second by `item_kinds1.txt` that anything flies at most.
+const MOST_SPEED: i32 = 2000;
 
 /// Metres around something that flies which hit, and the bone that carries a shield.
 const THICK: f32 = 0.01;
@@ -252,6 +318,11 @@ pub struct Missile {
     pub lies: bool,
     /// Where it was let go, and how fast.
     pub begins: [Vec3; 2],
+    /// The last point of its way that it has passed, how fast it was there, and which one that is: [`aiming::POINT`].
+    course: [Vec3; 2],
+    passed: u32,
+    /// It has gone under water.
+    pub dived: bool,
     /// Through how many people it still goes on, and the last ones that it has gone through.
     pub pierces: u32,
     pub(crate) met: [Option<AgentId>; 4],
@@ -274,6 +345,47 @@ pub struct Flight {
     pub speed: f32,
     /// What is left of it: 1 at first, and less once it has gone through something.
     pub left: f32,
+}
+
+/// Centimetres of what flies if it has no length of its own.
+const LONG: i32 = 80;
+
+impl Missile {
+    /// How the air slows it, and how strongly it falls.
+    fn air(&self, kinds: &[ItemKind], rules: &Shooting) -> Air {
+        let kind = self.item.of(kinds);
+        let has = |flag: u64| kind.is_some_and(|kind| kind.has(flag));
+        let is_bullet = kind.is_some_and(|kind| kind.what == ItemType::Bullets);
+        let friction = if is_bullet { rules.friction_bullet } else { rules.friction };
+        Air {
+            friction: if has(itp::IGNORE_FRICTION) { 0.0 } else { friction },
+            gravity: if has(itp::IGNORE_GRAVITY) { 0.0 } else { GRAVITY },
+        }
+    }
+
+    /// Where it is this long after it was let go. Between two points it goes straight. Nothing behind the last one.
+    fn goes_on(&mut self, air: &Air, seconds: f32) -> Option<Vec3> {
+        let mut next = aiming::flies_on(self.course, air);
+        while seconds >= (self.passed + 1) as f32 * aiming::POINT {
+            (self.course, self.passed) = (next, self.passed + 1);
+            next = aiming::flies_on(self.course, air);
+        }
+        self.flies = self.course[1];
+        let part = (seconds - self.passed as f32 * aiming::POINT) / aiming::POINT;
+        let at = self.course[0].lerp(next[0], part.clamp(0.0, 1.0));
+        (self.passed < aiming::POINTS && at.is_finite()).then_some(at)
+    }
+
+    /// How far it reaches ahead of where it is, in metres.
+    fn long(&self, kinds: &[ItemKind]) -> f32 {
+        self.item.of(kinds).map_or(LONG, |kind| kind.length.max(0)) as f32 / 100.0
+    }
+
+    /// Whether nothing of it is left where it hits: what comes from a firearm, and stones.
+    fn is_gone_at_once(&self, kinds: &[ItemKind]) -> bool {
+        let shoots = self.weapon.of(kinds).map(|kind| kind.capabilities >> 12 & 0xff);
+        matches!(shoots, Some(0x70 | 0x80 | 0x10))
+    }
 }
 
 /// The points that a shot carries along: those of a bow and of its arrow together, or those of what was thrown.
@@ -299,7 +411,7 @@ pub(crate) fn hardness(mission: &Mission, flight: &Flight) -> (f32, Hurts) {
         strength: able.strength,
         proficiency: which.map_or(0, |which| able.proficiencies[which]).max(0),
         power: if own.what == ItemType::Bow { able.power_draw } else { able.power_throw }.max(0),
-        difficulty: own.difficulty,
+        difficulty: flight.weapon.difficulty(&mission.rules.items),
         rides: mission.agents.riding[flight.by].horse.map(|_| able.horse_archery.max(0)),
         rain: mission.rains,
     };
@@ -324,22 +436,132 @@ impl Mission {
         gear.items[..crate::WEAPON_SLOTS].iter().position(|item| item.as_ref().is_some_and(good))
     }
 
-    /// Metres a second of what he shoots.
+    /// Metres a second of what he shoots, if he stands still.
     pub(crate) fn shot_speed(&self, id: AgentId) -> f32 {
-        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
-        kind.map_or(0.0, |kind| kind.missile_speed.clamp(1, 2000) as f32)
+        let (kinds, able) = (&self.rules.items, &self.agents.able[id]);
+        let Some((item, kind)) = self.held(id).and_then(|item| Some((item, item.of(kinds)?)))
+        else {
+            return 0.0;
+        };
+        aiming::launches(&Throw {
+            what: kind.what,
+            shoots: kind.missile_speed.clamp(1, MOST_SPEED),
+            difficulty: item.difficulty(kinds),
+            power_draw: able.power_draw.max(0),
+            power_throw: able.power_throw.max(0),
+            rides: self.agents.riding[id].horse.map(|_| able.horse_archery.max(0)),
+            rains: self.rains,
+        })
     }
 
-    /// Where a shot of somebody begins.
-    pub(crate) fn muzzle(&self, id: AgentId) -> Vec3 {
-        let body = &self.agents.bodies[id];
-        let ahead = Quat::from_rotation_z(body.look.x) * Vec3::Y;
-        self.agents.at(id) + Vec3::Z * HIGH + ahead * AHEAD
+    /// Where a shot of somebody begins: right before his head.
+    fn muzzle(&self, id: AgentId) -> Vec3 {
+        let bones = self.rules.figure.as_ref().map(|figure| self.bones(figure, id));
+        let head = bones.as_ref().and_then(|bones| bones.get(damage::HEAD));
+        let (at, front) = match head {
+            Some(bone) => {
+                // Its Y is up, and its Z ahead.
+                let front = Vec3::from(bone.matrix3.z_axis).normalize_or(Vec3::Y);
+                (bone.translation.into(), front)
+            }
+            None => (self.eyes_of(id), self.agents.frame(id).axes.y_axis),
+        };
+        at + front * aiming::BEFORE_HEAD * self.size(id)
+    }
+
+    /// Where somebody aims: his body turns to the side, and only his look goes up and down.
+    fn aims_at(&self, id: AgentId) -> Vec3 {
+        let yaw = self.agents.frame(id).yaw() + self.agents.doing[id].twist;
+        let up = self.agents.bodies[id].look.y;
+        Quat::from_rotation_z(yaw) * Quat::from_rotation_x(up) * Vec3::Y
+    }
+
+    /// By how much somebody errs in where he aims whom no player steers.
+    fn errs(&self, id: AgentId, kind: &ItemKind) -> f32 {
+        let target = self.agents.minds[id].behavior_target;
+        let Some(other) = target.filter(|other| self.agents.is_alive(*other)) else { return 0.0 };
+        let which = fight::proficiency(kind.what, false);
+        aiming::errs(&Errs {
+            proficiency: which.map_or(0, |which| self.agents.able[id].proficiencies[which]).max(0),
+            ease: self.ease,
+            to: self.agents.at(other) - self.agents.at(id),
+            moves: self.over_ground(other) - self.over_ground(id),
+            fog: self.fog,
+            hour: self.hour,
+        })
+    }
+
+    /// How well somebody aims with what he holds, whatever he does just now.
+    fn aim_with(&self, id: AgentId, item: Item, kind: &ItemKind) -> Aim {
+        let (kinds, able) = (&self.rules.items, &self.agents.able[id]);
+        let which = fight::proficiency(kind.what, false);
+        let who = match self.player.filter(|_| !self.online) {
+            Some(player) if player == id => Shooter::Alone,
+            Some(player) if self.relation(id, player) < 0 => {
+                Shooter::AgainstHim { ease: self.ease }
+            }
+            _ => Shooter::Anybody,
+        };
+        Aim {
+            what: kind.what,
+            damage: item.damage(kinds, true).points,
+            difficulty: item.difficulty(kinds),
+            accuracy: kind.accuracy(),
+            quick: self.handling(id, item),
+            proficiency: which.map_or(0, |which| able.proficiencies[which]).max(0),
+            power: if kind.what == ItemType::Bow { able.power_draw } else { able.power_throw }
+                .max(0),
+            riding: able.riding.max(0),
+            horse_archery: able.horse_archery.max(0),
+            rides: self.agents.riding[id].horse.is_some(),
+            steady: self.agents.factors[id].accuracy.max(0.0),
+            as_firearm: self.shooting.as_firearm,
+            by_weapon: aiming::by_weapon(kind.what, self.shooting.as_firearm, who),
+        }
+    }
+
+    /// How far the shots of somebody can go astray after this time. Nobody is steady at once who raises his weapon.
+    pub(crate) fn strays(&self, id: AgentId, own: &Stride, seconds: f32) -> f32 {
+        let doing = &self.agents.doing[id];
+        let raises = matches!(doing.attack, Attack::Readying | Attack::Reloading);
+        if !raises && own.strays == 0.0 {
+            return 0.0;
+        }
+        let held = self.held(id).filter(|_| raises && doing.strikes.is_none());
+        let held = held.and_then(|item| Some((item, item.of(&self.rules.items)?)));
+        let now = Spread { strays: own.strays, sways: 0.0 };
+        let Some((item, kind)) = held.filter(|(_, kind)| kind.what.is_ranged()) else {
+            let left = now.goes_to(Spread::default(), false, seconds).strays;
+            return if left < 1e-5 { 0.0 } else { left };
+        };
+        let carrier = &self.agents.bodies[self.agents.carrier(id)];
+        let moment = Moment {
+            since: (self.time - doing.chosen_at) as f32,
+            speed: carrier.speed.xy().length(),
+            floats: carrier.lifts.is_some(),
+            turned: own.turned,
+            is_empty: item.is_empty,
+            noise: [0.0; 2],
+        };
+        now.goes_to(aiming::spread(&self.aim_with(id, item, kind), &moment), true, seconds).strays
     }
 
     /// Lets go what he has drawn or holds, and takes one from his ammunition.
     pub(crate) fn launch(&mut self, id: AgentId) {
         let (Some(weapon), Some(place)) = (self.held(id), self.ammo_for(id)) else { return };
+        let rules = self.rules.clone();
+        let Some(kind) = weapon.of(&rules.items) else { return };
+        // Where he aims and from where comes before the weapon leaves his hand.
+        let (from, speed) = (self.muzzle(id), self.shot_speed(id));
+        let errs = if self.agents.minds[id].steered { 0.0 } else { self.errs(id, kind) };
+        let (mut way, strays) = (self.aims_at(id), self.agents.strides[id].strays);
+        let mut chance = self.chance(id);
+        let draw = &mut || chance.draw();
+        if errs > 0.0 {
+            way = aiming::wrong(way, errs, draw);
+        }
+        let way = aiming::strays(way, strays, draw);
+        self.keep_chance(id, chance);
         let Some(own) = self.agents.gear[id].items[place].as_mut() else { return };
         let missile = *own;
         own.ammo -= 1;
@@ -350,29 +572,15 @@ impl Mission {
         }
         let is_gone =
             |kind: &ItemKind| kind.what == ItemType::Thrown && kind.has(itp::REMOVE_ON_USE);
-        if missile.of(&self.rules.items).is_some_and(is_gone) {
+        if missile.of(&rules.items).is_some_and(is_gone) {
             self.note(id, Handled::Spent(missile));
         }
-        let look = self.agents.bodies[id].look;
-        let which = match weapon.of(&self.rules.items).map(|kind| kind.what) {
-            Some(ItemType::Bow) => 3,
-            Some(ItemType::Crossbow) => 4,
-            Some(ItemType::Thrown) => 5,
-            _ => 6,
-        };
-        let practised = self.agents.able[id].proficiencies[which].max(0) as f32;
-        let accuracy = self.agents.factors[id].accuracy.max(0.01);
-        let spread = self.shooting.spread
-            / (1.0 + practised * self.shooting.spread_by_proficiency)
-            / accuracy;
-        let off = [self.draw(id), self.draw(id)].map(|share| (share * 2.0 - 1.0) * spread);
-        let way = Quat::from_rotation_z(look.x + off[0]) * Quat::from_rotation_x(look.y + off[1]);
-        let flies = way * Vec3::Y * self.shot_speed(id);
         // It flies only once, however often he goes through it. One without room is not there.
         if self.replays {
             return;
         }
-        let _ = self.add_missile(id, self.muzzle(id), flies, weapon, missile);
+        let flies = aiming::begins(way, speed, self.over_ground(id));
+        let _ = self.add_missile(id, from, flies, weapon, missile);
     }
 
     /// Lets something fly that somebody has shot. The error says why there is no room for it.
@@ -404,6 +612,9 @@ impl Mission {
             born: self.time,
             lies: false,
             begins: [at, flies],
+            course: [at, flies],
+            passed: 0,
+            dived: false,
             pierces: self.agents.extras(by).map_or(0, |own| own.pierces),
             met: [None; 4],
             ends: None,
@@ -420,7 +631,7 @@ impl Mission {
         std::mem::take(&mut self.shots)
     }
 
-    /// What has gone under water since the last call, where it did. It is gone from there on.
+    /// What has gone under water since the last call, where it did. It flies on.
     pub fn take_dives(&mut self) -> Vec<Missile> {
         std::mem::take(&mut self.dives)
     }
@@ -430,17 +641,11 @@ impl Mission {
         std::mem::take(&mut self.lands)
     }
 
-    /// Where something that flies is so many steps after it was let go, if nothing is in its way.
+    /// The point of this number on the way of something that flies, if nothing is in its way.
     pub fn path_point(&self, missile: &Missile, point: usize) -> Vec3 {
-        let bullet =
-            missile.item.of(&self.rules.items).is_some_and(|k| k.what == ItemType::Bullets);
-        let friction = if bullet { self.shooting.friction_bullet } else { self.shooting.friction };
-        let [mut at, mut flies] = missile.begins;
-        for _ in 0..point.min(500) {
-            flies += (Vec3::NEG_Z * GRAVITY - flies * flies.length() * friction) * STEP;
-            at += flies * STEP;
-        }
-        at
+        let air = missile.air(&self.rules.items, &self.shooting);
+        let points = 0..point.min(aiming::POINTS as usize);
+        points.fold(missile.begins, |own, _| aiming::flies_on(own, &air))[0]
     }
 
     /// Something that flies, by its number.
@@ -456,34 +661,36 @@ impl Mission {
         let rules = self.rules.clone();
         let mut missiles = std::mem::take(&mut self.missiles);
         let fastest = missiles.iter().map(|missile| missile.flies.length()).fold(0.0, f32::max);
+        let longest = missiles.iter().map(|missile| missile.long(&rules.items)).fold(0.0, f32::max);
         let late = if self.has_late() { fight::LATE } else { 0.0 };
-        let squares = self.gather((fastest * seconds + 2.0 + late).min(200.0));
+        // From the middle of its way.
+        let squares = self.gather(((fastest * seconds + longest) / 2.0 + BODY + late).min(200.0));
         let (mut blows, mut struck, mut dives) = (vec![], vec![], vec![]);
-        let mut lands = vec![];
+        let (mut lands, mut tos) = (vec![], vec![]);
         let (now, water) = (self.time, self.water);
         missiles.retain_mut(|missile| {
             if missile.lies {
                 return missile.ends.is_none_or(|ends| now < ends);
             }
-            let bullet = missile.item.of(&rules.items).is_some_and(|k| k.what == ItemType::Bullets);
-            let friction =
-                if bullet { self.shooting.friction_bullet } else { self.shooting.friction };
-            let slows = missile.flies * missile.flies.length() * friction;
-            missile.flies += (Vec3::NEG_Z * GRAVITY - slows) * seconds;
-            (missile.at + missile.flies * seconds).is_finite() && now - missile.born <= LONGEST
+            let air = missile.air(&rules.items, &self.shooting);
+            let to = missile.goes_on(&air, (now - missile.born) as f32);
+            tos.extend(to);
+            to.is_some()
         });
-        let flying: Vec<&Missile> = missiles.iter().filter(|missile| !missile.lies).collect();
-        let lines: Vec<[Vec3; 2]> =
-            flying.iter().map(|own| [own.at, own.at + own.flies * seconds]).collect();
-        let ways = lines.iter().zip(ground.touch_all(&lines)).map(|([at, to], wall)| {
-            let end = wall.map_or(*to, |wall| wall.at);
-            // Whatever lies above the water is met first.
-            let dives_in = at.z > water && end.z <= water;
-            let wall = wall.filter(|_| !dives_in);
-            let part = (at.z - water) / (at.z - end.z);
-            (if dives_in { at.lerp(end, part).with_z(water) } else { end }, dives_in, wall)
+        // It reaches farther ahead than it flies.
+        let flying = missiles.iter().filter(|missile| !missile.lies).zip(&tos);
+        let flying = flying.map(|(own, to)| {
+            let ahead = (*to - own.at).try_normalize().unwrap_or(own.flies.normalize_or_zero());
+            (own, *to, *to + ahead * own.long(&rules.items))
         });
-        let ways: Vec<_> = flying.into_iter().zip(ways).collect();
+        let flying: Vec<(&Missile, Vec3, Vec3)> = flying.collect();
+        let lines: Vec<[Vec3; 2]> = flying.iter().map(|(own, _, end)| [own.at, *end]).collect();
+        let walls = ground.touch_all(&lines);
+        let ways: Vec<_> = flying
+            .into_iter()
+            .zip(walls)
+            .map(|((own, to, end), wall)| (own, (wall.map_or(end, |wall| wall.at), to, wall)))
+            .collect();
         let met = each_hard(&ways, |(missile, (end, ..))| self.touches(missile, *end, &squares));
         let ways: Vec<_> = ways.into_iter().map(|(_, way)| way).collect();
         let mut ways = ways.into_iter().zip(met);
@@ -491,7 +698,7 @@ impl Mission {
             if missile.lies {
                 return true;
             }
-            let Some(((end, dives_in, wall), met)) = ways.next() else { return true };
+            let Some(((end, to, wall), met)) = ways.next() else { return true };
             if let Some(None) = met {
                 // It ends at somebody whom it does nothing to.
                 return false;
@@ -504,27 +711,36 @@ impl Mission {
                 missile.pierces -= 1;
                 missile.met.rotate_right(1);
                 missile.met[0] = Some(blow.to);
-                missile.at = end;
+                missile.at = to;
                 return true;
             }
-            if dives_in {
-                dives.push(Missile { at: end, ..*missile });
-                return false;
+            // It goes on below the water.
+            let goes_to = if wall.is_some() { end } else { to };
+            if !missile.dived && missile.at.z > water && goes_to.z <= water {
+                let part = (missile.at.z - water) / (missile.at.z - goes_to.z);
+                missile.dived = true;
+                dives
+                    .push(Missile { at: missile.at.lerp(goes_to, part).with_z(water), ..*missile });
             }
-            if let Some(wall) = wall {
-                let (damage, _) = self.hits_with(missile, missile.flies, 1.0);
-                let (by, weapon) = (missile.by, Some(missile.weapon));
-                let own = Struck { by, weapon, missile: Some(missile.item), damage, at: end };
-                struck.push((wall.thing, own));
-            }
-            (missile.at, missile.lies) = (end, wall.is_some());
-            if let Some(wall) = wall {
-                let own = self.agents.extras(missile.by).and_then(|own| own.missiles);
-                missile.ends = Some(now + f64::from(own.unwrap_or(self.shooting.lies)));
-                missile.on = wall.thing;
-                lands.push(*missile);
-            }
-            true
+            let Some(wall) = wall else {
+                missile.at = to;
+                return true;
+            };
+            let (damage, _) = self.hits_with(missile, missile.flies, 1.0);
+            let (by, weapon) = (missile.by, Some(missile.weapon));
+            struck.push((
+                wall.thing,
+                Struck { by, weapon, missile: Some(missile.item), damage, at: end },
+            ));
+            // The tip goes in a little.
+            let kind = wall.thing.and_then(|thing| self.things.kind(thing, &rules.props));
+            let deep = STICKS[usize::from(wall.thing.is_some())];
+            let own = self.agents.extras(missile.by).and_then(|own| own.missiles);
+            missile.ends = Some(now + f64::from(own.unwrap_or(self.shooting.lies)));
+            (missile.at, missile.lies) = (end + missile.flies.normalize_or_zero() * deep, true);
+            missile.on = wall.thing;
+            lands.push(*missile);
+            !missile.is_gone_at_once(&rules.items) && !kind.is_some_and(PropKind::keeps_nothing)
         });
         let lying = missiles.iter().filter(|missile| missile.lies).count();
         let mut gone = lying.saturating_sub(MOST_LYING);
@@ -572,14 +788,18 @@ impl Mission {
             if is_new { self.seen(by, id) } else { self.agents.frame(id) }
         };
         let horse = self.agents.riding[by].horse;
-        let good = |id: &AgentId| {
-            *id != by
-                && Some(*id) != horse
-                && !missile.met.contains(&Some(*id))
-                && (self.relation(by, *id) < 0 || !self.online)
-                && (where_is(*id).at + Vec3::Z).distance(middle) < half + 2.0
+        let good = |id: AgentId| {
+            id != by
+                && Some(id) != horse
+                && !missile.met.contains(&Some(id))
+                && (!self.online || self.relation(by, id) < 0)
+                && (!is_new || (where_is(id).at + Vec3::Z).distance(middle) < half + BODY)
         };
-        let hits = squares.near(from).filter(good).filter_map(|id| {
+        // Where he is now is known at once. Whoever has shot may have seen him a little beside that.
+        let far = half + BODY + if is_new && self.has_late() { fight::LATE } else { 0.0 };
+        let around = squares.near_with_places(middle);
+        let around = around.filter(|(_, at)| (*at + Vec3::Z).distance_squared(middle) < far * far);
+        let hits = around.filter(|(id, _)| good(*id)).filter_map(|(id, _)| {
             let figure = rules.body(self.agents.kinds[id])?;
             if !self.is_near_body(id, where_is(id).at, [from, to], THICK)
                 || !self.meets_hull(id, [from, to])
@@ -697,19 +917,104 @@ impl Mission {
         kind.is_some_and(|kind| shot(kind, false).is_some()) && self.ammo_for(id).is_some()
     }
 
+    /// How far a weapon has to be raised before it shoots. That of a crossbow or of a musket is at once where it aims.
+    pub(crate) fn shoots_from(&self, what: ItemType) -> f32 {
+        match what {
+            ItemType::Crossbow | ItemType::Musket => 0.2,
+            ItemType::Pistol if self.shooting.pistol_at_once => 0.2,
+            _ => 0.99,
+        }
+    }
+
+    /// The movement with which somebody loads what he holds.
+    fn loads_with(&self, id: AgentId, item: Item, kind: &ItemKind) -> Option<u16> {
+        let loads = &self.rules.blows.loads;
+        let part = match self.shooting.loads_in_parts && !self.online {
+            true => 1 + usize::from(item.part),
+            false => 0,
+        };
+        match (kind.what, kind.capabilities >> 36 & 0xf) {
+            (ItemType::Crossbow, _) => {
+                let rides = self.agents.riding[id].horse.is_some();
+                loads.crossbow[usize::from(rides)].or(loads.crossbow[0])
+            }
+            (_, 7) => loads.pistol[part.min(2)].or(loads.pistol[0]),
+            (_, 8) => loads.musket[part.min(3)].or(loads.musket[0]),
+            (ItemType::Pistol, _) => loads.pistol[0],
+            (ItemType::Musket, _) => loads.musket[0],
+            _ => None,
+        }
+    }
+
+    /// Whether whoever goes on foot has to stand still to load this.
+    pub(crate) fn loads_standing(&self, kind: &ItemKind) -> bool {
+        let is_free = self.shooting.as_firearm || self.walking.loads_on_the_way;
+        kind.has(itp::CANT_RELOAD_WHILE_MOVING) || kind.what == ItemType::Crossbow && !is_free
+    }
+
+    /// Whether somebody can begin to load what he holds.
+    fn can_load(&self, id: AgentId, kind: &ItemKind) -> bool {
+        let control = &self.agents.controls[id];
+        let steered = self.agents.minds[id].steered;
+        // Whoever plays says so, and all others do it by themselves.
+        if steered && control.attack.is_none() || control.parry.is_some() {
+            return false;
+        }
+        match self.agents.riding[id].horse {
+            Some(horse) => {
+                let goes = self.agents.bodies[horse].speed.y > 0.1;
+                !kind.has(itp::CANT_RELOAD_ON_HORSEBACK)
+                    && !(goes && kind.has(itp::CANT_RELOAD_WHILE_MOVING_MOUNTED))
+            }
+            None => control.go == Vec2::ZERO || !self.loads_standing(kind),
+        }
+    }
+
+    /// Whether anything keeps somebody from loading on who is at it.
+    fn stops_loading(&self, id: AgentId, kind: &ItemKind) -> bool {
+        /// From there on it does not matter any more that he goes.
+        const NEARLY: f32 = 0.8;
+        let (control, doing) = (&self.agents.controls[id], &self.agents.doing[id]);
+        let goes = self.agents.minds[id].steered
+            && self.agents.riding[id].horse.is_none()
+            && control.go != Vec2::ZERO
+            && doing.channels[1].progress < NEARLY;
+        control.parry.is_some()
+            || self.agents.bodies[id].lifts.is_some()
+            || goes && self.loads_standing(kind)
+    }
+
+    /// Whether anything keeps somebody from aiming.
+    fn stops_aiming(&self, id: AgentId) -> bool {
+        self.agents.controls[id].parry.is_some()
+            || self.fighting.not_in_the_air && self.agents.bodies[id].lifts.is_some()
+    }
+
     /// Whether anything changes now with the shot of somebody, as [`Self::draw_and_shoot`] lets him go on.
     pub(crate) fn changes_shot(&self, id: AgentId, which: usize, wants: bool) -> bool {
+        let Some((item, kind)) =
+            self.held(id).and_then(|own| Some((own, own.of(&self.rules.items)?)))
+        else {
+            return true;
+        };
         let shot = &self.rules.blows.shots[which];
         let doing = &self.agents.doing[id];
         let (upper, has) = (&doing.channels[1], self.ammo_for(id).is_some());
         let begins = |action: Option<u16>| upper.would_start(&self.rules.actions, action);
         match doing.attack {
-            Attack::Readying => !has || !wants && upper.progress >= 1.0,
-            Attack::Releasing => upper.action() != shot.release,
-            Attack::Reloading => upper.action() != shot.reload,
+            Attack::Readying => {
+                let is_ready = upper.progress >= self.shoots_from(kind.what);
+                !has || self.stops_aiming(id) || !wants && is_ready
+            }
+            Attack::Releasing => {
+                upper.action() != shot.release || !doing.has_hit && upper.progress >= LEAVES
+            }
+            Attack::Reloading => true,
             Attack::None if !has => false,
-            Attack::None if self.held(id).is_some_and(|item| item.is_empty) => begins(shot.reload),
-            Attack::None => wants && begins(shot.ready),
+            Attack::None if item.is_empty => {
+                self.can_load(id, kind) && begins(self.loads_with(id, item, kind))
+            }
+            Attack::None => wants && !self.stops_aiming(id) && begins(shot.ready),
             _ => true,
         }
     }
@@ -718,69 +1023,109 @@ impl Mission {
     /// flies when he lets go.
     pub(crate) fn draw_and_shoot(&mut self, id: AgentId, which: usize) {
         let rules = self.rules.clone();
+        let Some((item, kind)) = self.held(id).and_then(|own| Some((own, own.of(&rules.items)?)))
+        else {
+            self.agents.doing[id].attack = Attack::None;
+            return;
+        };
         let shot = rules.blows.shots[which];
         let has = self.ammo_for(id).is_some();
-        let is_empty = self.held(id).is_some_and(|item| item.is_empty);
-        let mut now_empty = None;
         let factors = self.agents.factors[id];
         let wants = self.agents.controls[id].attack.is_some();
-        let start = |action: Option<u16>, factor: f32| {
-            let own = action.map_or_else(Start::default, |action| self.start(id, action));
-            Start { speed: own.speed * factor, ..own }
-        };
-        let (readies, goes) =
-            (start(shot.ready, factors.use_speed), start(shot.release, factors.use_speed));
-        let loads = start(shot.reload, factors.reload);
-        let doing = &mut self.agents.doing[id];
-        let upper = &mut doing.channels[1];
-        match doing.attack {
-            Attack::Readying => {
-                if !has {
-                    upper.stop();
-                    doing.attack = Attack::None;
-                } else if !wants && upper.progress >= 1.0 {
-                    let released = shot
-                        .release
-                        .is_some_and(|release| upper.start(&rules.actions, release, &goes));
-                    doing.attack = if released { Attack::Releasing } else { Attack::None };
-                    self.launch(id);
-                    now_empty = Some(shot.reload.is_some());
-                }
-            }
-            Attack::Releasing if upper.action() != shot.release => doing.attack = Attack::None,
-            Attack::Reloading if upper.action() != shot.reload => {
-                // It is loaded once the movement is over, and not if something else has ended it.
-                now_empty = Some(upper.action().is_some());
+        let doing = &self.agents.doing[id];
+        let (attack, action, progress) =
+            (doing.attack, doing.channels[1].action(), doing.channels[1].progress);
+        match attack {
+            Attack::Readying if !has || self.stops_aiming(id) => {
+                let doing = &mut self.agents.doing[id];
+                doing.channels[1].stop();
                 doing.attack = Attack::None;
             }
-            Attack::Releasing | Attack::Reloading => (),
-            _ if !has => doing.attack = Attack::None,
-            _ if is_empty => {
-                let loads =
-                    shot.reload.is_some_and(|reload| upper.start(&rules.actions, reload, &loads));
-                if loads {
-                    doing.attack = Attack::Reloading;
+            Attack::Readying if !wants && progress >= self.shoots_from(kind.what) => {
+                let released = self.starts_shot(id, shot.release, factors.use_speed);
+                let doing = &mut self.agents.doing[id];
+                doing.attack = if released { Attack::Releasing } else { Attack::None };
+                // What is thrown leaves the hand a little later.
+                doing.has_hit = !(released && kind.what == ItemType::Thrown);
+                if doing.has_hit {
+                    self.launch(id);
+                    self.keep_loaded(id, |own| {
+                        own.is_empty = kind.what.is_loaded();
+                        own.part = 0;
+                    });
                 }
             }
-            _ if wants => {
-                let ready =
-                    shot.ready.is_some_and(|ready| upper.start(&rules.actions, ready, &readies));
-                if ready {
+            Attack::Readying => (),
+            Attack::Releasing => {
+                let goes_on = action == shot.release;
+                if goes_on && !doing.has_hit && progress >= LEAVES {
+                    self.agents.doing[id].has_hit = true;
+                    self.launch(id);
+                }
+                if !goes_on {
+                    self.agents.doing[id].attack = Attack::None;
+                }
+            }
+            Attack::Reloading => {
+                let goes_on = rules.blows.loads.has(action);
+                // Nothing else has ended the movement if there is no other one.
+                let is_over = action.is_none();
+                if !goes_on && !is_over || self.stops_loading(id, kind) {
+                    let doing = &mut self.agents.doing[id];
+                    if goes_on {
+                        doing.channels[1].stop();
+                    }
+                    doing.attack = Attack::None;
+                    return;
+                }
+                let part = rules.blows.loads.part(action, progress, item.part);
+                let is_loaded = is_over || progress >= melee::READY;
+                if is_loaded {
+                    self.agents.doing[id].attack = Attack::None;
+                }
+                self.keep_loaded(id, |own| {
+                    (own.is_empty, own.part) = (!is_loaded, if is_loaded { 0 } else { part });
+                });
+            }
+            _ if !has => self.agents.doing[id].attack = Attack::None,
+            _ if item.is_empty => {
+                let loads = self.can_load(id, kind)
+                    && self.starts_shot(id, self.loads_with(id, item, kind), factors.reload);
+                self.agents.doing[id].attack = if loads { Attack::Reloading } else { Attack::None };
+            }
+            _ if wants && !self.stops_aiming(id) => {
+                if self.starts_shot(id, shot.ready, factors.use_speed) {
+                    let now = self.time;
+                    let doing = &mut self.agents.doing[id];
                     (doing.attack, doing.direction) = (Attack::Readying, Way::Thrust as i32);
-                    doing.strikes = None;
+                    (doing.strikes, doing.chosen_at) = (None, now);
                     doing.begun = doing.begun.wrapping_add(1);
                 }
             }
-            _ => doing.attack = Attack::None,
+            _ => self.agents.doing[id].attack = Attack::None,
         }
-        // Each weapon keeps that for itself, also while another one is in his hands.
+    }
+
+    /// Lets his upper body begin one of these movements, this many times as fast as usual.
+    fn starts_shot(&mut self, id: AgentId, action: Option<u16>, factor: f32) -> bool {
+        let Some(action) = action else { return false };
+        let own = self.start(id, action);
+        let start = Start { speed: own.speed * factor, ..own };
+        self.agents.doing[id].channels[1].start(&self.rules.actions, action, &start)
+    }
+
+    /// Each weapon keeps for itself how far it is loaded, also while another one is in his hands.
+    fn keep_loaded(&mut self, id: AgentId, change: impl FnOnce(&mut Item)) {
         let gear = &mut self.agents.gear[id];
         let held = gear.held[0].and_then(|place| gear.items.get_mut(usize::from(place))?.as_mut());
-        if let Some((item, now)) = held.zip(now_empty) {
-            item.is_empty = now;
+        if let Some(item) = held {
+            change(item);
         }
     }
 }
+
+/// How far the movement is with which something is thrown when it leaves the hand.
+const LEAVES: f32 = 0.25;
 
 /// Shots that are worked out side by side, as many as a processor takes at once.
 pub(crate) const LANES: usize = 8;
@@ -848,7 +1193,7 @@ impl Shooting {
         }
         let all =
             |which: &dyn Fn(&Four) -> Vec4| std::array::from_fn(|n| which(&both[n / 4])[n % 4]);
-        (all(&|own| own.at[0]), all(&|own| own.at[1]), all(&|own| own.time))
+        (all(&|own| own.at[0]), all(&|own| own.high_at()), all(&|own| own.time))
     }
 }
 
@@ -863,20 +1208,30 @@ struct Four {
 }
 
 impl Four {
-    /// Lets them fly for two steps. The answer is whether any of them has not got there yet.
+    /// Lets them fly on for two points. The air slows both by the same share. The answer is whether any of them has not got there
+    /// yet.
     fn go_on(&mut self, friction: f32) -> bool {
-        let Self { flies, at, time, .. } = self;
-        let longest = time.cmplt(Vec4::splat(10.0)) & flies[0].cmpgt(Vec4::splat(0.1));
-        self.goes_on &= at[0].cmplt(self.far) & longest;
-        let fast = (flies[0] * flies[0] + flies[1] * flies[1]).sqrt();
+        const POINT: f32 = aiming::POINT;
+        let Self { flies: [ahead, up], at: [far, high], time, .. } = self;
+        let longest = time.cmplt(Vec4::splat(10.0)) & ahead.cmpgt(Vec4::splat(0.1));
+        self.goes_on &= far.cmplt(self.far) & longest;
+        let falls = Vec4::splat(GRAVITY * POINT);
+        let first = *up - falls;
+        let left = Vec4::ONE - (*ahead * *ahead + first * first).sqrt() * (friction * POINT);
+        let second = first * left - falls;
         let keep = |new: Vec4, old: &mut Vec4| *old = Vec4::select(self.goes_on, new, *old);
-        for ((flies, at), falls) in flies.iter_mut().zip(at).zip([0.0, -GRAVITY]) {
-            let slows = Vec4::splat(falls) - *flies * fast * friction;
-            keep(*flies + slows * STEP * 2.0, flies);
-            keep(*at + *flies * STEP * 2.0, at);
-        }
-        keep(*time + STEP * 2.0, time);
+        keep(*far + (*ahead + *ahead * left) * POINT, far);
+        keep(*high + (first + second) * POINT, high);
+        keep(*ahead * left * left, ahead);
+        keep(second * left, up);
+        keep(*time + 2.0 * POINT, time);
         self.goes_on.any()
+    }
+
+    /// How high they were when they had got just so far.
+    fn high_at(&self) -> Vec4 {
+        let beyond = (self.at[0] - self.far).max(Vec4::ZERO);
+        self.at[1] - beyond * self.flies[1] / self.flies[0].max(Vec4::splat(0.1))
     }
 }
 

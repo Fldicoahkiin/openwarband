@@ -3,6 +3,7 @@
 use glam::{Vec2, Vec3};
 use openwarband_mission::{
     Fighting, Horses, Hurts, ItemType, Shooting, Walking, Way,
+    aiming::{self, Aim, Moment},
     damage::{self, Flying, Hit, Impact, Skill, Stroke},
     melee, parameters,
     walking::{self, Effort, Hands, Limits, Turner},
@@ -150,7 +151,27 @@ fn turns(parameters: &Parameters) -> f32 {
     who.turns(3.0, Limits::default(), 0.1).0
 }
 
-const CHANGES: [(&str, f64, Comes); 25] = [
+/// How far shots with a crossbow go astray for somebody who walks.
+fn strays(parameters: &Parameters) -> f32 {
+    let aim = Aim {
+        what: ItemType::Crossbow,
+        damage: 40,
+        difficulty: 0,
+        accuracy: 90,
+        quick: 1.0,
+        proficiency: 50,
+        power: 0,
+        riding: 0,
+        horse_archery: 0,
+        rides: false,
+        steady: 1.0,
+        as_firearm: Shooting::of(parameters).as_firearm,
+        by_weapon: 0.08,
+    };
+    aiming::spread(&aim, &Moment { since: 9.0, speed: 3.0, ..Moment::default() }).strays
+}
+
+const CHANGES: [(&str, f64, Comes); 28] = [
     ("melee_damage_speed_power", 1.4, strike),
     ("missile_damage_speed_power", 1.2, arrow),
     ("armor_soak_factor_against_cut", 0.9, |own| behind(own, Hurts::Cut, false)),
@@ -178,6 +199,9 @@ const CHANGES: [(&str, f64, Comes); 25] = [
     ("restrict_attacks_more_in_multiplayer", 1.0, turns),
     ("horses_rear_with_attack", 0.0, |own| f32::from(u8::from(Horses::of(own).rears))),
     ("lance_pike_effect_speed", 5.0, |own| Horses::of(own).stopped_from),
+    ("use_crossbow_as_firearm", 1.0, strays),
+    ("use_phased_reload", 1.0, |own| f32::from(u8::from(Shooting::of(own).loads_in_parts))),
+    ("shorter_pistol_aiming", 1.0, |own| f32::from(u8::from(Shooting::of(own).pistol_at_once))),
 ];
 
 #[test]

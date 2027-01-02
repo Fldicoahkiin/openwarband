@@ -1663,6 +1663,12 @@ impl Mission {
         } else {
             (Vec2::ZERO, None)
         };
+        // He loads his weapon where he is, if he cannot do that on his way.
+        let held = target.and(self.held(id)).filter(|item| item.is_empty);
+        let kind = held.and_then(|item| item.of(&self.rules.items));
+        let loads =
+            kind.is_some_and(|kind| self.loads_standing(kind)) && self.ammo_for(id).is_some();
+        let go = if loads { Vec2::ZERO } else { go };
         let look = yaw.map_or(control.look, |yaw| Vec2::new(yaw, 0.0));
         Moved { control: Control { go, look, ..control }, ..moved }
     }
@@ -1754,7 +1760,7 @@ impl Mission {
         let aims = shoots && self.agents.extras(id).is_none_or(|own| own.aims);
         let aims = aims.then(|| Aims {
             at,
-            from: self.muzzle(id),
+            from: self.eyes_of(id),
             speed: self.shot_speed(id),
             target: theirs.at,
             moves: self.over_ground(other),
@@ -1901,7 +1907,9 @@ impl Mission {
             return;
         }
         let doing = &self.agents.doing[id];
-        let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= 1.0);
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        let ready = kind.filter(|_| shoots).map_or(1.0, |kind| self.shoots_from(kind.what));
+        let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= ready);
         // A strike is where it hits after about a third of a second.
         let reach = self.reach(id);
         let comes_near = far < (closing * 0.33 + reach * 0.5).max(reach);

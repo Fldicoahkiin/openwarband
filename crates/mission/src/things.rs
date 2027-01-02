@@ -82,6 +82,7 @@ const ON_USE: f64 = -44.0;
 
 /// `sokf_` that say what a thing does in a mission.
 mod sokf {
+    pub const MISSILES_NOT_ATTACHED: u64 = 0x8_0000;
     /// What `sokf_type_mask` leaves of a ladder.
     pub const LADDER: u64 = 0xb;
     pub const INVISIBLE: u64 = 0x4000;
@@ -105,6 +106,11 @@ impl PropKind {
             }
         };
         table.rows("props").iter().map(kind).collect()
+    }
+
+    /// Whether nothing that was shot stays in it.
+    pub fn keeps_nothing(&self) -> bool {
+        self.flags & sokf::MISSILES_NOT_ATTACHED != 0
     }
 
     /// Whether people climb on it: `sokf_type_ladder`.

@@ -101,6 +101,15 @@ pub(crate) struct Onward {
     to: Option<u32>,
 }
 
+/// Who runs into whom in a step.
+#[derive(Debug, Default)]
+struct Meets {
+    /// A horse, and somebody whom it runs down.
+    charges: Vec<[AgentId; 2]>,
+    /// Somebody with a weapon that shoots, and an enemy in front of him who is in his way.
+    bumps: Vec<[AgentId; 2]>,
+}
+
 /// What happens to somebody where he has got to.
 #[derive(Clone, Copy, Debug)]
 enum Comes {
@@ -186,20 +195,20 @@ impl Mission {
         strides.resize(self.agents.len(), Stride::default());
         // Each core makes a list of those who walk. Behind one another, they are all of them.
         let plan = |who: &[AgentId], onward: &mut [Onward], strides: &mut [Stride]| {
-            let (mut walks, mut charges) = (vec![], vec![]);
+            let (mut walks, mut meets) = (vec![], Meets::default());
             for (n, (&id, out)) in who.iter().zip(onward).enumerate() {
                 let own = &mut strides[if is_all { n } else { id }];
                 *own = self.agents.strides[id];
-                *out = self.onward(id, own, around, seconds, &mut charges);
+                *out = self.onward(id, own, around, seconds, &mut meets);
                 let rests = !out.floats && out.way == Vec3::ZERO && rests[id] == Some(out.foot);
                 if out.goes && !rests {
                     out.to = Some(walks.len() as u32);
                     walks.push(self.walk_of(id, out, seconds));
                 }
             }
-            (walks, charges)
+            (walks, meets)
         };
-        let some: Vec<(Vec<Walk>, Vec<[AgentId; 2]>)> = match is_all {
+        let some: Vec<(Vec<Walk>, Meets)> = match is_all {
             true => {
                 let chunks = who.par_chunks(SOME).zip(onward.par_chunks_mut(SOME));
                 let chunks = chunks.zip(strides.par_chunks_mut(SOME));
@@ -221,8 +230,9 @@ impl Mission {
             }
         }
         // What horses do to those whom they have run into goes by how fast both were.
-        for [horse, to] in some.into_iter().flat_map(|(_, charges)| charges) {
-            self.runs_into(horse, to);
+        for (_, Meets { charges, bumps }) in some {
+            charges.into_iter().for_each(|[horse, to]| self.runs_into(horse, to));
+            bumps.into_iter().for_each(|[id, by]| self.bumps(id, by));
         }
         let bodies = &mut self.agents.bodies;
         let (kinds, things, props) = (&self.agents.kinds, &self.things, &self.rules.props);
@@ -329,16 +339,17 @@ impl Mission {
         }
     }
 
-    /// How somebody goes on in this time. What a horse runs into is added to the list.
+    /// How somebody goes on in this time. Whom he runs into is added to the lists.
     fn onward(
         &self,
         id: AgentId,
         own: &mut Stride,
         around: &Around,
         seconds: f32,
-        charges: &mut Vec<[AgentId; 2]>,
+        meets: &mut Meets,
     ) -> Onward {
         let body = &self.agents.bodies[id];
+        own.strays = self.strays(id, own, seconds * self.agents.pace(id));
         if !self.goes_by_himself(id) {
             let floats = self.agents.there[id] && body.lifts.is_some();
             return Onward { floats, ..Onward::default() };
@@ -346,8 +357,11 @@ impl Mission {
         let seconds = seconds * self.agents.pace(id);
         let mut out = match self.agents.kinds[id] {
             Kind::Human => self.walks(id, own, around, seconds),
-            Kind::Horse => self.gallops(id, own, around, seconds, charges),
+            Kind::Horse => self.gallops(id, own, around, seconds, &mut meets.charges),
         };
+        if let Some(by) = self.bumped_by(id, out.way.xy(), around, seconds) {
+            meets.bumps.push([id, by]);
+        }
         let by = self.agents.riding[id].rider.unwrap_or(id);
         let is_alive = self.agents.lives[id].status == Status::Alive;
         out.look = if is_alive { self.agents.controls[by].look } else { body.look };
@@ -618,6 +632,87 @@ impl Mission {
         }
         beside.extend(people);
         (walking::makes_way(step, beside.iter().copied()), shoved)
+    }
+
+    /// Whether somebody does something with a weapon that shoots that an enemy in front of him can keep him from: aiming, and
+    /// coming to himself after a blow.
+    fn can_be_bumped(&self, id: AgentId) -> [bool; 2] {
+        let doing = &self.agents.doing[id];
+        let aims = doing.attack == Attack::Readying && doing.strikes.is_none();
+        let waits = self.time < doing.recovers;
+        if !aims && !waits || self.agents.kinds[id] == Kind::Horse {
+            return [false; 2];
+        }
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        let shoots = kind.is_some_and(|kind| kind.what.is_ranged());
+        [aims && shoots, waits && shoots]
+    }
+
+    /// The enemy who runs into somebody like that face to face, or into whom he runs.
+    fn bumped_by(
+        &self,
+        id: AgentId,
+        moves: Vec2,
+        around: &Around,
+        seconds: f32,
+    ) -> Option<AgentId> {
+        if self.can_be_bumped(id) == [false; 2] {
+            return None;
+        }
+        let agents = &self.agents;
+        let (at, ahead) = (agents.bodies[id].at, walking::on_map(agents.bodies[id].yaw, Vec2::Y));
+        let near = 2.0 * self.walking.radius;
+        let meets = |other: AgentId, theirs: Vec3| {
+            let (to, body) = ((theirs - at).xy(), &agents.bodies[other]);
+            let way = to.normalize_or_zero();
+            let comes = moves - walking::on_map(body.yaw, body.speed.xy()) * seconds;
+            comes.dot(way) > (to.length() - near).max(0.0) + 1e-4
+                && ahead.dot(way) > 0.0
+                && walking::on_map(body.yaw, Vec2::Y).dot(way) < 0.0
+                && self.relation(id, other) < 0
+        };
+        let mut people = around.people.near_with_places(at).filter(|(other, _)| *other != id);
+        people.find(|(other, theirs)| meets(*other, *theirs)).map(|(other, _)| other)
+    }
+
+    /// Lets somebody lower his weapon whom an enemy has run into. If he has not come to himself yet, one who readies a strike
+    /// hurts him a little, and he needs longer.
+    fn bumps(&mut self, id: AgentId, by: AgentId) {
+        /// Seconds that he needs then.
+        const AGAIN: f64 = 0.6;
+        let [aims, waits] = self.can_be_bumped(id);
+        if aims {
+            self.end_hands(id);
+            self.begin(id, 1, self.rules.blows.bumped);
+        }
+        let other = &self.agents.doing[by];
+        if !waits || other.attack != Attack::Readying || other.strikes.is_none() {
+            return;
+        }
+        let doing = &mut self.agents.doing[id];
+        doing.recovers = self.time + AGAIN;
+        let (own, theirs) = (self.agents.bodies[by].at, self.agents.bodies[id].at);
+        let from = (own - theirs).with_z(0.0).normalize_or(Vec3::Y);
+        self.blows.push(Blow {
+            by,
+            to: id,
+            weapon: self.held(by),
+            missile: None,
+            horse: None,
+            way: Way::Thrust,
+            hurts: Hurts::Blunt,
+            raw: 1.0,
+            damage: 1.0,
+            at: theirs + Vec3::Z,
+            from,
+            along: -from,
+            bone: CHEST,
+            blocked: false,
+            beyond: 1.0,
+            met: Defence::None,
+            pierces: false,
+            how: How::default(),
+        });
     }
 
     /// What a horse is good for, and its rider.

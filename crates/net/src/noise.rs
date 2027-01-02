@@ -267,7 +267,7 @@ fn a_version_has_messages_of_its_own() {
     let sum = ring::digest::digest(&ring::digest::SHA256, &[told, packet(1)].concat());
     let sum = sum.as_ref()[..4].iter().fold(0, |all, byte| all << 8 | u32::from(*byte));
     assert_eq!(
-        sum, 0x4ed2_f690,
+        sum, 0x16ab_4397,
         "messages are written in another way: count up `PROTOCOL` in key.rs, and put {sum:#x} here"
     );
 }

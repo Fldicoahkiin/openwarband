@@ -355,16 +355,17 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
+| `shot.as_firearm` | 0 | 0, 1 | `use_crossbow_as_firearm` in `module.ini` of the original | With 1, crossbows and firearms go astray by other numbers, and a crossbow is loaded on the way. |
 | `shot.friction` | 0.002 | 0, 1 | `air_friction_arrow` in `module.ini` of the original | How much the air slows an arrow, by the square of its speed. |
 | `shot.friction_bullet` | 0.002 | 0, 1 | `air_friction_bullet` in `module.ini` of the original | The same for a bullet. |
 | `shot.lies` | 180 | 0, 86400 | `fMissileItemPruneTime` in `rgl_config.ini` of the original | Seconds for which something that was shot stays where it has hit. |
+| `shot.loads_in_parts` | 0 | 0, 1 | `use_phased_reload` in `module.ini` of the original | With 1, whoever plays alone and was kept from loading a firearm goes on where he was. |
 | `shot.penetrates` | 30 | 0, 10000 | `shield_penetration_offset` in `module.ini` of the original | Points of damage that a missile needs to go through a shield that resists nothing. |
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | `shield_penetration_factor` in `module.ini` of the original | What each point of the shield adds to that. |
+| `shot.pistol_at_once` | 0 | 0, 1 | `shorter_pistol_aiming` in `module.ini` of the original | With 1, a pistol shoots as soon after it was raised as a crossbow. |
 | `shot.power_draw` | 0.14 | 0, 10 | `skl_power_draw` in `skills.txt` of the original | The share by which each level of power draw adds to the damage of a bow. |
 | `shot.power_throw` | 0.1 | 0, 10 | `skl_power_throw` in `skills.txt` of the original | The share by which each level of power throw adds to the damage of what is thrown. |
 | `shot.speed_power` | 1.9 | 1, 2 | `missile_damage_speed_power` in `module.ini` of the original | The power by which the damage of a missile goes with what is left of its speed. |
-| `shot.spread` | 0.03 | 0, 1 | not compared with the original yet | Radians by which the shots of somebody without any proficiency go astray, at most. |
-| `shot.spread_by_proficiency` | 0.01 | 0, 1 | not compared with the original yet | How much each point of proficiency divides that by: 0.01 halves it at 100. |
 
 <a id="trade"></a>
 ## `trade`

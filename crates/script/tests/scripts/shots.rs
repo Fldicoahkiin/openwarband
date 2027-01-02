@@ -76,5 +76,6 @@ fn a_module_hears_of_each_shot_and_of_each_missile_that_falls_into_the_water() {
     // The arrow, the bow, who has shot it, both modifiers and its number.
     assert_eq!((of("dive", 6), global(&machine, "$deep")), (vec![4, 3, 1, 2, 1, 0], 100));
     assert_eq!((of("begins", 3), of("dives", 3)), (vec![1, 3, 1], vec![1, 3, 1]));
-    assert!(machine.mission.as_ref().unwrap().missiles.is_empty());
+    // It has flown on below the water.
+    assert!(machine.mission.as_ref().unwrap().missiles[0].lies);
 }

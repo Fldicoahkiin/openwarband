@@ -273,7 +273,7 @@ cases!(Sort {
 
 parts! {
     Vec3 { x, y, z }
-    Item { kind, modifier, ammo, hit_points, is_empty }
+    Item { kind, modifier, ammo, hit_points, is_empty, part }
     Origin { troop, party, entry, dna }
     Able {
         strength, agility, power_strike, power_throw, power_draw, athletics, shield, riding, horse_archery,

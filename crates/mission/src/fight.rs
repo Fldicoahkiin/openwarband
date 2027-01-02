@@ -441,6 +441,9 @@ pub struct Blows {
     parries: [[Parry; 4]; GRIPS.len()],
     shield: Parry,
     pub(crate) shots: [Shot; 9],
+    pub(crate) loads: shoot::Loads,
+    /// What an enemy does to somebody who aims and runs into him.
+    pub(crate) bumped: Option<u16>,
     pub(crate) reactions: Reactions,
 }
 
@@ -504,6 +507,8 @@ impl Blows {
             parries: GRIPS.map(|grip| Way::ALL.map(|way| parry_with(grip, way))),
             shield: parry("defend_shield".into()),
             shots: shoot::shots(actions),
+            loads: shoot::Loads::new(actions),
+            bumped: actions.find("strike_chest_front_stop"),
             reactions: Reactions::new(actions),
         }
     }
@@ -852,7 +857,7 @@ impl Mission {
         item.map_or(1.0, |item| self.handling(id, item))
     }
 
-    fn handling(&self, id: AgentId, item: Item) -> f32 {
+    pub(crate) fn handling(&self, id: AgentId, item: Item) -> f32 {
         let (able, kinds) = (&self.agents.able[id], &self.rules.items);
         let Some(kind) = item.of(kinds) else { return 1.0 };
         let left = self.has_left(id);

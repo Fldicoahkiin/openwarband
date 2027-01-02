@@ -1,4 +1,4 @@
-171 may be open
+164 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -93,6 +93,7 @@ mission/horses.rs	weather	said horses#speed	0.6 0.3 0.9 0.9
 mission/items.rs	BONUS_AGAINST_SHIELD	file header_items.py	0x400_0000
 mission/items.rs	CANT_RELOAD_ON_HORSEBACK	file header_items.py	0x10_0000
 mission/items.rs	CANT_RELOAD_WHILE_MOVING	file header_items.py	0x4000_0000_0000
+mission/items.rs	CANT_RELOAD_WHILE_MOVING_MOUNTED	file header_items.py	0x10_0000_0000_0000
 mission/items.rs	CANT_USE_ON_HORSEBACK	file header_items.py	0x1000_0000
 mission/items.rs	CAN_KNOCK_DOWN	file header_items.py	0x40_0000_0000
 mission/items.rs	CAN_PENETRATE_SHIELD	file header_items.py	0x100_0000
@@ -102,8 +103,11 @@ mission/items.rs	COUCHABLE	file header_items.py	0x8000_0000
 mission/items.rs	COVERS_HEAD	file header_items.py	0x8000_0000
 mission/items.rs	CRUSH_THROUGH	file header_items.py	0x1_0000_0000
 mission/items.rs	EXTRA_PENETRATION	file header_items.py	0x1000_0000_0000
+mission/items.rs	HARDER	program tables/item_modifiers	17 4 18 1 19 2
 mission/items.rs	HAS_UPPER_STAB	file header_items.py	0x20_0000_0000_0000
 mission/items.rs	HORSE_CHANGES	said tables/item_modifiers#horses	20 numbers, 074c92a5
+mission/items.rs	IGNORE_FRICTION	file header_items.py	0x1_0000_0000_0000
+mission/items.rs	IGNORE_GRAVITY	file header_items.py	0x8000_0000_0000
 mission/items.rs	IS_PIKE	file header_items.py	0x2_0000_0000_0000
 mission/items.rs	NEXT_ITEM_AS_MELEE	file header_items.py	0x2000_0000
 mission/items.rs	NO_PARRY	file header_items.py	0x4000
@@ -219,6 +223,7 @@ mission/mount.rs	GETS_ON	said horses#mounting	1.3 0.99
 mission/mount.rs	SLOW	said horses#mounting	1e-4 0.5
 mission/moves.rs	TURNS	open missing	0.5
 mission/moves.rs	way	own list	
+mission/onward.rs	AGAIN	said walking#body	0.6
 mission/onward.rs	CHEST	said horses#charge	8
 mission/onward.rs	CORNER	said targets#steps	0.2 0.9 0.6 1.2
 mission/onward.rs	LEGS	said walking#falls	1
@@ -254,22 +259,26 @@ mission/ride.rs	TWIST	program horses#rider	23 numbers, 82539560
 mission/ride.rs	past	open targets#charge-7-and-riding-on-8	5.0
 mission/rules.rs	answer	own limit	
 mission/shape.rs	capsules	own tolerance	
-mission/shoot.rs	AHEAD	open ranged#start	0.5
 mission/shoot.rs	ARM	file skeletons.brf	12
+mission/shoot.rs	BODY	own search	
 mission/shoot.rs	FRESH	open synchronization#delay	0.4
 mission/shoot.rs	GRAVITY	program ranged#flight	9.8
-mission/shoot.rs	HIGH	open ranged#start	1.5
 mission/shoot.rs	LANES	own search	
-mission/shoot.rs	LONGEST	open ranged#flight	20.0
+mission/shoot.rs	LEAVES	said ranged#shot	0.25
+mission/shoot.rs	LONG	said ranged#flight	80
+mission/shoot.rs	NEARLY	said ranged#reload	0.8
+mission/shoot.rs	STICKS	said ranged#stuck	0.02 0.12
 mission/shoot.rs	THICK	said ranged#flight	0.01
 mission/shoot.rs	aims	open ai_combat#shooting	0.1 0.1 0.1 0.8
+mission/shoot.rs	can_load	said ranged#reload	0.1
 mission/shoot.rs	carried_at	said tables/item_capabilities#carry	22 numbers, e04bc69f
 mission/shoot.rs	fly	own search	
 mission/shoot.rs	go_on	own limit	
-mission/shoot.rs	launch	open ranged#shot	5 6 0.01
-mission/shoot.rs	path_point	own limit	
+mission/shoot.rs	high_at	own tolerance	
+mission/shoot.rs	loads_with	file header_items.py	7 8
+mission/shoot.rs	part	said ranged#reload	0.8 0.33 0.7
 mission/shoot.rs	shield_behind	said damage#armor	100.0 10.0
-mission/shoot.rs	shot_speed	open ranged#shot	2000
+mission/shoot.rs	shoots_from	said ranged#shot	0.2 0.2 0.99
 mission/skeleton.rs	new	program tables/bones	20 7 8
 mission/skeleton.rs	of	program tables/bones	20 20 20
 mission/step.rs	SHARE	own search	
@@ -288,6 +297,7 @@ mission/things.rs	INVISIBLE	file header_scene_props.py	0x4000
 mission/things.rs	LADDER	file header_scene_props.py	0xb
 mission/things.rs	LARGEST	own search	
 mission/things.rs	LONGEST	own limit	
+mission/things.rs	MISSILES_NOT_ATTACHED	file header_scene_props.py	0x8_0000
 mission/things.rs	ON_HIT	file header_triggers.py	42.0
 mission/things.rs	ON_USE	file header_triggers.py	44.0
 mission/things.rs	PICKS_UP	said equipment#use_key	3.5
@@ -368,8 +378,6 @@ parameter	proficiency_costs.400	open experience#points	105
 parameter	proficiency_costs.60	open experience#points	2
 parameter	proficiency_costs.74	open experience#points	2
 parameter	proficiency_costs.75	open experience#points	2
-parameter	shot.spread	open ranged#accuracy	0.03
-parameter	shot.spread_by_proficiency	open ranged#accuracy	0.01
 parameter	troop.gold_teaches_least	open experience#sources	75
 parameter	troop.gold_teaches_most	open experience#sources	114
 parameter	walk.ahead	open walking#body	0.355
@@ -496,7 +504,7 @@ play/scene/solid.rs	LEAF	own search
 play/scene/solid.rs	UNEVEN	own search	
 play/scene/solid.rs	new	own search	
 play/scene/walk.rs	AT_ONCE	own tolerance	
-play/scene/walk.rs	CRACK	own tolerance	0.02
+play/scene/walk.rs	CRACK	own tolerance	
 play/scene/walk.rs	PIECE	own search	
 play/scene/walk.rs	TOUCHING	own tolerance	
 play/scene/walk.rs	WIDE	said walking#body	0.25 0.05
