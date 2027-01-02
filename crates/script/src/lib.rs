@@ -123,7 +123,7 @@ pub use online::{
     Ban, Chat, Hosting, MOST_PLAYERS, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally,
     To,
 };
-pub use openwarband_module::{Folder, Layers, Translation};
+pub use openwarband_module::{Folder, Layers, Translation, other_spelling};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, PRICES, PeopleRules, Rules, TradeRules};

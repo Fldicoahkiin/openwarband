@@ -13,7 +13,7 @@ use openwarband_net::{Key, Visitor};
 use openwarband_screens::{Act, Data, Datum, Handle, Happened, Press, Reading, Shelf, draw};
 use openwarband_script::{
     CAMP, Event as Told, Handed, Machine, Making, Newcomer, Role, Rules, Setting, State,
-    Translation,
+    Translation, other_spelling,
 };
 use openwarband_table::{By, Origin};
 use openwarband_words::{Words, say};
@@ -288,7 +288,8 @@ impl World {
         let values: Vec<_> = (self.parameters.iter())
             .filter_map(|present| match present.parameter.origin {
                 Origin::File("module.ini" | "module_config.ini", key) => {
-                    let value = settings.get(key)?.trim().parse::<f64>().ok()?;
+                    let written = || settings.get(other_spelling(key)?);
+                    let value = settings.get(key).or_else(written)?.trim().parse::<f64>().ok()?;
                     Some((present.parameter.name.clone(), value))
                 }
                 _ => None,

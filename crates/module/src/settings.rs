@@ -20,9 +20,8 @@ enum Line {
 
 /// What the original takes for settings that a module does not write into its `module.ini`. For all others that is what
 /// Native writes.
-const UNWRITTEN: [(&str, f64); 17] = [
+const UNWRITTEN: [(&str, f64); 16] = [
     ("time_multiplier", 0.15),
-    ("couched_lance_damage_multiplier", 1.0),
     ("map_min_x", -50.0),
     ("map_max_x", 50.0),
     ("map_min_y", -50.0),
@@ -39,6 +38,17 @@ const UNWRITTEN: [(&str, f64); 17] = [
     ("map_steppe_tree_types", 0.0),
     ("map_desert_tree_types", 0.0),
 ];
+
+/// Two settings that can be written in two ways.
+const SPELLINGS: [[&str; 2]; 2] = [
+    ["crush_through_treshold", "crush_through_threshold"],
+    ["damage_interrupt_attack_threshold", "damage_interrupt_attack_treshold"],
+];
+
+/// The other way to write the name of a setting, if there is one. A module that has both means the first one.
+pub fn other_spelling(name: &str) -> Option<&'static str> {
+    SPELLINGS.iter().find(|[usual, _]| *usual == name).map(|[_, other]| *other)
+}
 
 /// A file with a setting on each line. Whatever was not changed is written as it was.
 #[derive(Clone, Debug)]
@@ -125,7 +135,8 @@ impl Settings {
             .collect();
         let mut problems = vec![];
         for (parameter, name) in known {
-            let Some((line, text)) = self.last(name) else {
+            let written = self.last(name).or_else(|| self.last(other_spelling(name)?));
+            let Some((line, text)) = written else {
                 if let Some((_, value)) = UNWRITTEN.iter().find(|(known, _)| *known == name) {
                     // It is within the limits of the parameter.
                     let _ = parameters.set(By::Module(module.into()), &parameter, *value);
@@ -274,6 +285,27 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!((problems[0].file.as_str(), problems[0].line), ("module.ini", 3));
         assert!(problems[0].what.contains("power"), "{}", problems[0].what);
+    }
+
+    #[test]
+    fn a_setting_may_be_written_in_two_ways() {
+        use openwarband_table::Parameter;
+        static LIST: [Parameter; 1] = [Parameter::number(
+            "a.crush",
+            2.4,
+            [0.0, 10.0],
+            Origin::File("module.ini", "crush_through_treshold"),
+            || say!("Crush.", "打穿。"),
+        )];
+        let tuned = |text: &[u8]| {
+            let mut parameters = Parameters::of(&LIST);
+            assert!(Settings::read(text).tune("module.ini", "Mine", &mut parameters).is_empty());
+            parameters.value("a.crush")
+        };
+        let [one, other] = ["crush_through_treshold = 3\n", "crush_through_threshold = 4\n"];
+        assert_eq!([tuned(one.as_bytes()), tuned(other.as_bytes())], [3.0, 4.0]);
+        // The usual one counts if both are there.
+        assert_eq!(tuned([one, other].concat().as_bytes()), 3.0);
     }
 
     /// Native writes 0.25, and the program itself has 0.15.

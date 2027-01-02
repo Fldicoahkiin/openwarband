@@ -30,7 +30,7 @@ mod value;
 pub use folder::{File, Folder, Layer, Layers, Texts};
 pub use games::{Listed, modules};
 pub use openwarband_table::Problem;
-pub use settings::Settings;
+pub use settings::{Settings, other_spelling};
 pub use shape::{Kind, Shape, Size, What};
 pub use table::{Differences, Result, Table};
 pub use tables::{layout, names, read};
