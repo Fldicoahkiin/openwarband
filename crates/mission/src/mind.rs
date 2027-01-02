@@ -121,8 +121,8 @@ pub static THINKING: [Parameter; 16] = [
     }),
     Parameter::whole("ai.looks", 2000.0, [1.0, 1e6], Origin::Unknown, || {
         say!(
-            "At how many heads all who are not alarmed look in a step, to find an enemy. Those who have had no time go on in the next one.",
-            "还没有警觉的人找敌人时，一步里总共看多少个头。没轮到的下一步接着看。"
+            "At how many heads all who are not alarmed look in a step, to find an enemy. Whoever does not get done goes on in the next one.",
+            "还没有警觉的人找敌人时，一步里总共看多少个头。没看完的下一步接着看。"
         )
     }),
     Parameter::whole("ai.row", 10.0, [1.0, 1000.0], Origin::Unknown, || {
@@ -207,10 +207,10 @@ pub struct Thought {
     /// When he thinks again of what he does at all, and of where he goes.
     thinks_at: f64,
     moves_at: f64,
-    /// When he looks around again as long as nothing has alarmed him, and at how many enemies he has looked since he began
-    /// to.
+    /// When he looks around again as long as nothing has alarmed him, and at how many enemies he has looked so far if he is
+    /// not done with it.
     looks_at: f64,
-    looked: usize,
+    looked: Option<usize>,
     /// The place that he goes to, if he does not go for somebody.
     place: Option<Frame>,
     /// What he has chosen his weapon for, and when he chooses again while he goes for somebody.
@@ -252,6 +252,8 @@ struct Square {
     people: Vec<(AgentId, Vec3)>,
     low: Vec3,
     high: Vec3,
+    /// Whether anybody here is alarmed.
+    is_alarmed: bool,
 }
 
 /// Everybody by these, to find who is nearest.
@@ -313,17 +315,20 @@ const SQUARES: usize = 64;
 const CHOOSES: [f64; 2] = [10.0, 20.0];
 
 impl Field {
-    fn new(people: impl Iterator<Item = (AgentId, i32, Vec3)>) -> Self {
+    /// The last value of each one says whether he is alarmed.
+    fn new(people: impl Iterator<Item = (AgentId, i32, Vec3, bool)>) -> Self {
         let mut known: HashMap<([i32; 2], i32), usize> = HashMap::new();
         let mut squares: Vec<Square> = vec![];
-        for (id, team, place) in people {
+        for (id, team, place, is_alarmed) in people {
             let at = [place.x, place.y].map(|v| (v / WIDE).floor() as i32);
             let square = *known.entry((at, team)).or_insert_with(|| {
-                squares.push(Square { at, team, people: vec![], low: place, high: place });
+                let (people, low, high) = (vec![], place, place);
+                squares.push(Square { at, team, people, low, high, is_alarmed: false });
                 squares.len() - 1
             });
             let square = &mut squares[square];
             square.people.push((id, place));
+            square.is_alarmed |= is_alarmed;
             (square.low, square.high) = (square.low.min(place), square.high.max(place));
         }
         Self { squares, known }
@@ -362,13 +367,19 @@ impl Field {
         best.map(|(_, id)| id)
     }
 
-    /// Whether anybody of these teams will do who is no farther away than this.
-    fn has_near(&self, at: Vec3, far: f32, teams: &[i32], good: impl Fn(AgentId) -> bool) -> bool {
+    /// Whether anybody of these teams who is alarmed and no farther away than this will do.
+    fn has_alarmed(
+        &self,
+        at: Vec3,
+        far: f32,
+        teams: &[i32],
+        good: impl Fn(AgentId) -> bool,
+    ) -> bool {
         let [low, high] = [-far, far].map(|by| ((at.xy() + by) / WIDE).floor().as_ivec2());
         let squares = (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |y| [x, y]));
         let known = squares.flat_map(|at| teams.iter().map(move |team| (at, *team)));
-        let squares = known.filter_map(|key| self.known.get(&key));
-        let mut people = squares.flat_map(|square| &self.squares[*square].people);
+        let squares = known.filter_map(|key| Some(&self.squares[*self.known.get(&key)?]));
+        let mut people = squares.filter(|square| square.is_alarmed).flat_map(|own| &own.people);
         people.any(|(id, place)| place.distance(at) <= far && good(*id))
     }
 
@@ -432,7 +443,10 @@ impl Mission {
         let agents = &self.agents;
         let people =
             agents.iter().filter(|id| agents.is_alive(*id) && agents.kinds[*id] == Kind::Human);
-        Field::new(people.map(|id| (id, agents.sides[id].team, agents.frame(id).at)))
+        let known = |id: AgentId| {
+            (id, agents.sides[id].team, agents.frame(id).at, agents.minds[id].alarmed)
+        };
+        Field::new(people.map(known))
     }
 
     /// Lets these look around whom nothing has alarmed so far. An enemy whom somebody sees alarms him, and so does a friend
@@ -457,31 +471,38 @@ impl Mission {
             let is_alarmed = |other: AgentId| {
                 other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
             };
-            field.has_near(self.agents.frame(id).at, HEARS, friends, is_alarmed)
+            field.has_alarmed(self.agents.frame(id).at, HEARS, friends, is_alarmed)
         };
+        let now = self.time;
+        let is_due = |own: &Self, id: AgentId| own.agents.thoughts[id].looks_at <= now;
         let (mut alarmed, others): (Vec<AgentId>, Vec<AgentId>) =
-            quiet.iter().copied().partition(|id| hears(*id));
-        // Only looking for enemies takes long. Whoever has no turn any more is the first one in the next step.
+            quiet.iter().copied().partition(|id| is_due(self, *id) && hears(*id));
+        // Only looking for enemies takes long. Whoever does not get done goes on in the next step.
         let (mut left, mut heads) = (self.thinking.looks, HashMap::new());
         let first = others.partition_point(|id| *id < self.looks_next);
         for &id in others[first..].iter().chain(&others[..first]) {
-            if left == 0 {
-                break;
-            }
-            self.looks_next = id + 1;
-            let (_, enemies) = &known[&self.agents.sides[id].team];
-            let before = self.agents.thoughts[id].looked;
-            let looked = self.look_for(id, before, (field, enemies), ground, &mut left, &mut heads);
-            match looked {
-                Looked::Enemy => alarmed.push(id),
-                Looked::Nobody => {
-                    let [least, varies, slow, ease] = LOOKS;
-                    let level = self.agents.minds[id].level.max(0) as f32;
-                    let wait = least + varies * self.draw(id) + slow / (level + 10.0) + ease;
-                    let thought = &mut self.agents.thoughts[id];
-                    (thought.looked, thought.looks_at) = (0, self.time + f64::from(wait));
+            let before = self.agents.thoughts[id].looked.unwrap_or(0);
+            let looked = match left {
+                0 => Looked::SoFar(before),
+                _ => {
+                    self.looks_next = id + 1;
+                    let (_, enemies) = &known[&self.agents.sides[id].team];
+                    self.look_for(id, before, (field, enemies), ground, &mut left, &mut heads)
                 }
-                Looked::SoFar(so_far) => self.agents.thoughts[id].looked = so_far,
+            };
+            if matches!(looked, Looked::Enemy) {
+                alarmed.push(id);
+                continue;
+            }
+            self.agents.thoughts[id].looked = match looked {
+                Looked::SoFar(so_far) => Some(so_far),
+                _ => None,
+            };
+            if is_due(self, id) {
+                let [least, varies, slow, ease] = LOOKS;
+                let level = self.agents.minds[id].level.max(0) as f32;
+                let wait = least + varies * self.draw(id) + slow / (level + 10.0) + ease;
+                self.agents.thoughts[id].looks_at = now + f64::from(wait);
             }
         }
         for id in alarmed {
@@ -579,7 +600,8 @@ impl Mission {
         let now = self.time;
         let all: Vec<AgentId> = (0..self.agents.len()).filter(|id| self.thinks(*id)).collect();
         let is_quiet = |id: &AgentId| {
-            !self.agents.minds[*id].alarmed && self.agents.thoughts[*id].looks_at <= now
+            let thought = &self.agents.thoughts[*id];
+            !self.agents.minds[*id].alarmed && (thought.looks_at <= now || thought.looked.is_some())
         };
         let quiet: Vec<AgentId> = all.iter().copied().filter(is_quiet).collect();
         let field = (!quiet.is_empty()).then(|| self.field());
