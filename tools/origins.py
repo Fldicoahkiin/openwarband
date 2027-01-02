@@ -117,9 +117,9 @@ def numbers(code, is_list):
     """Those that somebody has chosen. In a list of constants, every one counts."""
     for found in NUMBER.finditer(code):
         number, before, after = found[1], code[: found.start()].rstrip(" "), code[found.end() :].lstrip(" ")
-        if is_list:
-            yield number
-        elif not (number in PLAIN or number.startswith("0x") or before.endswith(BEFORE) or after.startswith(AFTER)):
+        # A short one picks out some bits, and so does one that is all F. Longer ones are colours or make chance.
+        is_mask = number.startswith("0x") and (len(number.replace("_", "")) < 8 or not number.strip("0x7fF_"))
+        if is_list or not (number in PLAIN or is_mask or before.endswith(BEFORE) or after.startswith(AFTER)):
             yield number
 
 
@@ -202,7 +202,8 @@ def gathered():
 def read():
     """How many may be open, and the list."""
     first, *lines = LIST.read_text(encoding="utf-8").rstrip("\n").split("\n")
-    rows = [line.split("\t") for line in lines]
+    # Some editors take away the tab behind which nothing stands.
+    rows = [[*line.split("\t"), ""][:4] for line in lines]
     return int(first.split()[0]), {(path, name): (origin, has) for path, name, origin, has in rows}
 
 

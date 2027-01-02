@@ -313,7 +313,8 @@ macro_rules! levels {
     };
 }
 
-// The numbers of the program have 32 bits, so that the large ones are not quite even.
+// The table of the program, as the running game gives it. From level 53 on its numbers are those of the table rounded to 32
+// bits, which is 32 more at most.
 levels! {
     2 600,
     3 1_360,
