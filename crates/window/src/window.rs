@@ -50,6 +50,8 @@ pub enum What {
     Size([u32; 2]),
     /// The player wants the game back from an agent.
     TakeBack,
+    /// He wants the window to tell more about how fast the game runs, or nothing again.
+    Turn,
     Quit,
 }
 
@@ -113,6 +115,8 @@ struct App {
     pointed: bool,
     /// The keyboard belongs to the window.
     focused: bool,
+    /// Control is down.
+    ctrl: bool,
     /// Where the pointer was while it was free.
     pointer: PhysicalPosition<f64>,
     player: Option<JoinHandle<Result<()>>>,
@@ -244,6 +248,7 @@ impl ApplicationHandler for App {
                 self.pointer = position;
                 self.send(What::Pointer(position.into()));
             }
+            WindowEvent::ModifiersChanged(now) => self.ctrl = now.state().control_key(),
             WindowEvent::KeyboardInput { event, .. } => {
                 let bench = self.bench.load(Ordering::Relaxed);
                 let points = self.points.load(Ordering::Relaxed);
@@ -257,6 +262,9 @@ impl ApplicationHandler for App {
                 }
                 let Some(key) = keys::key(event.physical_key) else { return };
                 match event.state {
+                    ElementState::Pressed if self.ctrl && key.name() == "f10" => {
+                        self.send(What::Turn);
+                    }
                     // Gives the game back to the player, then the pointer, then ends the game.
                     ElementState::Pressed if key.name() == "escape" => {
                         if self.held.swap(false, Ordering::Relaxed) {
@@ -369,8 +377,6 @@ impl Times {
     }
 }
 
-/// With F10 they turn to how much the window tells about how fast the game runs.
-const CTRL: [&str; 2] = ["left_ctrl", "right_ctrl"];
 /// Steps of an agent that are made up for in one picture.
 const MOST_STEPS: u64 = 6;
 /// A game that has run for this long has got going.
@@ -469,7 +475,6 @@ fn play_one(
     if let Some(tells) = tells {
         performance::tell(&mut session, tells)?;
     }
-    let mut ctrl = false;
     loop {
         let now = Instant::now();
         let length = Ticks(ticks(now).0 - last.0);
@@ -488,23 +493,13 @@ fn play_one(
         if !free {
             lost = last.0 as i64 - session.play.clock().now().0 as i64;
         }
-        let (mut quit, mut back) = (false, false);
+        let (mut quit, mut back, mut turns) = (false, false, false);
         while let Ok((at, what)) = signals.try_recv() {
             let time = Ticks(ticks(at).0.saturating_add_signed(-lost));
-            match what {
-                What::Down(key) if CTRL.contains(&key.name()) => ctrl = true,
-                What::Up(key) if CTRL.contains(&key.name()) => ctrl = false,
-                What::Lost => ctrl = false,
-                _ => {}
-            }
-            if ctrl && what.is_down("f10") {
-                performance.turn(&mut session)?;
-                continue;
-            }
             if by_hand
                 && let Some(editing) = &mut session.editing
                 && (bench.on || what.is_down("tab"))
-                && !matches!(what, What::Size(_) | What::Quit | What::TakeBack)
+                && !matches!(what, What::Size(_) | What::Quit | What::TakeBack | What::Turn)
             {
                 if what.is_down("tab") {
                     let drawer = &mut session.drawer;
@@ -530,6 +525,7 @@ fn play_one(
             let input = &mut session.play.input;
             match what {
                 What::TakeBack => back = true,
+                What::Turn => turns = true,
                 What::Size(new) if new[0] > 0 && new[1] > 0 => {
                     size = new;
                     input.moved(wide, size.map(f64::from), time);
@@ -554,6 +550,9 @@ fn play_one(
                 }
                 What::Pointer(_) | What::Letter(_) => {}
             }
+        }
+        if turns {
+            performance.turn(&mut session)?;
         }
         if back && let Some(agent) = agent.take() {
             agent.close(&mut session);
@@ -695,6 +694,7 @@ pub fn run(
         points: Arc::default(),
         pointed: false,
         focused: true,
+        ctrl: false,
         pointer: PhysicalPosition::default(),
         player: None,
         over: events.create_proxy(),
