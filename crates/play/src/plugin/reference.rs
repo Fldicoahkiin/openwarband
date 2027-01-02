@@ -3,7 +3,7 @@
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
 use openwarband_mission::{RULES, Value};
 use openwarband_script::DEEDS;
-use openwarband_table::{Form, Origin, Parameters};
+use openwarband_table::{Form, Parameters};
 use openwarband_words::Language;
 use std::fmt::Write;
 
