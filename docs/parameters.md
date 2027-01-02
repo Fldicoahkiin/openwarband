@@ -61,7 +61,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `ai.eyes` | 1.6 | 0, 100 | not compared with the original yet | Metres from the feet of somebody to his eyes and to what others see of him, if nothing is known of his bones. |
 | `ai.guards` | 6 | 0, 1000 | not compared with the original yet | Metres within which he goes for an enemy though he is told to hold a place. |
 | `ai.holds` | 0.18 | 0, 60 | measured, its rule is still missing | Seconds at most that he holds a strike that is ready before he releases it. |
-| `ai.looks` | 2000 | 1, 1000000 | not compared with the original yet | At how many heads all who are not alarmed look in a step, to find an enemy. Whoever does not get done goes on in the next one. |
+| `ai.looks` | 2000 | 1, 1000000 | chosen for this engine | At how many heads all who are not alarmed look in a step, to find an enemy. Whoever does not get done goes on in the next one. The original has no such limit. With 60 people or fewer it never counts, and with more only as long as many of them are hidden from each other. |
 | `ai.mounts` | 20 | 0, 1000 | not compared with the original yet | Metres from which somebody goes to a horse without a rider when he is told to ride. |
 | `ai.moves` | 0.2 | 0, 60 | not compared with the original yet | Seconds until he decides again where to go. |
 | `ai.parries` | 0.5 | 0, 1 | not compared with the original yet | How likely he is to parry a strike that he sees coming. |

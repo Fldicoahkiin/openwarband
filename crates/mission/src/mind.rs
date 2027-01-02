@@ -119,10 +119,10 @@ pub static THINKING: [Parameter; 16] = [
             "不知道一个人的骨骼时，他的眼睛离脚多少米，别人看他时也看这个高度。"
         )
     }),
-    Parameter::whole("ai.looks", 2000.0, [1.0, 1e6], Origin::Unknown, || {
+    Parameter::whole("ai.looks", 2000.0, [1.0, 1e6], Origin::Engine, || {
         say!(
-            "At how many heads all who are not alarmed look in a step, to find an enemy. Whoever does not get done goes on in the next one.",
-            "还没有警觉的人找敌人时，一步里总共看多少个头。没看完的下一步接着看。"
+            "At how many heads all who are not alarmed look in a step, to find an enemy. Whoever does not get done goes on in the next one. The original has no such limit. With 60 people or fewer it never counts, and with more only as long as many of them are hidden from each other.",
+            "还没有警觉的人找敌人时，一步里总共看多少个头。没看完的下一步接着看。原版没有这个上限。60 人以内它不起作用；人再多，也只在很多人互相看不见的时候才起作用。"
         )
     }),
     Parameter::whole("ai.row", 10.0, [1.0, 1000.0], Origin::Unknown, || {
@@ -549,20 +549,24 @@ impl Mission {
         left: &mut usize,
         heads: &mut HashMap<AgentId, Vec3>,
     ) -> Looked {
-        if squares.is_empty() {
+        let at = self.agents.frame(id).at;
+        *left = left.saturating_sub(squares.len() / SQUARES);
+        let away = |n: usize| {
+            let Square { low, high, .. } = field.squares[n];
+            (at.clamp(low, high).distance(at), n)
+        };
+        let mut order: Vec<(f32, usize)> =
+            squares.iter().map(|n| away(*n)).filter(|(away, _)| *away <= SEES).collect();
+        // Where his head is takes long to find out.
+        if order.is_empty() {
             return Looked::Nobody;
         }
-        let (at, eyes) = (self.agents.frame(id).at, self.eyes(id));
-        *left = left.saturating_sub(squares.len() / SQUARES);
-        let mut order: Vec<(f32, usize)> = vec![];
-        for &n in squares {
-            let Square { low, high, .. } = field.squares[n];
-            let (away, middle) = (at.clamp(low, high).distance(at), (low + high) / 2.0);
+        let eyes = self.eyes(id);
+        order.retain(|(_, n)| {
+            let Square { low, high, .. } = field.squares[*n];
             let radius = low.distance(high) / 2.0 + REACHES;
-            if away <= SEES && eyes.may_face(middle + Vec3::Z * MIDDLE, radius) {
-                order.push((away, n));
-            }
-        }
+            eyes.may_face((low + high) / 2.0 + Vec3::Z * MIDDLE, radius)
+        });
         order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let people = order.iter().flat_map(|(_, n)| &field.squares[*n].people);
         let mut looked = 0;
