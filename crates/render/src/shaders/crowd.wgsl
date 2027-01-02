@@ -81,8 +81,8 @@ struct Instance {
 struct Room { center: vec4f, extent: vec4f }
 
 struct PartNews { part: Part, slot: u32, pad_a: u32, pad_b: u32, pad_c: u32 }
-// Where a pose goes to. Its bones stand in the same order in `bones`.
-struct PoseNews { slot: u32, count: u32, pad_a: u32, pad_b: u32 }
+// Where a pose goes to, and where its bones begin and how many there are
+struct PoseNews { slot: u32, first: u32, count: u32, pad: u32 }
 
 const NONE: u32 = 0xffffffffu;
 const RIGID: u32 = 0xffffffffu;

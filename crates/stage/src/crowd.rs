@@ -5,9 +5,9 @@ use crate::{
     stage::{Anchor, COARSER, Dressed, Eye, TINY},
 };
 use anyhow::Result;
-use glam::Affine3A;
+use glam::{Affine3A, Quat};
 use openwarband_render::{
-    Affine, CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, Renderer, Stance,
+    Affine, Bone, CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, Renderer, Stance,
 };
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -61,7 +61,7 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
     // What hangs from a bone is seen from there, and the graphics card only has the bone together with the way to it.
     for part in &mut parts {
         if let Some((bone, offset)) = &mut part.hangs {
-            *offset = (rest[*bone as usize].inverse() * from_rows(offset)).into();
+            *offset = (rest[*bone as usize].inverse() * Affine3A::from(*offset)).into();
         }
     }
     let rest: Vec<_> = rest.into_iter().map(Affine::from).collect();
@@ -70,11 +70,6 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
         person.pieces.iter_mut().for_each(|piece| piece.on_card = false);
     }
     Ok(())
-}
-
-fn from_rows(Affine([x, y, z]): &Affine) -> Affine3A {
-    let rows = [*x, *y, *z, [0.0, 0.0, 0.0, 1.0]];
-    Affine3A::from_mat4(glam::Mat4::from_cols_array_2d(&rows).transpose())
 }
 
 /// For each level of detail, of which the numbers are given, the sizes at which it is drawn, and the levels for which it
@@ -127,9 +122,11 @@ impl Gathered {
 }
 
 impl CrowdBones for Gathered {
-    fn write(&self, stance: usize, pose: usize, to: &mut [Affine]) {
-        let bones = &self.poses[stance][pose];
-        to.iter_mut().zip(&**bones).for_each(|(to, bone)| *to = (*bone).into());
+    fn write(&self, stance: usize, pose: usize, to: &mut [Bone]) {
+        let bones = self.poses[stance][pose].iter();
+        for (to, bone) in to.iter_mut().zip(bones) {
+            *to = Bone::new(Quat::from_mat3a(&bone.matrix3), bone.translation.into());
+        }
     }
 }
 

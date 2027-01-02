@@ -2065,10 +2065,11 @@ impl Renderer {
     ) {
         let Some(crowd) = self.crowd.as_ref().filter(|crowd| crowd.is_drawn) else { return };
         let Some((order, numbers, mut place)) = crowd.draws(lane, round) else { return };
-        for batch in &crowd.drawn {
+        for (batch, may_be_seen) in &crowd.drawn {
             // `add_member` found both.
-            if let (Some(mesh), Some(material)) =
-                (self.meshes.get(batch.mesh.0), self.materials.get(batch.material.0))
+            if *may_be_seen
+                && let (Some(mesh), Some(material)) =
+                    (self.meshes.get(batch.mesh.0), self.materials.get(batch.material.0))
                 && let Some(pipeline) = choose(material)
             {
                 self.steps.calls.push(DrawCall {

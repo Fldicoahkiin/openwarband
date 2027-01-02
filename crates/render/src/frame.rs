@@ -48,6 +48,12 @@ impl From<glam::Affine3A> for Affine {
     }
 }
 
+impl From<Affine> for glam::Affine3A {
+    fn from(Affine([x, y, z]): Affine) -> Self {
+        Self::from_mat4(Mat4::from_cols_array_2d(&[x, y, z, [0.0, 0.0, 0.0, 1.0]]).transpose())
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Vertex {

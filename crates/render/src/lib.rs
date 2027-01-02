@@ -22,7 +22,9 @@ mod versions;
 mod visuals;
 
 pub use cascades::Cascade;
-pub use crowd::{CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, MemberId, Stance};
+pub use crowd::{
+    Bone, CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, MemberId, Stance,
+};
 pub use cull::Culled;
 pub use dds::{Image, PixelFormat};
 pub use frame::{

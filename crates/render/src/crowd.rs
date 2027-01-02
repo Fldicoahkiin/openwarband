@@ -13,7 +13,7 @@ use crate::{
     shader::Shader,
 };
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec4};
+use glam::{Affine3A, Mat4, Quat, Vec3, Vec4};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -84,11 +84,27 @@ pub struct Stance {
     pub level: u8,
 }
 
+/// Where a bone is as seen from the member, and how it is turned. Bones do not stretch.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Bone {
+    place: [f32; 3],
+    /// The four numbers of a quaternion, in 32,767ths.
+    turn: [i16; 4],
+}
+
+impl Bone {
+    pub fn new(turn: Quat, place: Vec3) -> Self {
+        let turn = turn.to_array().map(|part| (part * f32::from(i16::MAX)).round() as i16);
+        Self { place: place.into(), turn }
+    }
+}
+
 /// Knows the bones of a crowd. Many cores ask at once.
 pub trait CrowdBones: Sync {
-    /// From the space of each bone to that of the member, in the one or the other of the poses of a stance, which is named
-    /// by its place in [`CrowdFrame::stances`]. Only asked for poses that the graphics card does not have.
-    fn write(&self, stance: usize, pose: usize, to: &mut [Affine]);
+    /// The bones in the one or the other of the poses of a stance, which is named by its place in
+    /// [`CrowdFrame::stances`]. Only asked for poses that the graphics card does not have.
+    fn write(&self, stance: usize, pose: usize, to: &mut [Bone]);
 }
 
 impl std::fmt::Debug for dyn CrowdBones + '_ {
@@ -184,8 +200,9 @@ struct PartNews {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PoseNews {
     slot: u32,
+    first: u32,
     count: u32,
-    pad: [u32; 2],
+    pad: u32,
 }
 
 #[repr(C)]
@@ -236,6 +253,8 @@ struct Known {
     rest: u32,
     /// The names of his poses that the graphics card has.
     poses: [Option<u64>; POSES],
+    /// For each of these how far from his place a bone is at most.
+    reach: [f32; POSES],
     /// The last frame that he was in.
     seen: Option<u64>,
 }
@@ -256,6 +275,32 @@ impl Known {
         }
         found
     }
+}
+
+/// How far something reaches that hangs from a bone, or from the whole skeleton.
+#[derive(Clone, Copy, Default)]
+struct Hold {
+    /// From there to the middle of its sphere.
+    arm: f32,
+    /// The most that it is stretched.
+    wide: f32,
+}
+
+/// The most that a transform stretches one of the axes.
+fn longest(m: &Affine3A) -> f32 {
+    let axes = [m.matrix3.x_axis, m.matrix3.y_axis, m.matrix3.z_axis];
+    axes.map(|axis| axis.length()).into_iter().fold(0.0, f32::max)
+}
+
+/// A pose that the graphics card does not have.
+struct Missing {
+    /// Places among the stances, and which of the two poses.
+    stance: u32,
+    pose: u32,
+    /// Where it goes to, for whom and to which of his places.
+    to: (u32, usize),
+    first: u32,
+    count: u32,
 }
 
 /// Free places in a list, as ranges that do not touch.
@@ -435,11 +480,12 @@ pub(crate) struct Crowd {
     free: Vec<u32>,
     places: Places,
     parts: Vec<Part>,
+    holds: Vec<Hold>,
     /// For each part its batch and its place in that.
     of_batch: Vec<(BatchKey, u32)>,
     batches: BTreeMap<BatchKey, (Batch, u32, Vec<u32>)>,
-    /// The batches with something in them, as they stand in the list.
-    pub drawn: Vec<Batch>,
+    /// The batches with something in them, as they stand in the list, and whether anything of them may be seen.
+    pub drawn: Vec<(Batch, bool)>,
     /// Parts that the graphics card does not know yet.
     changed: Vec<u32>,
     lists_changed: bool,
@@ -454,8 +500,8 @@ pub(crate) struct Crowd {
     /// Which of the two lists of joints is that of this frame.
     turn: usize,
     /// What the members are missing: a stance, which of its poses, and where that goes.
-    missing: Vec<(u32, u32, PoseNews)>,
-    bones: Vec<Affine>,
+    missing: Vec<Missing>,
+    bones: Vec<Bone>,
     /// Frames with a crowd up to now.
     frame: u64,
     count: u32,
@@ -467,6 +513,8 @@ pub(crate) struct Crowd {
 
 const FIRST_MEMBERS: usize = 64;
 const FIRST_PARTS: usize = 2048;
+/// A batch of no more parts than this is looked over before it is drawn.
+const FEW: u32 = 8;
 
 impl Crowd {
     pub fn new(device: &mut dyn Device) -> Result<Self> {
@@ -495,7 +543,7 @@ impl Crowd {
         let members = given(size_of::<Member>(), FIRST_MEMBERS)?;
         let part_news = given(size_of::<PartNews>(), FIRST_PARTS)?;
         let pose_news = given(size_of::<PoseNews>(), FIRST_MEMBERS)?;
-        let bones = given(affine * CROWD_JOINTS, FIRST_MEMBERS)?;
+        let bones = given(size_of::<Bone>(), FIRST_MEMBERS * CROWD_JOINTS)?;
         let rests = given(affine, 2 * CROWD_JOINTS)?;
         let reaches = given(size_of::<Reach>(), 1024)?;
         let list = given(4, FIRST_PARTS)?;
@@ -528,6 +576,7 @@ impl Crowd {
             free: vec![],
             places: Places::default(),
             parts: vec![],
+            holds: vec![],
             of_batch: vec![],
             batches: BTreeMap::new(),
             drawn: vec![],
@@ -591,6 +640,7 @@ impl Crowd {
         let end = first as usize + parts.len();
         if self.parts.len() < end {
             self.parts.resize(end, Part::NOBODY);
+            self.holds.resize(end, Hold::default());
             self.of_batch.resize(end, ((0, 0, 0), 0));
         }
         for (at, (part, (state, indices, bounds))) in (first..).zip(parts.iter().zip(about)) {
@@ -599,6 +649,16 @@ impl Crowd {
                 false => (0, 0),
             };
             let (joint, offset) = part.hangs.unwrap_or((NONE, Affine::IDENTITY));
+            // As seen from the bone itself.
+            let held = match part.hangs {
+                Some((joint, offset)) => {
+                    Affine3A::from(rest[joint as usize]) * Affine3A::from(offset)
+                }
+                None => Affine3A::IDENTITY,
+            };
+            let [x, y, z, _] = part.sphere;
+            let arm = held.transform_point3(Vec3::new(x, y, z)).length();
+            self.holds[at as usize] = Hold { arm, wide: longest(&held) };
             let [from, below] = part.levels.map(u32::from);
             self.parts[at as usize] = Part {
                 offset,
@@ -625,8 +685,14 @@ impl Crowd {
         self.lists_changed = true;
         let parts = first..end as u32;
         let joints = rest.len() as u32;
-        self.known[slot as usize] =
-            Some(Known { parts, joints, rest: rest_first, poses: [None; POSES], seen: None });
+        self.known[slot as usize] = Some(Known {
+            parts,
+            joints,
+            rest: rest_first,
+            poses: [None; POSES],
+            reach: [0.0; POSES],
+            seen: None,
+        });
         self.count += 1;
         self.make_room(device)?;
         Ok(Some(MemberId(slot)))
@@ -713,12 +779,15 @@ impl Crowd {
             self.arrange();
         }
         self.write_members(frame);
-        self.bones.resize(self.missing.len() * CROWD_JOINTS, Affine::IDENTITY);
-        let room = self.bones.par_chunks_mut(CROWD_JOINTS).with_min_len(64);
-        room.zip(&self.missing).for_each(|(to, (stance, pose, news))| {
-            frame.bones.write(*stance as usize, *pose as usize, &mut to[..news.count as usize]);
+        self.ask_for_bones(frame.bones);
+        self.look_over(frame, eye.into());
+        let pose_news = self.missing.iter().map(|own| PoseNews {
+            slot: own.to.0 * POSES as u32 + own.to.1 as u32,
+            first: own.first,
+            count: own.count,
+            pad: 0,
         });
-        let pose_news: Vec<_> = self.missing.iter().map(|(.., news)| *news).collect();
+        let pose_news: Vec<_> = pose_news.collect();
         self.changed.sort_unstable();
         self.changed.dedup();
         let news =
@@ -740,7 +809,7 @@ impl Crowd {
         let grown = own.members.fit(device, self.members.len())?
             | own.part_news.fit(device, part_news.len())?
             | own.pose_news.fit(device, pose_news.len())?
-            | own.bones.fit(device, pose_news.len())?
+            | own.bones.fit(device, self.bones.len())?
             | own.rests.fit(device, self.rests.len())?
             | own.reaches.fit(device, self.reaches.len())?
             | own.list.fit(device, self.list.len())?
@@ -821,6 +890,7 @@ impl Crowd {
         self.members.resize(self.known.len(), nobody);
         self.missing.clear();
         self.frame += 1;
+        let mut bones = 0;
         for (at, stance) in (0..).zip(frame.stances) {
             let slot = stance.member.0;
             let Some(Some(known)) = self.known.get_mut(slot as usize) else { continue };
@@ -828,12 +898,9 @@ impl Crowd {
             let poses = known.find(stance.poses);
             for (pose, (place, is_missing)) in (0..).zip(poses) {
                 if is_missing {
-                    let slot = first_pose + place as u32;
-                    self.missing.push((
-                        at,
-                        pose,
-                        PoseNews { slot, count: known.joints, pad: [0; 2] },
-                    ));
+                    let (to, count) = ((slot, place), known.joints);
+                    self.missing.push(Missing { stance: at, pose, to, first: bones, count });
+                    bones += count;
                 }
             }
             self.members[slot as usize] = Member {
@@ -853,6 +920,66 @@ impl Crowd {
         }
     }
 
+    /// Gets the bones of the poses that are missing.
+    fn ask_for_bones(&mut self, bones: &dyn CrowdBones) {
+        let all = self.missing.last().map_or(0, |last| last.first + last.count);
+        self.bones.resize(all as usize, Bone::default());
+        let mut rest = &mut self.bones[..];
+        let work = self
+            .missing
+            .iter()
+            .map(|own| (own, rest.split_off_mut(..own.count as usize).unwrap_or_default()));
+        let work: Vec<_> = work.collect();
+        let reach = work.into_par_iter().with_min_len(64).map(|(own, to)| {
+            bones.write(own.stance as usize, own.pose as usize, to);
+            to.iter().map(|bone| Vec3::from(bone.place).length()).fold(0.0, f32::max)
+        });
+        let reach: Vec<f32> = reach.collect();
+        for (own, reach) in self.missing.iter().zip(reach) {
+            if let Some(known) = &mut self.known[own.to.0 as usize] {
+                known.reach[own.to.1] = reach;
+            }
+        }
+    }
+
+    /// Finds out of which batches nothing can be seen. Each face is a batch of its own, and only those that are near are
+    /// drawn with it. To ask the graphics card about all of them would take longer than everything else.
+    fn look_over(&mut self, frame: &CrowdFrame, eye: Vec3) {
+        let may = |numbers: &BatchNumbers| {
+            let parts = numbers.first as usize..(numbers.first + numbers.count) as usize;
+            numbers.count > FEW
+                || self.list[parts].iter().any(|at| self.may_be_drawn(*at as usize, frame, eye))
+        };
+        let seen: Vec<bool> = self.numbers.par_iter().with_min_len(256).map(may).collect();
+        self.drawn.iter_mut().zip(seen).for_each(|(drawn, seen)| drawn.1 = seen);
+    }
+
+    /// False only if a part is not drawn whatever pose its member is in. `is_drawn` in `crowd_place.wgsl` decides in the end.
+    fn may_be_drawn(&self, at: usize, frame: &CrowdFrame, eye: Vec3) -> bool {
+        let part = &self.parts[at];
+        let (Some(member), Some(Some(known))) =
+            (self.members.get(part.member as usize), self.known.get(part.member as usize))
+        else {
+            return false;
+        };
+        if member.joints == 0 || member.level != 0 || part.levels >> 16 != 0 {
+            return member.joints != 0;
+        }
+        let place = Affine3A::from(member.place);
+        let (stretch, far) = (longest(&place), Vec3::from(place.translation).distance(eye));
+        let reach = known.reach.into_iter().fold(0.0, f32::max);
+        let finest = part.finest as usize..(part.finest + part.finest_count) as usize;
+        finest.into_iter().any(|at| {
+            let (own, hold) = (&self.parts[at], self.holds[at]);
+            let radius = own.sphere[3] * hold.wide * stretch;
+            let from = if own.joint == NONE { 0.0 } else { reach };
+            let away = far - (from + hold.arm) * stretch;
+            // A little more, since the graphics card rounds otherwise.
+            let most = 1.001 * radius * frame.scale / (away - radius).max(1e-3);
+            most * frame.detail >= part.sizes[0]
+        })
+    }
+
     /// Lists the parts of each batch.
     fn arrange(&mut self) {
         self.list.clear();
@@ -861,7 +988,7 @@ impl Crowd {
         for (batch, indices, parts) in self.batches.values() {
             let (first, count) = (self.list.len() as u32, parts.len() as u32);
             self.numbers.push(BatchNumbers { first, count, indices: *indices, pad: 0 });
-            self.drawn.push(*batch);
+            self.drawn.push((*batch, true));
             self.list.extend(parts);
         }
         self.buffers.list.old_in = [true; FRAMES];
@@ -959,7 +1086,14 @@ mod tests {
 
     #[test]
     fn only_poses_that_are_not_there_have_to_be_told() {
-        let mut known = Known { parts: 0..0, joints: 1, rest: 0, poses: [None; 2], seen: None };
+        let mut known = Known {
+            parts: 0..0,
+            joints: 1,
+            rest: 0,
+            poses: [None; 2],
+            reach: [0.0; 2],
+            seen: None,
+        };
         let mut told = |from: u64, to: u64| known.find([from, to]);
         assert_eq!(told(7, 7), [(0, true), (0, false)]);
         assert_eq!(told(7, 8), [(0, false), (1, true)]);
