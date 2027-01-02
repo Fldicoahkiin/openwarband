@@ -4,6 +4,7 @@
 mod account;
 pub mod air;
 mod army;
+mod crowd;
 pub mod day;
 mod flames;
 mod garment;

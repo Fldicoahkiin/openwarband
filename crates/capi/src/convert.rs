@@ -589,6 +589,7 @@ pub(crate) unsafe fn frame<'a>(
         },
         encoded: false,
         gloss: 1.0,
+        crowd: None,
         mirror: None,
         visuals: None,
         output: Output {

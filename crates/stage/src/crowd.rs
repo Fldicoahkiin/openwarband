@@ -1,0 +1,261 @@
+//! Hands the people whom others move over to the graphics card, which puts them together.
+
+use crate::{
+    resources::Loaded,
+    stage::{Anchor, COARSER, Dressed, Eye, TINY},
+};
+use anyhow::Result;
+use glam::Affine3A;
+use openwarband_render::{
+    Affine, CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, Renderer, Stance,
+};
+use rayon::prelude::*;
+use std::sync::Arc;
+
+/// Lets the graphics card know what somebody has on. What it cannot put where it belongs is left to the processor, such as
+/// glass and whatever an author paints.
+pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loaded) -> Result<()> {
+    let bones = person.figure.skeleton.bones.len();
+    if person.given.is_none() || bones > CROWD_JOINTS || person.pieces.len() > CROWD_PIECES {
+        return Ok(());
+    }
+    let mut parts = vec![];
+    for (number, piece) in (0..).zip(&mut person.pieces) {
+        let all = || piece.levels.iter().flat_map(|(_, parts)| parts);
+        let fits = |material| renderer.fits_crowd(loaded.materials[material as usize]);
+        if !all().all(|(_, draw)| fits(draw.material.0)) {
+            continue;
+        }
+        let first = parts.len();
+        let finest = [first, piece.levels.first().map_or(0, |(_, parts)| parts.len())];
+        let numbers: Vec<_> = piece.levels.iter().map(|(number, _)| *number).collect();
+        for ((_, own), (sizes, levels)) in piece.levels.iter().zip(ranges(&numbers)) {
+            parts.extend(own.iter().map(|(anchor, draw)| {
+                let sphere = loaded.spheres[draw.mesh.0 as usize];
+                CrowdPart {
+                    mesh: loaded.meshes[draw.mesh.0 as usize],
+                    material: loaded.materials[draw.material.0 as usize],
+                    hangs: match anchor {
+                        Anchor::Skeleton => None,
+                        Anchor::Bone(bone, offset) => Some((*bone as u32, (*offset).into())),
+                    },
+                    bends: draw.joints.count > 0,
+                    color: draw.color,
+                    uv_offset: draw.uv_offset,
+                    sphere: sphere.center.extend(sphere.radius).into(),
+                    sizes,
+                    levels,
+                    level: piece.level,
+                    piece: number,
+                    finest,
+                }
+            }));
+        }
+        piece.on_card = true;
+    }
+    if parts.is_empty() {
+        return Ok(());
+    }
+    // From the model at rest to each bone.
+    let rest: Vec<_> = person.figure.skeleton.joints(&vec![Affine3A::IDENTITY; bones]).collect();
+    // What hangs from a bone is seen from there, and the graphics card only has the bone together with the way to it.
+    for part in &mut parts {
+        if let Some((bone, offset)) = &mut part.hangs {
+            *offset = (rest[*bone as usize].inverse() * from_rows(offset)).into();
+        }
+    }
+    let rest: Vec<_> = rest.into_iter().map(Affine::from).collect();
+    person.member = renderer.add_member(&rest, &parts)?;
+    if person.member.is_none() {
+        person.pieces.iter_mut().for_each(|piece| piece.on_card = false);
+    }
+    Ok(())
+}
+
+fn from_rows(Affine([x, y, z]): &Affine) -> Affine3A {
+    let rows = [*x, *y, *z, [0.0, 0.0, 0.0, 1.0]];
+    Affine3A::from_mat4(glam::Mat4::from_cols_array_2d(&rows).transpose())
+}
+
+/// For each level of detail, of which the numbers are given, the sizes at which it is drawn, and the levels for which it
+/// stands when somebody asks for one.
+fn ranges(numbers: &[usize]) -> impl Iterator<Item = ([f32; 2], [u8; 2])> {
+    let next = numbers.iter().skip(1).map(Some).chain([None]);
+    numbers.iter().zip(next).enumerate().map(|(at, (own, next))| {
+        let sizes = [next.map_or(0.0, |next| COARSER[*next]), COARSER[*own]];
+        let from = if at == 0 { 0 } else { *own as u8 };
+        (sizes, [from, next.map_or(u8::MAX, |next| *next as u8)])
+    })
+}
+
+/// Those of a picture whom the graphics card puts together.
+#[derive(Default)]
+pub(crate) struct Gathered {
+    stances: Vec<Stance>,
+    /// For each of them the poses between which he is.
+    poses: Vec<[Arc<Vec<Affine3A>>; 2]>,
+}
+
+impl Gathered {
+    pub fn gather(&mut self, people: &[Dressed]) {
+        let found = people.par_iter().with_min_len(64).filter_map(|person| {
+            let (member, given) = (person.member?, person.given.as_ref()?);
+            let now = given.now.as_ref()?;
+            let stance = Stance {
+                member,
+                place: now.place.into(),
+                place_before: given.before.as_ref().unwrap_or(now).place.into(),
+                poses: given.names,
+                share: now.share,
+                hidden: given.hidden.unwrap_or(0),
+                level: now.level,
+            };
+            Some((stance, now.poses.clone()))
+        });
+        (self.stances, self.poses) = found.unzip();
+    }
+
+    pub fn frame(&self, eye: &Eye) -> Option<CrowdFrame<'_>> {
+        (!self.stances.is_empty()).then_some(CrowdFrame {
+            stances: &self.stances,
+            bones: self,
+            scale: eye.scale,
+            detail: eye.detail,
+            tiny: TINY,
+        })
+    }
+}
+
+impl CrowdBones for Gathered {
+    fn write(&self, stance: usize, pose: usize, to: &mut [Affine]) {
+        let bones = &self.poses[stance][pose];
+        to.iter_mut().zip(&**bones).for_each(|(to, bone)| *to = (*bone).into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        army,
+        scene::{Army, Person, Scene, View},
+        stage::{Figure, Stage, Stand},
+    };
+    use openwarband_assets::Library;
+    use openwarband_render::{Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
+    use openwarband_table::{By, Parameters};
+    use openwarband_visuals::PARAMETERS;
+
+    #[test]
+    fn each_level_is_drawn_from_where_the_next_one_ends() {
+        let [_, one, _, three, _] = COARSER;
+        let all: Vec<_> = ranges(&[0, 1, 3]).collect();
+        // A level that is missing is the next finer one.
+        let sizes = [[one, f32::INFINITY], [three, one], [0.0, three]];
+        assert_eq!(all, [(sizes[0], [0, 1]), (sizes[1], [1, 3]), (sizes[2], [3, 255])]);
+    }
+
+    /// Five pictures of people on their way from pose to pose. Once there are lamps with shadows, the processor puts
+    /// everybody together, and without lamps nothing else changes with that.
+    fn pictures(library: &Library, api: Api, people: &[Person], by_hand: bool) -> Vec<Vec<u8>> {
+        let size = [640, 360];
+        let scene = Scene {
+            size,
+            camera: View { fov: 60.0, far: 300.0, near: 0.1, ..Default::default() },
+            ..Default::default()
+        };
+        let options = DeviceOptions { api, validation: true, steady: true, ..Default::default() };
+        let mut renderer = Renderer::new(&options).unwrap();
+        assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");
+        let mut stage = Stage::new(&mut renderer, library, &scene).unwrap();
+        stage.scene.camera.look([0.0, -9.0, 3.0], [0.0, 1.0, -0.15]);
+        let mut parameters = Parameters::of(&PARAMETERS);
+        parameters.set(By::Player, "lamps.brightest", 1.0).unwrap();
+        parameters.set(By::Player, "lamps.shadows", if by_hand { 1.0 } else { 0.0 }).unwrap();
+        stage.follow(&parameters);
+        let mut clips = Default::default();
+        let figures: Vec<_> =
+            people.iter().map(|own| Figure::new(library, &mut clips, own).unwrap()).collect();
+        for (number, (person, figure)) in people.iter().zip(&figures).enumerate() {
+            let places = (0..person.items.len()).collect();
+            stage.bring(number, person, places, figure.skeleton.bones.len()).unwrap();
+        }
+        assert!(stage.supply(&mut renderer, None).unwrap());
+        let joined = stage.content().people_on_card();
+        assert!(joined * 10 > people.len() * 9, "{joined} of {} are in the crowd", people.len());
+        let poses =
+            |at: f32| -> Vec<_> { figures.iter().map(|own| Arc::new(own.pose(at))).collect() };
+        let poses = [0.0, 0.2, 0.4].map(poses);
+        let desc = TargetDesc { size, format: TargetFormat::Rgba8, shared: false };
+        let target = renderer.create_target(&desc).unwrap();
+        let draw = |index: u32| {
+            let (pose, share) = (index as usize / 3, (index % 3) as f32 / 3.0);
+            stage.stand(|number, places, own| {
+                let moved = Affine3A::from_translation(glam::Vec3::Y * index as f32 * 0.02);
+                let things = |keeps: fn(usize) -> bool| move |at: &usize| keeps(number + at);
+                *own = Stand {
+                    place: moved * figures[number].transform,
+                    poses: [pose, pose + 1].map(|pose| poses[pose][number].clone()),
+                    share,
+                    put_away: (0..places.len()).filter(things(|n| n.is_multiple_of(3))).collect(),
+                    left: vec![i32::MAX; places.len()],
+                    headless: number == 0,
+                    hidden: if number % 7 == 1 { 1 << 4 } else { 0 },
+                    level: if number % 5 == 1 { (number % 4) as u8 } else { 0 },
+                };
+                // Somebody is not seen for a while.
+                number != 3 || !(1..3).contains(&index)
+            });
+            let time = |index: u32| index as f32 / 60.0;
+            let before = index.checked_sub(1).map(time);
+            stage.render(&mut renderer, target, index, time(index), before).unwrap();
+            renderer.read(target).unwrap()
+        };
+        let pictures = (0..5).map(draw).collect();
+        stage.destroy(&mut renderer).unwrap();
+        assert_eq!(renderer.messages(), [""; 0]);
+        pictures
+    }
+
+    fn check(api: Api) {
+        let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME");
+        let library = Library::open(game.as_ref(), "Native").unwrap();
+        let army = Army { soldiers: 150, position: Some([0.0, 6.0]), ..Default::default() };
+        let mut people = army::muster(&library, None, &army).unwrap();
+        let horses = people.iter().skip(2).step_by(10).map(|rider| Person {
+            horse: true,
+            items: vec!["itm_warhorse".into()],
+            action: String::new(),
+            ..rider.clone()
+        });
+        let horses: Vec<_> = horses.collect();
+        people.extend(horses);
+        let [wanted, got] = [true, false].map(|own| pictures(&library, api, &people, own));
+        for (index, (wanted, got)) in wanted.iter().zip(&got).enumerate() {
+            let apart = wanted.iter().zip(got).map(|(a, b)| a.abs_diff(*b));
+            let far = apart.clone().filter(|apart| *apart > 8).count();
+            println!(
+                "{index}: {} bytes differ, {far} by more than 8",
+                apart.filter(|a| *a > 0).count()
+            );
+            // Shadows that somebody throws on himself hang on the last bits of where he is.
+            assert!(far * 1000 < wanted.len(), "picture {index}");
+            let sky = wanted.as_chunks::<4>().0;
+            let people = sky.iter().filter(|pixel| **pixel != sky[0]).count();
+            assert!(people * 5 > sky.len(), "there are people to be seen");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+    fn soldiers_look_the_same_whoever_puts_them_together() {
+        check(Api::Vulkan);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+    fn soldiers_look_the_same_whoever_puts_them_together_on_direct3d() {
+        check(Api::Direct3d11);
+    }
+}

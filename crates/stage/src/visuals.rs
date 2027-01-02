@@ -273,6 +273,11 @@ impl Visuals {
         self.relit = self.fires || hidden != 1.0;
     }
 
+    /// Whether lamps throw shadows.
+    pub(crate) fn has_lamp_shadows(&self) -> bool {
+        self.lamps.is_some()
+    }
+
     /// The frame with all of this. It stays as it is if there is nothing.
     pub fn over<'f>(&'f self, frame: Frame<'f>, moment: &Moment, room: bool) -> Frame<'f> {
         if !self.any() {

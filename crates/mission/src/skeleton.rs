@@ -333,15 +333,7 @@ impl Skeleton {
 
     /// Where every bone is in the space of the body.
     pub fn places(&self, pose: &Pose) -> Vec<Affine3A> {
-        let mut out = vec![];
-        self.places_into(pose, &mut out);
-        out
-    }
-
-    /// The same in a list that somebody has already.
-    pub fn places_into(&self, pose: &Pose, out: &mut Vec<Affine3A>) {
-        out.clear();
-        out.resize(self.bones(), Affine3A::IDENTITY);
+        let mut out = vec![Affine3A::IDENTITY; self.bones()];
         for &bone in &self.order {
             let own = Affine3A::from_rotation_translation(pose.turns[bone], self.places[bone]);
             out[bone] = match self.parents[bone] {
@@ -349,6 +341,7 @@ impl Skeleton {
                 None => Affine3A::from_translation(pose.shift) * own,
             };
         }
+        out
     }
 }
 

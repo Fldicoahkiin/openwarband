@@ -62,7 +62,7 @@ struct Shown {
     /// In the step before, and now.
     places: [Affine3A; 2],
     /// His bones in the pose before, and in the last one.
-    bones: [Vec<Affine3A>; 2],
+    poses: [Arc<Vec<Affine3A>>; 2],
     /// The step of the last pose, and how many steps he takes from the one before to it.
     posed: u64,
     takes: u64,
@@ -71,24 +71,33 @@ struct Shown {
 impl Shown {
     /// The same one in a new pose, which he gets to in the steps from this one on.
     fn pose(&mut self, bones: Vec<Affine3A>, step: u64, takes: u64) {
-        self.bones.swap(0, 1);
-        self.bones[1] = bones;
+        self.poses.swap(0, 1);
+        self.poses[1] = Arc::new(bones);
         (self.posed, self.takes) = (step, takes);
     }
 
-    /// The list with his bones in the pose before the last one, for the next one.
-    fn take_old(&mut self) -> Vec<Affine3A> {
-        std::mem::take(&mut self.bones[0])
+    /// Where he is `part` of the way from the step before to this one.
+    fn stand(&self, step: u64, part: f32) -> Between<'_> {
+        let [before, now] = &self.places;
+        let share = ((step - self.posed) as f32 + part) / self.takes as f32;
+        Between { place: between(before, now, part), poses: &self.poses, share }
     }
+}
 
-    /// Where he is `part` of the way from the step before to this one. `bones` takes each of his bones as seen from
-    /// there.
-    fn stand(&self, step: u64, part: f32, bones: &mut Vec<Affine3A>) -> Affine3A {
-        let ([before, now], [from, to]) = (&self.places, &self.bones);
-        let posed = ((step - self.posed) as f32 + part) / self.takes as f32;
-        bones.clear();
-        bones.extend(from.iter().zip(to).map(|(a, b)| between(a, b, posed)));
-        between(before, now, part)
+/// Somebody on his way from one pose to the next.
+#[derive(Clone, Copy, Debug)]
+pub struct Between<'w> {
+    pub place: Affine3A,
+    /// His bones in both, as seen from `place`. A pose stays the same list for as long as he has it.
+    pub poses: &'w [Arc<Vec<Affine3A>>; 2],
+    /// How far he has come from the one to the other.
+    pub share: f32,
+}
+
+impl From<Between<'_>> for Stand {
+    fn from(Between { place, poses: [from, to], share }: Between) -> Self {
+        let bones = from.iter().zip(&**to).map(|(a, b)| between(a, b, share)).collect();
+        Self { place, bones }
     }
 }
 
@@ -103,12 +112,11 @@ pub struct Crowd<'w> {
 }
 
 impl Crowd<'_> {
-    /// Where somebody is, `part` of the way from the step before to this one. `bones` takes each of his bones as seen
-    /// from there. Nothing if he is not to be seen.
-    pub fn stand(&self, agent: AgentId, part: f64, bones: &mut Vec<Affine3A>) -> Option<Affine3A> {
+    /// Where somebody is, `part` of the way from the step before to this one. Nothing if he is not to be seen.
+    pub fn stand(&self, agent: AgentId, part: f64) -> Option<Between<'_>> {
         let own = self.shown.get(agent)?.1.as_ref()?;
         let is_seen = self.mission.agents.is_seen(agent, self.mission.time);
-        is_seen.then(|| own.stand(self.steps, part as f32, bones))
+        is_seen.then(|| own.stand(self.steps, part as f32))
     }
 
     /// The level of detail that somebody is always drawn at, or 0, and a bit for each of his meshes, by `bmm_`, that is
@@ -510,8 +518,7 @@ impl Battle {
             let look = Vec2::new(doing.twist, agents.bodies[id].look.y);
             let actions = &mission.rules.actions;
             figure.skeleton.pose(actions, &figure.clips, &doing.channels, look, pose);
-            let mut bones = shown.as_mut().map(|own| own.take_old()).unwrap_or_default();
-            figure.skeleton.places_into(pose, &mut bones);
+            let mut bones = figure.skeleton.places(pose);
             mission.turn_bones(&figure.skeleton, id, &mut bones);
             let far = eye.map_or(0.0, |eye| eye.distance(at));
             let takes = 1 + ((far / POSE_LASTS.0) as u64).min(POSE_LASTS.1 - 1);
@@ -520,8 +527,9 @@ impl Battle {
                 // Not all who have come in the same step take their poses in the same ones.
                 None => {
                     let posed = steps - (id as u64 % takes).min(steps);
-                    let bones = [bones.clone(), bones];
-                    *shown = Some(Shown { places: [place; 2], bones, posed, takes });
+                    let bones = Arc::new(bones);
+                    let poses = [bones.clone(), bones];
+                    *shown = Some(Shown { places: [place; 2], poses, posed, takes });
                 }
             }
         });
@@ -666,9 +674,7 @@ impl World {
 
     /// Where somebody of the mission is, `part` of the way from the step before to this one.
     pub fn stand(&self, agent: AgentId, part: f64) -> Option<Stand> {
-        let mut bones = vec![];
-        let place = self.crowd()?.stand(agent, part, &mut bones)?;
-        Some(Stand { place, bones })
+        self.crowd()?.stand(agent, part).map(Stand::from)
     }
 
     /// Says where the last picture was seen from, so that whoever is far away is shown with less work.
@@ -887,16 +893,15 @@ mod tests {
     fn whoever_is_far_away_goes_evenly_from_pose_to_pose() {
         let bones = |step: u64| vec![Affine3A::from_translation(Vec3::X * step as f32)];
         let places = [Affine3A::IDENTITY; 2];
-        let mut own = Shown { places, bones: [bones(6), bones(10)], posed: 10, takes: 4 };
+        let poses = [6, 10].map(|step| Arc::new(bones(step)));
+        let mut own = Shown { places, poses, posed: 10, takes: 4 };
         let mut was = 6.0;
         for step in 10..30 {
             if step - own.posed == 4 {
                 own.pose(bones(step), step, 4);
             }
             for part in [0.25, 0.5, 0.75, 1.0] {
-                let mut bones = vec![];
-                own.stand(step, part, &mut bones);
-                let now = bones[0].translation.x;
+                let now = Stand::from(own.stand(step, part)).bones[0].translation.x;
                 assert!((now - was - 0.25).abs() < 1e-4, "{was} {now}");
                 was = now;
             }

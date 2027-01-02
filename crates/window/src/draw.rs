@@ -837,8 +837,9 @@ impl<'a> Drawer<'a> {
             let (crowd, is_own) = (world.crowd(), self.still.is_none());
             stage.stand(|agent, places, own| {
                 let Some(crowd) = crowd else { return false };
-                let Some(place) = crowd.stand(agent, part, &mut own.bones) else { return false };
-                own.place = place;
+                let Some(stands) = crowd.stand(agent, part) else { return false };
+                (own.place, own.share) = (stands.place, stands.share);
+                own.poses.clone_from(stands.poses);
                 let things = places.iter().enumerate();
                 let away = things.filter(|(_, place)| !crowd.shows(agent, **place));
                 own.put_away.clear();

@@ -2,7 +2,9 @@
 
 use crate::{
     air::{Air, Waves},
-    army, day,
+    army,
+    crowd::Gathered,
+    day,
     flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
     place::{self, Levels, Placed, Static, WAVES},
@@ -14,20 +16,19 @@ use crate::{
     visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
-use glam::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Mat3A, Quat, Vec2, Vec3, Vec3A};
 use openwarband_assets::{
     Clip, FaceCode, Library, Located, Outfit, Part, PieceKind, Side, Skeleton, When,
 };
 use openwarband_remaster::Packs;
 use openwarband_render::{
     self as render, Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId,
-    MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource,
-    TextureUse,
+    MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, TargetId,
+    TextureSource, TextureUse,
 };
 use openwarband_table::Parameters;
 use rayon::prelude::*;
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
     sync::Arc,
     time::{Duration, Instant},
@@ -134,16 +135,16 @@ fn motion(
 
 /// What a part of a person hangs from.
 #[derive(Clone, Copy)]
-enum Anchor {
+pub(crate) enum Anchor {
     Skeleton,
     /// A place as seen from one of its bones.
     Bone(usize, Affine3A),
 }
 
 /// Something that a person wears or holds.
-struct Piece {
+pub(crate) struct Piece {
     /// Levels of detail by number, with parts that are complete but for the transforms.
-    levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
+    pub levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
     /// The place of its item in [`Person::items`].
     item: Option<usize>,
     /// It sits on his head, or is his head.
@@ -156,7 +157,9 @@ struct Piece {
     /// By [`number_of`].
     number: Option<u8>,
     /// The level of detail that it is always drawn at, or 0.
-    level: u8,
+    pub level: u8,
+    /// The graphics card puts it where it belongs, as long as that puts people together.
+    pub on_card: bool,
 }
 
 /// The number that scripts have for a piece of somebody, by `bmm_`. `place` is that of its item among his things.
@@ -179,11 +182,15 @@ pub fn number_of(kind: PieceKind, place: Option<usize>) -> Option<u8> {
     })
 }
 
-/// Where somebody is whom others move, as large as he is, and his bones as seen from there.
+/// Where somebody is whom others move, as large as he is, and how he stands there.
 #[derive(Clone, Debug, Default)]
 pub struct Stand {
     pub place: Affine3A,
-    pub bones: Vec<Affine3A>,
+    /// The poses between which he is, each with his bones as seen from `place`. A pose that stays for another picture
+    /// is the same list and not one like it.
+    pub poses: [Arc<Vec<Affine3A>>; 2],
+    /// How far he has come from the one to the other.
+    pub share: f32,
     /// Items that he does not hold now, by their places in [`Person::items`].
     pub put_away: Vec<usize>,
     /// How many are left of each of them, for what is shot or thrown.
@@ -196,14 +203,44 @@ pub struct Stand {
     pub level: u8,
 }
 
+impl Stand {
+    /// Each of his bones as seen from his place.
+    fn bones(&self) -> Vec<Affine3A> {
+        let [from, to] = &self.poses;
+        from.iter().zip(&**to).map(|(from, to)| between(from, to, self.share)).collect()
+    }
+
+    /// Whether the same things on him are to be seen as in another stand.
+    fn shows_as(&self, other: &Self) -> bool {
+        self.put_away == other.put_away
+            && self.left == other.left
+            && (self.headless, self.hidden) == (other.headless, other.hidden)
+    }
+}
+
+/// Between two affine transforms that are close to each other.
+fn between(from: &Affine3A, to: &Affine3A, share: f32) -> Affine3A {
+    let mix = |a: Vec3A, b: Vec3A| a.lerp(b, share);
+    let (a, b) = (&from.matrix3, &to.matrix3);
+    let axes = [(a.x_axis, b.x_axis), (a.y_axis, b.y_axis), (a.z_axis, b.z_axis)];
+    let [x, y, z] = axes.map(|(a, b)| mix(a, b));
+    let matrix3 = Mat3A::from_cols(x, y, z);
+    Affine3A { matrix3, translation: mix(from.translation, to.translation) }
+}
+
 /// The place of a person, and his bones as seen from there.
-type Posed<'p> = (Affine3A, Cow<'p, [Affine3A]>);
+type Posed = (Affine3A, Vec<Affine3A>);
 
 /// Where somebody else has put a person in the last picture and the one before. He is not seen without a place.
 #[derive(Default)]
-struct Given {
-    now: Option<Stand>,
-    before: Option<Stand>,
+pub(crate) struct Given {
+    pub now: Option<Stand>,
+    pub before: Option<Stand>,
+    /// Names of the poses of `now`, and how many there have been.
+    pub names: [u64; 2],
+    named: u64,
+    /// A bit for each of his pieces that is not to be seen now, as long as it is known.
+    pub hidden: Option<u64>,
 }
 
 impl Given {
@@ -211,17 +248,36 @@ impl Given {
     /// `stand` changes the one from before the last picture into the next one, unless there is none.
     fn take(&mut self, stand: impl FnOnce(&mut Stand) -> bool, bones: usize) {
         let mut next = self.before.take().unwrap_or_default();
-        let fits = stand(&mut next) && next.bones.len() == bones;
+        let fits = stand(&mut next) && next.poses.iter().all(|pose| pose.len() == bones);
         self.before = std::mem::replace(&mut self.now, fits.then_some(next));
+        let Some(now) = &self.now else { return };
+        if self.before.as_ref().is_none_or(|before| !now.shows_as(before)) {
+            self.hidden = None;
+        }
+        // As long as `before` holds its poses, no other ones can be at the same place in the memory.
+        let old = self.before.as_ref().map(|before| before.poses.each_ref().map(Arc::as_ptr));
+        let old = old.map(|poses| [(poses[0], self.names[0]), (poses[1], self.names[1])]);
+        let mut name = |pose| {
+            let known = old.iter().flatten().find(|(own, _)| *own == pose);
+            known.map(|(_, name)| *name).unwrap_or_else(|| {
+                self.named += 1;
+                self.named
+            })
+        };
+        let [from, to] = now.poses.each_ref().map(Arc::as_ptr);
+        let first = name(from);
+        self.names = [first, if to == from { first } else { name(to) }];
     }
 }
 
 /// A person with everything on.
-struct Dressed<'a> {
-    figure: Figure<'a>,
-    pieces: Vec<Piece>,
+pub(crate) struct Dressed<'a> {
+    pub figure: Figure<'a>,
+    pub pieces: Vec<Piece>,
     /// Who is moved by somebody else, and not by the action of the scene.
-    given: Option<Given>,
+    pub given: Option<Given>,
+    /// Who he is among those whom the graphics card puts together.
+    pub member: Option<MemberId>,
     /// See [`Person::puts_away`].
     puts_away: bool,
     /// The number that somebody else has given him, and those of his items.
@@ -230,10 +286,16 @@ struct Dressed<'a> {
 }
 
 impl Dressed<'_> {
-    /// How many joints he has in a picture. One who is not to be seen has none.
-    fn joints(&self) -> u32 {
+    /// Whether the processor puts him where he belongs, or at least something on him. `on_card` is set while the
+    /// graphics card does so for all whom it can.
+    fn is_by_hand(&self, on_card: bool) -> bool {
         let is_away = self.given.as_ref().is_some_and(|given| given.now.is_none());
-        if is_away { 0 } else { self.figure.skeleton.bones.len() as u32 }
+        !is_away && self.pieces.iter().any(|piece| !(on_card && piece.on_card))
+    }
+
+    /// How many joints he has in a picture.
+    fn joints(&self, on_card: bool) -> u32 {
+        if self.is_by_hand(on_card) { self.figure.skeleton.bones.len() as u32 } else { 0 }
     }
 
     /// Gives one of his items this material. `item` is its place in [`Person::items`].
@@ -261,7 +323,7 @@ impl Dressed<'_> {
 
     /// Whether something that he has is not to be seen now, such as a sword that he does not hold, or the one at
     /// his belt while he holds it. Whoever only stands there holds everything.
-    fn hides(&self, piece: &Piece) -> bool {
+    pub fn hides(&self, piece: &Piece) -> bool {
         let now = self.given.as_ref().and_then(|given| given.now.as_ref());
         let held = |item: usize| match now {
             Some(now) => !now.put_away.contains(&item),
@@ -287,17 +349,25 @@ impl Dressed<'_> {
             || piece.group.is_some() && !held(item) && self.pieces.iter().any(is_behind)
     }
 
-    /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
-    fn stands(&self, time: f32, before: Option<f32>) -> Option<(Posed<'_>, Option<Posed<'_>>)> {
-        fn given(stand: &Stand) -> Posed<'_> {
-            (stand.place, Cow::Borrowed(&stand.bones))
+    /// Notes which of his pieces are not to be seen, unless that is known.
+    fn note_hidden(&mut self) {
+        if self.member.is_none() || self.given.as_ref().is_none_or(|own| own.hidden.is_some()) {
+            return;
         }
+        let hidden = (0..).zip(&self.pieces).filter(|(_, piece)| self.hides(piece));
+        let hidden = hidden.fold(0, |all, (bit, _): (u32, _)| all | 1 << bit);
+        self.given.iter_mut().for_each(|given| given.hidden = Some(hidden));
+    }
+
+    /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
+    fn stands(&self, time: f32, before: Option<f32>) -> Option<(Posed, Option<Posed>)> {
+        let given = |stand: &Stand| (stand.place, stand.bones());
         match &self.given {
             None => {
-                let at = |time: f32| (self.figure.transform, Cow::Owned(self.figure.pose(time)));
+                let at = |time: f32| (self.figure.transform, self.figure.pose(time));
                 Some((at(time), before.map(at)))
             }
-            Some(Given { now, before: was }) => {
+            Some(Given { now, before: was, .. }) => {
                 let now = now.as_ref()?;
                 let was = before.map(|_| given(was.as_ref().unwrap_or(now)));
                 Some((given(now), was))
@@ -355,6 +425,8 @@ pub struct Moment {
     /// Where the same draws and joints were in the frame before, if there was one.
     pub transforms_before: Vec<Affine>,
     pub joints_before: Vec<Affine>,
+    /// Those whom the graphics card puts together.
+    pub(crate) crowd: Gathered,
 }
 
 /// The eye, and what decides on how large things look to it.
@@ -362,9 +434,9 @@ pub struct Moment {
 pub struct Eye {
     position: Vec3,
     /// Size on the image, in halves of its height, of something a metre large and a metre away.
-    scale: f32,
+    pub(crate) scale: f32,
     /// How much smaller than usual things look before coarser levels take over.
-    detail: f32,
+    pub(crate) detail: f32,
 }
 
 impl Eye {
@@ -375,9 +447,9 @@ impl Eye {
 
 /// Radius on the image, in halves of its height, below which the level of each number may be used.
 /// Those of the game are made for afar: level 3 of a round shield is a square.
-const COARSER: [f32; 5] = [f32::INFINITY, 0.12, 0.05, 0.022, 0.011];
+pub(crate) const COARSER: [f32; 5] = [f32::INFINITY, 0.12, 0.05, 0.022, 0.011];
 /// Things that look smaller than this are not drawn.
-const TINY: f32 = 0.0015;
+pub(crate) const TINY: f32 = 0.0015;
 
 fn plain(mesh: MeshId, material: MaterialId) -> Draw {
     Draw {
@@ -573,10 +645,28 @@ impl<'a> Content<'a> {
             let (item, head) = (piece.item, piece.head);
             let (when, group) = (piece.when, piece.group);
             let (unpainted, level) = (vec![], change.map_or(0, |change| change.level));
-            pieces.push(Piece { levels, item, head, unpainted, when, group, number, level });
+            pieces.push(Piece {
+                levels,
+                item,
+                head,
+                unpainted,
+                when,
+                group,
+                number,
+                level,
+                on_card: false,
+            });
         }
         let puts_away = person.puts_away;
-        Ok(Dressed { figure, pieces, given: None, puts_away, number: 0, places: vec![] })
+        Ok(Dressed {
+            figure,
+            pieces,
+            given: None,
+            member: None,
+            puts_away,
+            number: 0,
+            places: vec![],
+        })
     }
 
     /// What a pack has in place of something that somebody wears or holds.
@@ -607,7 +697,8 @@ impl<'a> Content<'a> {
         let levels = levels.map(|(n, parts)| (n, parts.into_iter().map(draw).collect())).collect();
         let (item, head) = (piece.item, piece.head);
         let (when, group) = (piece.when, piece.group);
-        Ok(Some(Piece { levels, item, head, unpainted, when, group, number: None, level: 0 }))
+        let (number, level, on_card) = (None, 0, false);
+        Ok(Some(Piece { levels, item, head, unpainted, when, group, number, level, on_card }))
     }
 
     /// The meshes that an item has besides its own, where its own mesh is seen and not its sheath, each with its
@@ -707,21 +798,28 @@ impl<'a> Content<'a> {
     /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
     /// left out, and everything has its finest level.
     pub fn moment(&self, time: f32, before: Option<f32>, view: Option<(Eye, &[Sphere])>) -> Moment {
-        self.moment_in(Moment::default(), time, before, view)
+        self.moment_in(Moment::default(), (time, before), view, false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn people_on_card(&self) -> usize {
+        self.people.iter().filter(|person| person.member.is_some()).count()
     }
 
     /// The same in the lists of another moment that nobody needs any more. Those of a crowd are large, and the system
-    /// takes its time to give out so much memory for each picture.
-    pub fn moment_in(
+    /// takes its time to give out so much memory for each picture. With `on_card`, those whom the graphics card puts
+    /// together are not among the draws.
+    fn moment_in(
         &self,
         mut moment: Moment,
-        time: f32,
-        before: Option<f32>,
+        (time, before): (f32, Option<f32>),
         view: Option<(Eye, &[Sphere])>,
+        on_card: bool,
     ) -> Moment {
         moment.draws.clear();
         moment.only_light.clear();
         moment.transforms_before.clear();
+        moment.crowd.gather(if on_card { &self.people } else { &[] });
         let waves = self.place.as_ref().map_or(&[][..], |place| &place.waves);
         let wave = (time.max(0.0) * WAVES_A_SECOND) as usize % waves.len().max(1);
         let wave = waves.get(wave).copied().unwrap_or(MaterialId(0));
@@ -781,7 +879,7 @@ impl<'a> Content<'a> {
             moment.only_light.push(light);
             moment.transforms_before.extend(was);
         }
-        self.gather(&mut moment, time, before, view);
+        self.gather(&mut moment, (time, before), view, on_card);
         for (kind, place) in &self.flying {
             for &(mesh, material) in self.missiles.get(*kind).into_iter().flatten() {
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
@@ -792,17 +890,17 @@ impl<'a> Content<'a> {
         moment
     }
 
-    /// Adds the people. Each core takes some of them at a time.
+    /// Adds the people whom the processor puts where they belong. Each core takes some of them at a time.
     fn gather(
         &self,
         moment: &mut Moment,
-        time: f32,
-        before: Option<f32>,
+        (time, before): (f32, Option<f32>),
         view: Option<(Eye, &[Sphere])>,
+        on_card: bool,
     ) {
-        let counts: Vec<usize> = (self.people.chunks(SQUAD))
-            .map(|squad| squad.iter().map(Dressed::joints).sum::<u32>() as usize)
-            .collect();
+        let joints = |squad: &[Dressed]| squad.iter().map(|own| own.joints(on_card)).sum::<u32>();
+        let counts: Vec<usize> =
+            self.people.chunks(SQUAD).map(|squad| joints(squad) as usize).collect();
         let all = counts.iter().sum();
         // What is there from the picture before is written over.
         moment.joints.resize(all, Affine::IDENTITY);
@@ -815,7 +913,8 @@ impl<'a> Content<'a> {
             Some(first)
         });
         let squads: Vec<_> = self.people.chunks(SQUAD).zip(first).zip(joints.zip(past)).collect();
-        let find = |((squad, first), joints)| crowd(squad, first, joints, time, before, view);
+        let find =
+            |((squad, first), joints)| crowd((squad, on_card), first, joints, (time, before), view);
         let found: Vec<(Vec<Draw>, Vec<Affine>)> = squads.into_par_iter().map(find).collect();
         let lengths = || found.iter().map(|(draws, _)| draws.len());
         let (begun, all) = (moment.draws.len(), lengths().sum::<usize>());
@@ -954,13 +1053,12 @@ fn shares<T>(
 }
 
 /// What there is to draw of some people, and where each of these draws was in the picture before if there was one.
-/// `first` is where their joints begin among those of all, and `joints` takes them, now and in the picture before.
+/// With `on_card`, the graphics card puts some of them together, and what they have on is left out. `first` is where their joints begin among those of all, and `joints` takes them, now and in the picture before.
 fn crowd(
-    people: &[Dressed],
+    (people, on_card): (&[Dressed], bool),
     mut first: u32,
     (mut joints, mut past): (&mut [Affine], &mut [Affine]),
-    time: f32,
-    before: Option<f32>,
+    (time, before): (f32, Option<f32>),
     view: Option<(Eye, &[Sphere])>,
 ) -> (Vec<Draw>, Vec<Affine>) {
     // What the graphics card gets leads from the pose at rest to this one, in the space of the model.
@@ -970,10 +1068,11 @@ fn crowd(
         own.iter_mut().zip(moves).for_each(|(to, own)| *to = own);
     };
     let (mut draws, mut transforms) = (vec![], vec![]);
-    for person in people {
+    for person in people.iter().filter(|person| person.is_by_hand(on_card)) {
         let Some((now, earlier)) = person.stands(time, before) else { continue };
         let forced = person.given.as_ref().and_then(|given| Some(given.now.as_ref()?.level));
-        for piece in person.pieces.iter().filter(|piece| !person.hides(piece)) {
+        let by_hand = person.pieces.iter().filter(|piece| !(on_card && piece.on_card));
+        for piece in by_hand.filter(|piece| !person.hides(piece)) {
             let sphere = |&(anchor, draw): &(Anchor, Draw)| (Dressed::at(anchor, &now), draw.mesh);
             let forced = if piece.level > 0 { piece.level } else { forced.unwrap_or(0) };
             let Some(parts) = level(&piece.levels, view, forced, sphere) else { continue };
@@ -1047,6 +1146,8 @@ pub struct Stage<'a> {
     /// one that has been there for longest comes first.
     users: HashMap<MeshId, u32>,
     idle: VecDeque<MeshId>,
+    /// Those who have gone, until the renderer knows it.
+    gone: Vec<MemberId>,
 }
 
 /// Something that is seen as soon as everything that it is made of is there.
@@ -1140,6 +1241,7 @@ impl<'a> Stage<'a> {
             waiting: vec![],
             users: HashMap::new(),
             idle: VecDeque::new(),
+            gone: vec![],
         })
     }
 
@@ -1211,6 +1313,7 @@ impl<'a> Stage<'a> {
     }
 
     fn give_back(&mut self, person: &Dressed) {
+        self.gone.extend(person.member);
         for (mesh, _) in person.parts() {
             if let Entry::Occupied(mut count) = self.users.entry(mesh) {
                 *count.get_mut() -= 1;
@@ -1275,6 +1378,8 @@ impl<'a> Stage<'a> {
     /// Gets what those who wait are made of, and lets those be seen who have everything. `until` is when the
     /// calling thread has to be back. Without it, all of them are waited for. True once nobody waits.
     pub fn supply(&mut self, renderer: &mut Renderer, until: Option<Instant>) -> Result<bool> {
+        // Before their meshes go.
+        self.gone.drain(..).for_each(|member| renderer.remove_member(member));
         let catalog = &mut self.content.catalog;
         self.loaded.catch_up(renderer, catalog, until)?;
         while self.idle.len() > MOST_IDLE {
@@ -1291,7 +1396,8 @@ impl<'a> Stage<'a> {
                 continue;
             }
             match own {
-                Waiting::Person(person) => {
+                Waiting::Person(mut person) => {
+                    crate::crowd::join(renderer, &mut person, &self.loaded)?;
                     let is_he =
                         |own: &&mut Dressed| own.given.is_some() && own.number == person.number;
                     if let Some(place) = self.content.people.iter_mut().find(is_he) {
@@ -1323,6 +1429,7 @@ impl<'a> Stage<'a> {
             if let Some(given) = given {
                 given.take(|own| stand(*number, places, own), figure.skeleton.bones.len());
             }
+            person.note_hidden();
         });
     }
 
@@ -1409,7 +1516,9 @@ impl<'a> Stage<'a> {
 
     /// Frees everything that the scene has on the renderer.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
-        let Self { mut visuals, loaded, sky_map, .. } = self;
+        let Self { mut visuals, content, loaded, sky_map, gone, .. } = self;
+        let members = content.people.iter().filter_map(|person| person.member);
+        members.chain(gone).for_each(|member| renderer.remove_member(member));
         visuals.remove(renderer)?;
         loaded.destroy(renderer)?;
         if let Some(map) = sky_map {
@@ -1433,7 +1542,9 @@ impl<'a> Stage<'a> {
         before: Option<f32>,
     ) -> Moment {
         let view = Some((Eye::new(camera, self.scene.detail), &self.loaded.spheres[..]));
-        let mut moment = self.content.moment_in(old, time, before, view);
+        // Lamps only know the shadows of what the processor has put where it is.
+        let on_card = !self.visuals.has_lamp_shadows();
+        let mut moment = self.content.moment_in(old, (time, before), view, on_card);
         let (meshes, materials) = (&self.loaded.meshes, &self.loaded.materials);
         moment.draws.par_iter_mut().with_min_len(4096).for_each(|draw| {
             draw.mesh = meshes[draw.mesh.0 as usize];
@@ -1486,6 +1597,7 @@ impl<'a> Stage<'a> {
             gloss: scene.gloss,
             joints: &moment.joints,
             draws: &moment.draws,
+            crowd: moment.crowd.frame(&Eye::new(&camera, scene.detail)),
             only_light: &moment.only_light,
             order: scene.order(),
             previous: before.map(|_| previous),
@@ -1543,7 +1655,8 @@ mod tests {
     /// Somebody with so many bones, or nobody.
     fn stand(bones: Option<usize>) -> impl FnOnce(&mut Stand) -> bool {
         move |own| {
-            own.bones = vec![Affine3A::IDENTITY; bones.unwrap_or_default()];
+            own.poses =
+                [(); 2].map(|()| Arc::new(vec![Affine3A::IDENTITY; bones.unwrap_or_default()]));
             bones.is_some()
         }
     }
@@ -1572,6 +1685,28 @@ mod tests {
             [number_of(PieceKind::Held, Some(5)), number_of(PieceKind::Held, None)],
             [None; 2]
         );
+    }
+
+    #[test]
+    fn a_pose_keeps_its_name_for_as_long_as_it_stays() {
+        let poses = [(); 4].map(|()| Arc::new(vec![Affine3A::IDENTITY]));
+        let mut given = Given::default();
+        let mut take = |from: usize, to: usize, is_seen: bool| {
+            let between = |own: &mut Stand| {
+                own.poses = [from, to].map(|pose| poses[pose].clone());
+                is_seen
+            };
+            given.take(between, 1);
+            given.names
+        };
+        assert_eq!(take(0, 0, true), [1, 1]);
+        assert_eq!(take(0, 1, true), [1, 2]);
+        assert_eq!(take(0, 1, true), [1, 2]);
+        assert_eq!(take(1, 2, true), [2, 3]);
+        assert_eq!(take(3, 2, true), [4, 3]);
+        // While he is away nobody holds his poses, and another one may take their place in the memory.
+        take(3, 2, false);
+        assert_eq!(take(3, 2, true), [5, 6]);
     }
 
     #[test]

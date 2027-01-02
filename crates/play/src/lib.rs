@@ -32,7 +32,7 @@ mod windows;
 mod wishes;
 mod world;
 
-pub use battle::{Battle, Crowd, Flying, Moved, Soldier, Stand};
+pub use battle::{Battle, Between, Crowd, Flying, Moved, Soldier, Stand};
 pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
 pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};
