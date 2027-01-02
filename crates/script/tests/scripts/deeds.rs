@@ -355,6 +355,7 @@ fn keys_and_what_is_held_off_are_told_and_a_trigger_decides_what_goes_through() 
             damage: if blocked { 0.0 } else { 15.0 },
             at: Vec3::Z,
             from: Vec3::Y,
+            along: Vec3::NEG_Y,
             bone: 8,
             beyond: 15.0,
             met: Defence::Parrying,

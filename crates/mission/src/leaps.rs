@@ -193,17 +193,19 @@ impl Mission {
             let frame = self.agents.frame(by);
             let below = ground.touches(frame.at + Vec3::Z * 0.5, frame.at - Vec3::Z * 0.5);
             let steep = below.map_or(1.0, |floor| floor.normal.z);
+            let hidden = std::cell::OnceCell::new();
+            let is_hidden = || {
+                let [from, to] = melee::BEFORE_KICK.map(|place| frame.at + frame.axes * place);
+                *hidden.get_or_init(|| ground.touches(from, to).is_some())
+            };
             let meets = |to: &AgentId| {
                 let at = self.seen(by, *to).at;
                 let feet = frame.axes.transpose() * (at - frame.at);
                 let range = self.fighting.kick_range;
-                // Whether anything is between both is only looked for if it can matter.
-                let chest = Vec3::Z * 1.2;
                 *to != by
                     && self.relation(by, *to) < 0
                     && melee::kick_meets(feet, steep, false, range)
-                    && (melee::kick_meets(feet, steep, true, range)
-                        || ground.touches(frame.at + chest, at + chest).is_none())
+                    && (!is_hidden() || melee::kick_meets(feet, steep, true, range))
             };
             let Some(to) = squares.near(frame.at).filter(meets).min() else { continue };
             self.agents.doing[by].has_kicked = true;
@@ -224,6 +226,7 @@ impl Mission {
                 damage,
                 at: self.seen(by, to).at + Vec3::Z,
                 from: self.from(by, to),
+                along: -self.from(by, to),
                 bone: CHEST,
                 blocked: false,
                 beyond: damage,

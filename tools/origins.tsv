@@ -1,4 +1,4 @@
-223 may be open
+221 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -89,8 +89,8 @@ mission/leaps.rs	HARD	open walking#falls	7.0
 mission/leaps.rs	MEETS	said melee#kick	0.5 0.7
 mission/leaps.rs	NEAR	own search	
 mission/leaps.rs	falls	open walking#falls	0.4 0.3
-mission/leaps.rs	find_kicks	open melee#kick	1.2
 mission/melee.rs	BATTERED	program melee#shield	5
+mission/melee.rs	BEFORE_KICK	said melee#kick	0.0 0.0 0.5 0.5
 mission/melee.rs	CRACKED	program melee#shield	1
 mission/melee.rs	KICKS	program melee#kick	0.1 0.6
 mission/melee.rs	MISSILE	program melee#shield	0.01
@@ -192,10 +192,11 @@ mission/paths.rs	WIDE	own search
 mission/paths.rs	beside	open targets#path	0.75
 mission/paths.rs	way	open targets#path	0.45
 mission/paths.rs	whole	own search	
+mission/react.rs	ASIDE	said damage#knockdown	0.5
 mission/react.rs	BACK	own list	
+mission/react.rs	FALLS_RIGHT	said animations#fall	0.3
 mission/react.rs	FRONT	own list	
 mission/react.rs	OFF_BALANCE	said walking#balance	0.6 2.4
-mission/react.rs	RIGHT_ARM	open animations#fall	15 19
 mission/react.rs	ROLLS	said horses#death	3.5
 mission/react.rs	fall	said animations#fall	3.0 0.3 5
 mission/react.rs	place_of	open damage#knockdown	9 7
@@ -1107,7 +1108,7 @@ script/wishes.rs	LONGEST_FILE	own limit
 script/wishes.rs	PICTURES	file header_operations_addon.py of WSE2	4
 script/wishes.rs	SECTIONS	file header_operations_addon.py of WSE2	4
 script/world.rs	HOUR	file header_operations_addon.py of WSE2	100_000.0
-script/world.rs	add_to_skills	file header_skills.py	23 33 34 35
+script/world.rs	add_to_skills	file header_skills.py	23 26 33 34 35
 script/world.rs	party_skill	program experience#party	5 8
 stage/air.rs	DIES	own picture	
 stage/air.rs	FLUTTER	open missing	0.15

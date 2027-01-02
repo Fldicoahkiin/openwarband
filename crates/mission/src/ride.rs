@@ -332,6 +332,7 @@ impl Mission {
             let raw = (rules.laws.charge.run)(self, horse, to);
             let damage = self.hurts(to, 8, (raw, Hurts::Blunt), None);
             let theirs = self.agents.bodies[to].at;
+            let from = (at - theirs).with_z(0.0).normalize_or(Vec3::Y);
             self.blows.push(Blow {
                 by: rider,
                 to,
@@ -343,7 +344,8 @@ impl Mission {
                 raw,
                 damage,
                 at: theirs + Vec3::Z,
-                from: (at - theirs).with_z(0.0).normalize_or(Vec3::Y),
+                from,
+                along: -from,
                 bone: 8,
                 blocked: false,
                 beyond: damage,

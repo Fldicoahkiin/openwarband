@@ -183,6 +183,7 @@ end";
         damage: 12.0,
         at: Vec3::Z,
         from: Vec3::Y,
+        along: Vec3::NEG_Y,
         bone: 8,
         blocked: false,
         beyond: 0.0,

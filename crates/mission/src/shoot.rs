@@ -629,6 +629,7 @@ impl Mission {
             damage: 0.0,
             at,
             from: (-missile.flies).with_z(0.0).normalize_or(Vec3::Y),
+            along: missile.flies.normalize_or(Vec3::Y),
             bone,
             beyond: 0.0,
             met: if shield { Defence::Blocking } else { Defence::None },

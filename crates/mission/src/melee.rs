@@ -149,6 +149,8 @@ pub enum Stops {
     Raised,
     /// The strike of the other one.
     Strike,
+    /// It does too little to somebody, and bounces off.
+    Light,
 }
 
 impl Stops {
@@ -175,6 +177,8 @@ pub fn stuns(stops: Stops, way: Way, spear: bool, off_balance: f32) -> f32 {
         Stops::Held => 0.35 * off_balance + more,
         Stops::Raised => 0.5 * off_balance + more,
         Stops::Strike => 0.4 * off_balance,
+        // He only waits until that movement is over.
+        Stops::Light => 0.0,
     }
 }
 
@@ -366,6 +370,9 @@ pub const TRUNK_OF_HORSE: ([Vec3; 2], f32) =
 /// Where a kick goes, to the right and ahead of whoever kicks, in metres.
 const KICKS: Vec2 = Vec2::new(0.1, 0.6);
 
+/// What a wall is looked for along before a kick, seen from whoever kicks.
+pub const BEFORE_KICK: [Vec3; 2] = [Vec3::new(0.0, 0.0, 0.5), Vec3::new(KICKS.x, KICKS.y, 0.5)];
+
 /// Whether a kick meets somebody whose feet are here, seen from whoever kicks. `steep` is the upright part of the normal of
 /// the ground, `range` the square of the metres around its middle: `fKickRange`.
 pub fn kick_meets(feet: Vec3, steep: f32, is_hidden: bool, range: f32) -> bool {
@@ -539,6 +546,8 @@ mod tests {
         near(stuns(Stops::Held, Way::Thrust, false, off_balance(0.0)), 0.9);
         near(stuns(Stops::Raised, Way::Over, true, 1.0), 0.7);
         near(stuns(Stops::Strike, Way::Thrust, false, 1.0), 0.4);
+        // Whoever hardly hurts somebody loses no more time than the movement takes.
+        near(stuns(Stops::Light, Way::Thrust, false, off_balance(0.0)), 0.0);
         let by = |guard, way, raises| Stops::by(guard, way, raises);
         assert_eq!(by(Guard::Shield, Way::Left, Some(0.5)), Stops::Raised);
         assert_eq!(by(Guard::Shield, Way::Left, Some(0.95)), Stops::Held);

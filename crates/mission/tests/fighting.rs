@@ -14,7 +14,7 @@ use std::sync::Arc;
 const KEEPS: u32 = 0x0420_000a;
 const RELEASES: u32 = 0x8220_000a;
 const ONCE: u32 = 0x0200_000f;
-const LIST: [(&str, u32, f32); 41] = [
+const LIST: [(&str, u32, f32); 47] = [
     ("stand_single", 0, 1.0),
     ("ready_slashright_onehanded", KEEPS, 0.35),
     ("release_slashright_onehanded", RELEASES, 0.6),
@@ -35,9 +35,15 @@ const LIST: [(&str, u32, f32); 41] = [
     ("defend_shield", 0x0200_000e, 0.75),
     ("defend_shield_keep", 0x0400_000e, 2.0),
     ("defend_shield_parry_1", ONCE, 0.6),
+    ("ready_thrust_onehanded", KEEPS, 0.35),
+    ("release_thrust_onehanded", RELEASES, 0.6),
+    ("blocked_thrust_onehanded", ONCE, 0.6),
     ("strike2_chest_front", 0x0a00_0050, 0.55),
+    ("strike2_chest_right", 0x0a00_0050, 0.55),
+    ("strike2_chest_left", 0x0a00_0050, 0.55),
     ("strike2_chest_back", 0x0a00_0050, 0.55),
     ("strike3_chest_front", 0x0a00_0050, 0.8),
+    ("strike3_chest_right", 0x0a00_0050, 0.8),
     ("strike_chest_front", 0x0a00_0050, 0.6),
     ("strike_fall_back_rise", 0x0a00_0050, 1.7),
     ("strike_fall_back_rise_upper", 0x0a00_0050, 1.44),
@@ -195,7 +201,8 @@ fn a_strike_is_readied_released_and_hits_once() {
     assert_eq!((blow.bone, blow.blocked, effect), (8, false, Effect::default()));
     assert!((blow.at.z - 1.0).abs() < 0.01 && blow.from.distance(Vec3::NEG_Y) < 0.01);
     assert_eq!(mission.agents.lives[1].health, 50.0 - blow.damage);
-    assert_eq!(does(&mission, 1), "strike2_chest_front");
+    // It goes from his left to his right.
+    assert_eq!(does(&mission, 1), "strike2_chest_right");
     // The one that follows comes to its end, too.
     assert!(go(&mut mission, 1.0).is_empty());
     assert_eq!((does(&mission, 0), mission.agents.doing[0].attack), ("", Attack::None));
@@ -405,6 +412,116 @@ fn a_strike_bounces_off_friends_and_walls_and_goes_through_a_horse() {
     assert_eq!(strikes(1.0, &weak, &Level), (1, true));
 }
 
+#[test]
+fn whoever_hardly_hurts_somebody_waits_only_until_his_weapon_is_back() {
+    // From the moment that something stops it until he readies the next one.
+    let waits = |change: &dyn Fn(&mut Mission)| {
+        let mut mission = duel(1.0, &[SWORD], &[]);
+        change(&mut mission);
+        mission.agents.controls[0].attack = Some(Way::Right);
+        go(&mut mission, 0.5);
+        mission.agents.controls[0].attack = None;
+        while !does(&mission, 0).starts_with("blocked") {
+            go(&mut mission, STEP);
+        }
+        mission.agents.controls[0].attack = Some(Way::Right);
+        let steps = (0..).take_while(|_| {
+            go(&mut mission, STEP);
+            !does(&mission, 0).starts_with("ready")
+        });
+        steps.count() as f32 * STEP
+    };
+    // `blocked_slashright_onehanded` takes 0.3 seconds, and whoever meets a friend cannot strike for 0.35.
+    let light = waits(&|mission| mission.agents.factors[0].damage = 0.05);
+    let friend = waits(&|mission| mission.set_relation(0, 1, 1));
+    assert!((light - 0.3).abs() < 0.02, "{light}");
+    assert!((friend - 0.35).abs() < 0.02, "{friend}");
+}
+
+#[test]
+fn somebody_stumbles_to_the_side_to_which_a_weapon_goes() {
+    let stumbles = |way: Vec3, yaw: f32, bone: usize, damage: f32| {
+        let mut mission = duel(1.0, &[SWORD], &[]);
+        mission.agents.bodies[1].yaw = yaw;
+        mission.agents.controls[1].heading = Some(yaw);
+        let (mut blow, _) = strike(&mut mission, 0)[0];
+        let mut mission = duel(1.0, &[SWORD], &[]);
+        mission.agents.bodies[1].yaw = yaw;
+        (blow.along, blow.bone) = (way.normalize(), bone);
+        mission.strike(&blow, damage);
+        let of = |channel: usize| {
+            let running = mission.agents.doing[1].channels[channel].running(&mission.rules.actions);
+            running.map(|(action, _)| action.name.to_string())
+        };
+        if damage > 50.0 { of(0) } else { of(1) }.unwrap_or_default()
+    };
+    let (facing, turned) = (std::f32::consts::PI, 0.0);
+    // His right is at -X, because he looks along -Y. Within 60 degrees of it, and beyond.
+    assert_eq!(stumbles(Vec3::NEG_X, facing, 8, 5.0), "strike2_chest_right");
+    assert_eq!(stumbles(Vec3::new(-0.55, 0.835, 0.0), facing, 8, 5.0), "strike2_chest_right");
+    assert_eq!(stumbles(Vec3::new(-0.45, 0.893, 0.0), facing, 8, 5.0), "strike2_chest_front");
+    assert_eq!(stumbles(Vec3::X, facing, 8, 5.0), "strike2_chest_left");
+    assert_eq!(stumbles(Vec3::NEG_X, turned, 8, 5.0), "strike2_chest_back");
+    // He falls to his right within 73 degrees of it, wherever he is hit but in his head and his belly.
+    assert_eq!(stumbles(Vec3::new(-0.31, 0.95, 0.0), facing, 8, 90.0), "fall_right_front");
+    assert_eq!(stumbles(Vec3::new(-0.29, 0.957, 0.0), facing, 17, 90.0), "fall_chest_front");
+    assert_eq!(stumbles(Vec3::NEG_X, facing, 7, 90.0), "fall_abdomen_hold_front");
+}
+
+/// Level ground with something across Y 0.3 between these heights.
+struct Bar([f32; 2]);
+
+impl Ground for Bar {
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+        Level.walk(foot, radius, way)
+    }
+
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        let at = from.lerp(to, (0.3 - from.y) / (to.y - from.y));
+        let is_there = (from.y < 0.3) != (to.y < 0.3) && (self.0[0]..self.0[1]).contains(&at.z);
+        let bar = Touch { at, normal: Vec3::NEG_Y, thing: None };
+        is_there.then_some(bar).or_else(|| Level.touches(from, to))
+    }
+
+    fn terrain(&self, at: Vec2) -> Option<f32> {
+        Level.terrain(at)
+    }
+}
+
+#[test]
+fn only_what_is_half_a_metre_above_his_feet_is_in_the_way_of_a_kick() {
+    let kicks = |bar: [f32; 2]| {
+        let mut mission = duel(0.95, &[SWORD], &[SWORD]);
+        mission.agents.controls[0].kicks = true;
+        (0..36).any(|_| {
+            mission.step(&Bar(bar));
+            !mission.take_blows().is_empty()
+        })
+    };
+    assert_eq!([[0.0, 0.45], [0.0, 0.55], [0.55, 2.0]].map(kicks), [true, false, true]);
+}
+
+#[test]
+fn a_thrust_meets_a_wall_only_in_the_middle_of_its_way() {
+    // The shares of the thrust between which a wall stops it that is closer than the weapon is long.
+    let meets = |progress: f32| {
+        let mut mission = duel(3.0, &[SWORD], &[]);
+        // `itcf_thrust_onehanded`, with which it can thrust.
+        Arc::make_mut(&mut mission.rules).items[SWORD as usize].capabilities |= 1;
+        mission.agents.controls[0].attack = Some(Way::Thrust);
+        go(&mut mission, 0.5);
+        mission.agents.controls[0].attack = None;
+        while !(does(&mission, 0).starts_with("release")
+            && mission.agents.doing[0].channels[1].progress >= progress)
+        {
+            go(&mut mission, STEP);
+        }
+        mission.step(&Wall(0.5));
+        does(&mission, 0).starts_with("blocked")
+    };
+    assert_eq!([0.3, 0.4, 0.7, 0.8].map(meets), [false, true, true, false]);
+}
+
 /// What the sword does to somebody without armor if it was made ready for so many seconds.
 fn plain(seconds: f32) -> f32 {
     28.0 * (1.0 + (seconds - 0.35) / 2.0)
@@ -444,7 +561,7 @@ fn whoever_falls_does_so_as_the_list_says_and_is_counted() {
     assert_eq!(blows[0].1, Effect { falls: true, dies: true, down: false });
     assert_eq!(mission.agents.lives[1].status, Status::Dead);
     let legs = mission.agents.doing[1].channels[0].running(&mission.rules.actions).unwrap();
-    assert_eq!(legs.0.name, "fall_chest_front");
+    assert_eq!(legs.0.name, "fall_right_front");
     assert_eq!((mission.agents.lives[0].kills, mission.agents.lives[0].wounds), (1, 0));
     // He lies there, whatever he wanted to do.
     mission.agents.controls[1].go.y = 1.0;

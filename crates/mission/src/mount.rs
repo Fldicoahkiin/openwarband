@@ -257,6 +257,7 @@ impl Mission {
                 damage,
                 at,
                 from: self.from(by, to),
+                along: points,
                 bone,
                 blocked,
                 beyond,

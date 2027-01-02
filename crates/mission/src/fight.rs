@@ -606,6 +606,8 @@ pub struct Blow {
     /// The place, and the direction that it comes from, along the ground.
     pub at: Vec3,
     pub from: Vec3,
+    /// Where it goes: where the weapon goes, or what has flown at him. One metre long.
+    pub along: Vec3,
     pub bone: usize,
     /// What it does if nothing holds it off.
     pub beyond: f32,
