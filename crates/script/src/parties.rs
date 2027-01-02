@@ -2,7 +2,7 @@
 
 use crate::{
     answers::Decided,
-    campaign::{BANDIT, DISABLED, ICON, MOST_PARTIES, Party, Stack},
+    campaign::{BANDIT, DISABLED, ICON, MOST_PARTIES, MOST_STACKS, Party, Stack},
     chance::Needs,
     looks,
     machine::{Does, Given, Machine},
@@ -92,6 +92,8 @@ impl Machine {
         }
         self.state.change_party(decided.party, looks::NONE, |party| {
             (party.members, party.prisoners) = (decided.members, decided.prisoners);
+            party.members.truncate(MOST_STACKS);
+            party.prisoners.truncate(MOST_STACKS);
         });
     }
 

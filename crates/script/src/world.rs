@@ -1,7 +1,7 @@
 //! Operations with the map: time, rest, weather, and parties that move, meet and fight.
 
 use crate::{
-    campaign::{Party, Stack},
+    campaign::{MOST_STACKS, Party, Stack},
     looks,
     machine::{Does, Given, MOST_NAME, Machine},
     state::{Kind, Position},
@@ -96,7 +96,7 @@ impl Machine {
     }
 }
 
-/// Stacks in the order in which their troops came, one for each troop.
+/// Stacks in the order in which their troops came, one for each troop, and no more than a party has room for.
 #[derive(Default)]
 struct Gathered {
     stacks: Vec<Stack>,
@@ -105,7 +105,8 @@ struct Gathered {
 
 impl Gathered {
     fn add(&mut self, more: Stack) {
-        if more.count <= 0 {
+        let has_room = self.stacks.len() < MOST_STACKS || self.places.contains_key(&more.troop);
+        if more.count <= 0 || !has_room {
             return;
         }
         let place = *self.places.entry(more.troop).or_insert(self.stacks.len());

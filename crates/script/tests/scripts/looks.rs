@@ -242,6 +242,29 @@ fn operations_know_the_first_number_of_a_stack() {
 }
 
 #[test]
+fn a_party_gathers_no_more_stacks_than_it_has_room_for() {
+    let code = "party_collect_attachments_to_party 1 0\nparty_add_members 0 trp_2 1";
+    let (mut machine, _) = begin("looks-many", Module::default().script("go", code));
+    let soldier = machine.state.campaign.troops[2].clone();
+    machine.state.campaign.troops.resize(1200, soldier);
+    let all = |troops: std::ops::Range<i64>| {
+        troops.map(|troop| Stack { troop, count: 1, ..Stack::default() }).collect()
+    };
+    for (number, troops) in [(1, 2..500), (2, 400..1100)] {
+        let party = &mut machine.state.campaign.parties[number];
+        (party.active, party.members) = (true, all(troops.clone()));
+        party.prisoners = all(troops);
+    }
+    machine.state.campaign.parties[2].attached_to = Some(1);
+    run(&mut machine, "go");
+    let own = &machine.state.campaign.parties[0];
+    assert_eq!((own.members.len(), own.prisoners.len()), (512, 512));
+    // Whoever is in both has one stack, and the ones behind the last that has room are left out.
+    let counts = [0, 397, 398, 399, 511].map(|at| (own.members[at].troop, own.members[at].count));
+    assert_eq!(counts, [(2, 2), (399, 1), (400, 2), (401, 2), (513, 1)]);
+}
+
+#[test]
 fn a_new_game_draws_all_numbers() {
     let (mut machine, _) = war("looks-new", Module::default(), &[ALL]);
     machine.begin();

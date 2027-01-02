@@ -10,7 +10,7 @@ use crate::{
     state::State,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub(crate) const ROWS: usize = 32;
 pub(crate) const IN_ROW: usize = 32;
@@ -48,6 +48,33 @@ fn rows_of(party: &Party) -> Vec<Row> {
     let row = |of_prisoners: bool| move |own: &Stack| (of_prisoners, own.troop, own.count);
     let members = party.members.iter().map(row(false));
     members.chain(party.prisoners.iter().map(row(true))).collect()
+}
+
+/// Which row each of these had before: the same one if it has the same people, or else the first one with them that no
+/// other has come from. Few rows have the same people. `looked` counts how many rows were looked at for that.
+fn came_from(before: &[Row], after: &[Row], looked: &mut usize) -> Vec<Option<usize>> {
+    let who = |row: &Row| (row.0, row.1);
+    let mut places: HashMap<(bool, i64), VecDeque<usize>> = HashMap::new();
+    for (at, row) in before.iter().enumerate() {
+        places.entry(who(row)).or_default().push_back(at);
+    }
+    *looked += before.len() + after.len();
+    let mut is_free = vec![true; before.len()];
+    let find = |(at, row): (usize, &Row)| {
+        let stays = before.get(at).is_some_and(|own| who(own) == who(row) && is_free[at]);
+        let from = match stays {
+            true => Some(at),
+            false => {
+                let others = places.get_mut(&who(row))?;
+                while others.front().is_some_and(|from| !is_free[*from]) {
+                    (_, *looked) = (others.pop_front(), *looked + 1);
+                }
+                others.pop_front()
+            }
+        };
+        from.inspect(|from| is_free[*from] = false)
+    };
+    after.iter().enumerate().map(find).collect()
 }
 
 /// A place of a row, if it has one.
@@ -98,34 +125,26 @@ impl State {
     /// A row that is gone makes room for those behind it, and two that have changed places take their numbers along. A new
     /// stack of members gets in before the prisoners, and takes the rows over as they stand there.
     fn follow(&mut self, before: &[Row], after: &[Row], fresh: usize) {
-        // Which row each of them had, and how many were in it. Most of them are where they were.
-        let mut left: Vec<Option<Row>> = before.iter().copied().map(Some).collect();
-        left.resize(before.len().max(after.len()), None);
-        let is_it = |own: &Option<Row>, (of_prisoners, troop, _): Row| {
-            own.is_some_and(|own| (own.0, own.1) == (of_prisoners, troop))
-        };
-        let mut was: Vec<Option<(usize, i64)>> = vec![];
-        for (at, row) in after.iter().enumerate() {
-            let from = match is_it(&left[at], *row) {
-                true => Some(at),
-                false => left.iter().position(|own| is_it(own, *row)),
-            };
-            was.push(from.and_then(|from| Some((from, left[from].take()?.2))));
-        }
+        let from = came_from(before, after, &mut 0);
+        let mut is_gone = vec![true; before.len()];
+        from.iter().flatten().for_each(|from| is_gone[*from] = false);
         let rows = &mut self.looks().0;
-        for gone in (0..before.len().min(ROWS)).rev().filter(|at| left[*at].is_some()) {
+        for gone in (0..before.len().min(ROWS)).rev().filter(|at| is_gone[*at]) {
             rows.copy_within(gone + 1.., gone);
         }
-        let stayed: Vec<usize> = was.iter().flatten().map(|(from, _)| *from).collect();
+        let stayed: Vec<usize> = from.iter().flatten().copied().collect();
         if stayed.len() == after.len() && !stayed.is_sorted() {
             let known = rows.clone();
+            let mut sorted = stayed.clone();
+            sorted.sort_unstable();
             for (row, from) in rows.iter_mut().zip(&stayed) {
-                let stood = stayed.iter().filter(|other| *other < from).count();
+                let stood = sorted.partition_point(|other| other < from);
                 *row = known.get(stood).copied().unwrap_or(*row);
             }
         }
-        for (at, (row, was)) in after.iter().zip(&was).enumerate() {
-            let places = place(was.map_or(0, |(_, count)| count))..place(row.2).min(fresh);
+        let was = from.into_iter().map(|from| from.map_or(0, |from| before[from].2));
+        for (at, (row, was)) in after.iter().zip(was).enumerate() {
+            let places = place(was)..place(row.2).min(fresh);
             for place in places {
                 let number = self.draw_look();
                 self.looks().set(at, place, number);
@@ -254,5 +273,75 @@ impl Machine {
         }
         let known = self.state.looks().get(before + at, 0).map(i64::from);
         known.or(of_prisoners.then_some(usual))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same by looking at all rows for each one.
+    fn slowly(before: &[Row], after: &[Row]) -> Vec<Option<usize>> {
+        let mut left: Vec<Option<Row>> = before.iter().copied().map(Some).collect();
+        let is = |own: Option<&Option<Row>>, row: &Row| {
+            own.copied().flatten().is_some_and(|own| (own.0, own.1) == (row.0, row.1))
+        };
+        let find = |(at, row): (usize, &Row)| {
+            let from = match is(left.get(at), row) {
+                true => at,
+                false => left.iter().position(|own| is(Some(own), row))?,
+            };
+            left[from] = None;
+            Some(from)
+        };
+        after.iter().enumerate().map(find).collect()
+    }
+
+    /// Rows that change by chance: some go, some come, some change places, and some stand there twice.
+    fn changes(mut rows: Vec<Row>, seed: &mut u32) -> Vec<Row> {
+        let mut draw = |below: usize| {
+            *seed = seed.wrapping_mul(214_013).wrapping_add(2_531_011);
+            (*seed >> 8) as usize % below.max(1)
+        };
+        for _ in 0..1 + draw(40) {
+            let (at, other) = (draw(rows.len()), draw(rows.len()));
+            match draw(4) {
+                0 if !rows.is_empty() => _ = rows.remove(at),
+                1 if !rows.is_empty() => rows.swap(at, other),
+                2 if !rows.is_empty() => rows[at].2 += 1,
+                _ => rows.insert(at, (draw(2) == 1, draw(300) as i64, 1)),
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn rows_come_from_where_they_stood_before() {
+        let (mut rows, mut seed) = (vec![], 7);
+        for _ in 0..600 {
+            let after = changes(rows.clone(), &mut seed);
+            assert_eq!(came_from(&rows, &after, &mut 0), slowly(&rows, &after));
+            rows = after;
+        }
+        assert!(rows.len() > 64, "{}", rows.len());
+    }
+
+    #[test]
+    fn many_rows_take_as_much_longer_as_there_are_more_of_them() {
+        // Nobody is where he was, and everybody is somebody else, or all are the same.
+        let all =
+            |count: i64, same: bool| (0..count).map(move |n| (false, if same { 0 } else { n }, 1));
+        let looks = |count: i64, same: bool| {
+            let before: Vec<Row> = all(count, same).collect();
+            let mut after: Vec<Row> = all(count, same).rev().collect();
+            after.extend(all(count, true));
+            let mut looked = 0;
+            came_from(&before, &after, &mut looked);
+            looked
+        };
+        for same in [false, true] {
+            let [few, many] = [256, 1024].map(|count| looks(count, same));
+            assert!(many <= 4 * few && many <= 4 * 1024, "{same}: {few}, {many}");
+        }
     }
 }
