@@ -423,7 +423,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `walk.head` | 1.75 | 0.1, 10 | fixed in the program of the original | How many metres above the ground there has to be room for him. |
 | `walk.loses` | 7.33 | 0.1, 1000 | fixed in the program of the original | How quickly he gets slower, in the same way. |
 | `walk.side` | 0.3 | 0.01, 10 | fixed in the program of the original | How many metres of room he needs to each side of his middle. |
-| `walk.steepest` | 62.5 | 0, 89 | chosen for this engine | How many degrees steep a slope may be that he gets up. |
-| `walk.step` | 0.565 | 0, 10 | chosen for this engine | How many metres a step may rise. |
+| `walk.steepest` | 66.4 | 0, 89 | chosen for this engine | How many degrees steep a slope may be that he gets up. |
+| `walk.step` | 0.52 | 0, 10 | chosen for this engine | How many metres a step may rise. |
 | `walk.turn_gains` | 0 | 0, 1000 | chosen for this engine | How quickly his turning gets faster and slower, in radians a second for each second. With 0 it does at once. |
 | `walk.turns` | 4.8 | 0, 1000 | fixed in the program of the original | How fast he turns at most, in radians a second. A graph that says `turns` has its own. |
