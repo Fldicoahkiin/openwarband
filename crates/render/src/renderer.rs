@@ -389,6 +389,8 @@ pub struct Renderer {
     culling: Culling,
     /// People whom others move, once there are any.
     crowd: Option<Crowd>,
+    /// This graphics card could not be made to draw any.
+    has_no_crowd: bool,
     strokes: Strokes,
     sheet: Sheets,
     sheets: Slots<Sheet>,
@@ -816,6 +818,7 @@ impl Renderer {
             groups: Groups::default(),
             culling,
             crowd: None,
+            has_no_crowd: false,
             strokes,
             sheet,
             sheets: Slots::default(),
@@ -1522,8 +1525,11 @@ impl Renderer {
     /// Takes somebody into the crowd whom [`Frame::crowd`] moves. The graphics card keeps what he wears and holds and his
     /// last poses, so that a frame only has to tell where he is and how far he has come. `rest` leads from the space of
     /// his model at rest to that of each of his bones. None if he does not fit in, and then he has to be among
-    /// [`Frame::draws`].
+    /// [`Frame::draws`]. That also goes for everybody after the first error.
     pub fn add_member(&mut self, rest: &[Affine], parts: &[CrowdPart]) -> Result<Option<MemberId>> {
+        if self.has_no_crowd {
+            return Ok(None);
+        }
         let mut about = vec![];
         for part in parts {
             let mesh = self.meshes.get(part.mesh.0).ok_or_else(|| missing("mesh", part.mesh.0))?;
@@ -1543,7 +1549,13 @@ impl Renderer {
         let device = self.device.as_mut();
         let crowd = match &mut self.crowd {
             Some(crowd) => crowd,
-            none => none.insert(Crowd::new(device)?),
+            none => {
+                // Until it is made.
+                self.has_no_crowd = true;
+                let crowd = none.insert(Crowd::new(device)?);
+                self.has_no_crowd = false;
+                crowd
+            }
         };
         crowd.add(device, rest, parts, &about)
     }

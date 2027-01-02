@@ -1397,7 +1397,7 @@ impl<'a> Stage<'a> {
             }
             match own {
                 Waiting::Person(mut person) => {
-                    crate::crowd::join(renderer, &mut person, &self.loaded)?;
+                    crate::crowd::join(renderer, &mut person, &self.loaded);
                     let is_he =
                         |own: &&mut Dressed| own.given.is_some() && own.number == person.number;
                     if let Some(place) = self.content.people.iter_mut().find(is_he) {

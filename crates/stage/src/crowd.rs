@@ -4,7 +4,6 @@ use crate::{
     resources::Loaded,
     stage::{Anchor, COARSER, Dressed, Eye, TINY},
 };
-use anyhow::Result;
 use glam::{Affine3A, Quat};
 use openwarband_render::{
     Affine, Bone, CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, Renderer, Stance,
@@ -14,10 +13,10 @@ use std::sync::Arc;
 
 /// Lets the graphics card know what somebody has on. What it cannot put where it belongs is left to the processor, such as
 /// glass and whatever an author paints.
-pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loaded) -> Result<()> {
+pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loaded) {
     let bones = person.figure.skeleton.bones.len();
     if person.given.is_none() || bones > CROWD_JOINTS || person.pieces.len() > CROWD_PIECES {
-        return Ok(());
+        return;
     }
     let mut parts = vec![];
     for (number, piece) in (0..).zip(&mut person.pieces) {
@@ -54,7 +53,7 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
         piece.on_card = true;
     }
     if parts.is_empty() {
-        return Ok(());
+        return;
     }
     // From the model at rest to each bone.
     let rest: Vec<_> = person.figure.skeleton.joints(&vec![Affine3A::IDENTITY; bones]).collect();
@@ -65,11 +64,16 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
         }
     }
     let rest: Vec<_> = rest.into_iter().map(Affine::from).collect();
-    person.member = renderer.add_member(&rest, &parts)?;
+    person.member = renderer.add_member(&rest, &parts).unwrap_or_else(|error| {
+        // It is only slower without.
+        eprintln!(
+            "the graphics card cannot put a crowd together, and the processor does it: {error}"
+        );
+        None
+    });
     if person.member.is_none() {
         person.pieces.iter_mut().for_each(|piece| piece.on_card = false);
     }
-    Ok(())
 }
 
 /// For each level of detail, of which the numbers are given, the sizes at which it is drawn, and the levels for which it
