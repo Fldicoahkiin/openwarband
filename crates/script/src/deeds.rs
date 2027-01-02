@@ -40,6 +40,7 @@ impl Machine {
             false => mission.hurts(to, CHEST, (raw, hurts), weapon),
         };
         let (own, other) = (mission.agents.frame(by).at, mission.agents.frame(to).at);
+        let from = (own - other).with_z(0.0).normalize_or(glam::Vec3::Y);
         let blow = Blow {
             by,
             to,
@@ -51,7 +52,8 @@ impl Machine {
             raw,
             damage,
             at: other + glam::Vec3::Z * 1.2,
-            from: (own - other).with_z(0.0).normalize_or(glam::Vec3::Y),
+            from,
+            along: -from,
             bone: CHEST,
             blocked: false,
             beyond: damage,

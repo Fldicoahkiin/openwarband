@@ -1,7 +1,7 @@
 //! Triangles that nothing passes through, in a tree of boxes, and places where they stand. The same triangles
 //! may stand in many places.
 
-use super::contact::{Capsule, Contact, Triangle, depth, meet, ray};
+use super::contact::{Capsule, Contact, Lying, Triangle, depth, meet, ray};
 use glam::{Affine3A, DAffine3, DMat3, DVec3, Vec3, Vec3A};
 use std::{borrow::Cow, cell::Cell, collections::HashSet, sync::Arc};
 
@@ -486,9 +486,9 @@ pub struct Face {
 }
 
 impl Face {
-    /// Whether it belongs to the bare ground and rises by no more than this for each metre.
-    pub fn is_ground(&self, steepest: f64) -> bool {
-        self.part == super::GROUND_PART && self.triangle.rises_less(steepest)
+    /// By how much it rises for each metre, if it belongs to the bare ground.
+    pub fn rises(&self) -> Option<f64> {
+        (self.part == super::GROUND_PART).then(|| self.triangle.rise())
     }
 
     /// The corners of the box around it in the scene.
@@ -528,23 +528,51 @@ impl Face {
         best: Option<Found>,
         names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
     ) -> Option<Found> {
-        let triangle = &self.triangle;
-        if triangle.is_clear_of(capsule, way) {
-            return best;
-        }
         // A capsule whose way only comes to the box of a triangle is not near the triangle yet.
-        let near = from == 0.0;
-        if near && let Some((depth, contact)) = depth(triangle, capsule) {
-            return Found::or(best, self.found(0.0, depth, contact), names);
-        }
-        match meet(triangle, capsule, way, near) {
-            Some(share) if share <= limit => {
-                let contact = triangle.contact(&capsule.moved(way * share));
-                Found::or(best, self.found(share, 0.0, contact), names)
+        match stops(&self.triangle, capsule, way, from == 0.0, limit) {
+            Some((share, depth, contact)) => {
+                Found::or(best, self.found(share, depth, contact), names)
             }
-            _ => best,
+            None => best,
         }
     }
+
+    /// Stops a capsule that lies.
+    pub fn stop_lying(
+        &self,
+        body: &Lying,
+        way: DVec3,
+        best: Option<Found>,
+        names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
+    ) -> Option<Found> {
+        let triangle = body.triangle(self.corners.map(|corner| corner.as_dvec3()));
+        let limit = best.map_or(1.0, |best| best.share);
+        match stops(&triangle, &body.stands, body.turned(way), true, limit) {
+            Some((share, depth, contact)) => {
+                let contact = body.moved(DVec3::ZERO).back(contact);
+                Found::or(best, self.found(share, depth, contact), names)
+            }
+            None => best,
+        }
+    }
+}
+
+/// The share of its way after which a capsule touches a triangle, how deep it is in it from the start, and where.
+fn stops(
+    triangle: &Triangle,
+    capsule: &Capsule,
+    way: DVec3,
+    near: bool,
+    limit: f64,
+) -> Option<(f64, f64, Contact)> {
+    if triangle.is_clear_of(capsule, way) {
+        return None;
+    }
+    if near && let Some((depth, contact)) = depth(triangle, capsule) {
+        return Some((0.0, depth, contact));
+    }
+    let share = meet(triangle, capsule, way, near).filter(|share| *share <= limit)?;
+    Some((share, 0.0, triangle.contact(&capsule.moved(way * share))))
 }
 
 /// How much a capsule makes a box grow for the path of the lower end of its axis. What is above that, up to

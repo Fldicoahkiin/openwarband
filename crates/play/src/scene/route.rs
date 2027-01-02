@@ -102,7 +102,7 @@ impl Scene {
     /// Jumps to a place on the map that is right beside: over something, onto it, or down from it.
     fn hop(&self, foot: DVec3, walker: &Walker, to: DVec3) -> Option<DVec3> {
         // At the highest point feet still get over what is a step higher.
-        let rise = JUMP - walker.step;
+        let rise = JUMP - walker.step();
         let high = self.walk(foot, walker, DVec3::Z * rise).foot;
         let Walk { foot: over, ground, .. } = self.walk(high, walker, (to - foot).with_z(0.0));
         if (to - over).with_z(0.0).length() > 1e-3 {

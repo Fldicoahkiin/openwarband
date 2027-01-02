@@ -19,6 +19,7 @@ use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Arrival, Blow, Defence, Eases, Frame, Gear, Ground, Handled, Item, ItemType, Kind,
     Mission, Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
+    walking::{self, Limits},
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
@@ -78,9 +79,6 @@ const SKIN: i64 = 15;
 /// How small and how large a script can make somebody.
 const SMALLEST: f32 = 0.05;
 const LARGEST: f32 = 20.0;
-
-/// Metres from the feet of somebody to the top of the body that walks.
-const HIGH: f32 = 1.635;
 
 /// A mission template.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -326,6 +324,8 @@ impl Machine {
             _ => self.online.hosting.setting(Setting::CombatSpeed) as i32,
         };
         mission.rains = self.sight.weather.falls[0] > 0;
+        mission.hour = self.sight.weather.hour as f32;
+        mission.fog = self.sight.weather.fog.map_or(0.0, |(far, _)| far);
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
             self.come_home();
             self.mission = None;
@@ -374,6 +374,10 @@ impl Machine {
                 turns && is_played && hears(ON_AGENT_TURN),
                 fills && hears(ON_FILL_MOVEMENT_CAPSULE),
             );
+            // They are measured from him.
+            let size = self.mission.as_ref().map_or(1.0, |mission| mission.size(id));
+            let ends =
+                walking::HIGH.map(|up| Position::from(Frame::upright(Vec3::Z * up * size, 0.0)));
             let mut ask = |kind: i64, usual: f32, positions: Vec<(usize, Position)>| {
                 let values = vec![id as i64, (f64::from(usual) * unit).round() as i64];
                 let told = Happened { kind, values, positions, ..Happened::default() };
@@ -381,12 +385,9 @@ impl Machine {
                 answer.map(|answer| (answer as f64 / unit) as f32).filter(|own| own.is_finite())
             };
             let turn = match turns {
-                true => Some(ask(ON_AGENT_TURN, usual.turns, vec![])),
+                true => Some(ask(ON_AGENT_TURN, Limits::default().most, vec![])),
                 false => None,
             };
-            let ends = [usual.radius, HIGH - usual.radius];
-            // They are measured from him.
-            let ends = ends.map(|up| Position::from(Frame::upright(Vec3::Z * up, 0.0)));
             let radius = match fills {
                 true => {
                     let ends = vec![(0, ends[0]), (1, ends[1])];

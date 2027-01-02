@@ -303,7 +303,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         set(m, v, |own, _| own.upright = !on)
     }),
     ("agent_get_horse_rotation_velocity", |m, v| {
-        real(m, v, |mission, id| mission.agents.doing[id].turns)
+        real(m, v, |mission, id| mission.agents.strides[id].turns)
     }),
     ("agent_set_rider_rotation_angles", |m, v| {
         let (kind, values) = (usize::try_from(m.get(v, 1)), m.values(v));

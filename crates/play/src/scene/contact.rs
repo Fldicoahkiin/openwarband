@@ -6,7 +6,7 @@
 //! cylinder around one of its edges or at a ball around one of its corners. All of these have a
 //! closed answer, so nothing is stepped over however fast the capsule is.
 
-use glam::DVec3;
+use glam::{DQuat, DVec3};
 
 /// How deep a capsule may graze a surface without being stopped by it. Without this, a capsule that
 /// stands on the ground would be caught by the edges of the ground's own triangles.
@@ -35,6 +35,42 @@ impl Capsule {
 
     fn high(&self) -> DVec3 {
         self.low + DVec3::Z * self.length
+    }
+}
+
+/// A capsule that lies: its axis may point anywhere. It is turned until it stands, and everything around it with it.
+#[derive(Clone, Copy, Debug)]
+pub struct Lying {
+    from: DVec3,
+    turn: DQuat,
+    pub stands: Capsule,
+}
+
+impl Lying {
+    /// The ends of its axis.
+    pub fn new([from, to]: [DVec3; 2], radius: f64) -> Self {
+        let (way, length) = ((to - from).normalize_or(DVec3::Z), from.distance(to));
+        let turn = DQuat::from_rotation_arc(way, DVec3::Z);
+        Self { from, turn, stands: Capsule { low: DVec3::ZERO, length, radius } }
+    }
+
+    pub fn moved(&self, by: DVec3) -> Self {
+        Self { from: self.from + by, ..*self }
+    }
+
+    /// A direction as it is for the capsule that stands.
+    pub fn turned(&self, way: DVec3) -> DVec3 {
+        self.turn * way
+    }
+
+    pub fn triangle(&self, corners: [DVec3; 3]) -> Triangle {
+        Triangle::new(corners.map(|corner| self.turned(corner - self.from)))
+    }
+
+    /// A contact as it is in the scene again.
+    pub fn back(&self, contact: Contact) -> Contact {
+        let back = self.turn.conjugate();
+        Contact { point: self.from + back * contact.point, normal: back * contact.normal }
     }
 }
 
@@ -68,9 +104,10 @@ impl Triangle {
         Self { corners, normal: across.normalize_or_zero(), is_thin }
     }
 
-    /// Whether it rises by no more than this for each metre.
-    pub fn rises_less(&self, steepest: f64) -> bool {
-        !self.is_thin && self.normal.z.abs() * steepest >= self.normal.truncate().length()
+    /// By how much it rises at most for each metre.
+    pub fn rise(&self) -> f64 {
+        let level = self.normal.truncate().length();
+        if self.is_thin { f64::INFINITY } else { level / self.normal.z.abs() }
     }
 
     /// Whether a capsule stays so far on one side on its whole way that nothing else need be asked.

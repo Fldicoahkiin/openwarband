@@ -42,6 +42,8 @@ const THEN: f32 = 1.0;
 const CLIMBS: f32 = 0.2;
 const DESCENDS: f32 = -0.1;
 const CLIMBS_ON: f32 = 1.5;
+/// The share of his speed that somebody loses for each metre that he gets higher on a metre of a slope.
+const UPHILL: f32 = 0.8;
 /// Metres a second below which somebody is not on his way.
 const STANDS: f32 = 0.1;
 /// Half the thickness, in metres, of what looks for obstacles that are only a little too high to step on.
@@ -903,8 +905,11 @@ impl Person {
         if self.climbs <= 0.0 || walk.climbs >= 1.0 {
             return first;
         }
-        // He has that speed along the slope, and what he goes with counts over the ground.
-        first.min(walk.climbs / (1.0 + rises.max(0.0).powi(2)).sqrt())
+        match rises > CLIMBS {
+            // For each metre along the slope.
+            true => first * (1.0 - UPHILL * rises / (1.0 + rises * rises).sqrt()),
+            false => first * walk.climbs,
+        }
     }
 
     /// Takes away the states of layers that have come to their end.
@@ -1014,8 +1019,9 @@ impl Person {
     /// The speed with which a figure does not run into a wall: it goes on along it.
     fn keep_clear(&self, mut speed: Vec3, ground: &dyn Ground, walk: &Gait) -> Vec3 {
         let size = self.figure.height / 1.8;
-        // The hips go up a slope or a step earlier than his middle is over it.
-        let floor = ground.under(self.root.at, walk.step * size, walk.step * size);
+        // The hips go up a slope or a step earlier than his middle is over it. Before one that is too high they get no higher than
+        // that one, which is less than twice as high as a step.
+        let floor = ground.under(self.root.at, walk.step * size, 2.0 * walk.step * size);
         let floor = floor.map_or(self.root.at.z, |floor| floor.height.min(self.root.at.z));
         let at = |metres: f32| self.root.at.with_z(floor + metres * size);
         let low = walk.step + walk.side;

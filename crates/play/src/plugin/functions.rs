@@ -502,7 +502,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                                     dx: f64,
                                     dy: f64,
                                     dz: f64| {
-        let walker = Walker { radius, height, ..Walker::default() };
+        let walker = Walker::upright(radius, height);
         let way = DVec3::new(dx, dy, dz);
         let walk = s.world.scene.walk(DVec3::new(x, y, z), &walker, way);
         let (at, ground) = (walk.foot, walk.ground.map(|ground| ground.material.0));

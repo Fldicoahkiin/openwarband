@@ -94,7 +94,13 @@ fn what_other_limits_open_and_close() {
     let numbers = std::env::var("OPENWARBAND_LIMITS").expect("OPENWARBAND_LIMITS");
     let numbers: Vec<f64> = numbers.split(',').map(|v| v.parse().unwrap()).collect();
     let [radius, height, step, degrees] = numbers[..] else { panic!("four numbers") };
-    let other = Walker { radius, height, step, steepest: degrees.to_radians() };
+    let other = Walker {
+        radius,
+        low: step + radius,
+        high: height - radius,
+        steepest: degrees.to_radians(),
+        lies: None,
+    };
     let library = Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
     let only = std::env::var("OPENWARBAND_ONLY").unwrap_or_default();
     let (next, lines) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
@@ -142,7 +148,8 @@ fn what_other_limits_open_and_close() {
                         let size = heights.size().as_dvec2();
                         let name = &about.name;
                         assert!(low.x > 23.0 && low.y > 23.0, "{name}: {low}");
-                        assert!(high.x < size.x - 23.0 && high.y < size.y - 23.0, "{name}: {high}");
+                        // The outer wall on these sides is 20 to 24 metres from the end of the ground.
+                        assert!(high.x < size.x - 20.0 && high.y < size.y - 20.0, "{name}: {high}");
                     }
                     let mut sums = sums.lock().unwrap();
                     for (sum, more) in

@@ -388,9 +388,9 @@ fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
 
 #[test]
 fn a_script_gives_somebody_more_of_a_skill_in_a_battle() {
-    // Four levels more of power strike for troop 1.
+    // Four levels more of power strike for troop 1, and two more of what it can do with a shield.
     let module = Module::default()
-        .script("game_get_skill_modifier_for_troop", "store_script_param :troop 1\nstore_script_param :skill 2\ntry_begin\neq :troop trp_1\neq :skill 35\nset_trigger_result 4\ntry_end")
+        .script("game_get_skill_modifier_for_troop", "store_script_param :troop 1\nstore_script_param :skill 2\ntry_begin\neq :troop trp_1\neq :skill 35\nset_trigger_result 4\nelse_try\neq :troop trp_1\neq :skill 26\nset_trigger_result 2\ntry_end")
         .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nspawn_agent trp_0");
     let (mut machine, _) = open("skilled", battle(module, &[]));
     machine.state.campaign.troops = troops();
@@ -403,9 +403,10 @@ fn a_script_gives_somebody_more_of_a_skill_in_a_battle() {
     let agents = &machine.mission.as_ref().unwrap().agents;
     let of = |troop: i64| {
         let id = agents.origins.iter().position(|own| own.troop == troop).unwrap();
-        (agents.able[id].power_strike, agents.able[id].power_draw)
+        let able = &agents.able[id];
+        (able.power_strike, able.power_draw, able.shield)
     };
-    assert_eq!([of(1), of(0)], [(7, 3), (3, 3)]);
+    assert_eq!([of(1), of(0)], [(7, 3, 5), (3, 3, 3)]);
 }
 
 #[test]

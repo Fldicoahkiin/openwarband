@@ -7,7 +7,9 @@
 
 use glam::{Vec2, Vec3};
 use openwarband_assets::Library;
-use openwarband_mission::{Actions, Channel, Clips, Flags, Going, Moves, Skeleton, Start};
+use openwarband_mission::{
+    Actions, Channel, Clips, Flags, Going, Moves, Skeleton, Start, walking::Gait,
+};
 use std::{collections::BTreeMap, path::PathBuf};
 
 const BONES: [usize; 6] = [0, 3, 6, 9, 13, 18];
@@ -72,14 +74,15 @@ fn poses_are_those_of_the_original() {
     let (clips, missing) = Clips::new(&actions, |name| library.clip(name).ok());
     // Whatever he holds and wherever he goes, there is a movement for it.
     let moves = Moves::new(&actions);
-    for (stance, runs) in (0..6).flat_map(|stance| [(stance, false), (stance, true)]) {
+    let both = [Gait::Walks, Gait::Runs];
+    for (stance, gait) in (0..6).flat_map(|stance| both.map(|gait| (stance, gait))) {
         for way in 0..8 {
             let (right, ahead) = (way as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-            let going = Going { right, ahead, runs, goes: true, turns: 0.0 };
+            let going = Going { right, ahead, gait, turns: 0.0 };
             assert!(moves.legs(stance, &going).is_some(), "{stance} {going:?}");
         }
     }
-    assert!((-1..=4).all(|pace| moves.horse(pace).is_some() && moves.rider(pace).is_some()));
+    assert!((-1..=4).all(|pace| moves.horse(pace, 0.0).is_some() && moves.rider(pace).is_some()));
     println!("{} actions, clips that are missing: {missing:?}", actions.iter().len());
     let skeleton = Skeleton::new(library.skeleton("skel_human").unwrap());
     let mut off: BTreeMap<(String, String), Vec<Vec<f32>>> = BTreeMap::new();

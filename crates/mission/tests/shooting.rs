@@ -3,16 +3,16 @@
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Frame, Gear, Ground,
-    Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
-    Skeleton, Touch, Way, behavior,
+    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Footing, Frame, Gear,
+    Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP,
+    Side, Skeleton, Touch, Walk, Way, behavior,
 };
 use std::sync::Arc;
 
 /// Movements as in `actions.txt`: `ready_` stays at its end, and the others run once.
 const KEEPS: u32 = 0x0420_000a;
 const ONCE: u32 = 0x0220_000a;
-const LIST: [(&str, u32, f32); 12] = [
+const LIST: [(&str, u32, f32); 21] = [
     ("stand_unarmed", 0, 1.0),
     ("run_forward", 0, 1.0),
     ("ready_bow", KEEPS, 1.5),
@@ -25,11 +25,20 @@ const LIST: [(&str, u32, f32); 12] = [
     ("ready_slashright_onehanded", KEEPS, 0.35),
     ("release_slashright_onehanded", ONCE, 0.6),
     ("defend_shield", 0x0400_000e, 0.75),
+    ("reload_crossbow_horseback", ONCE, 1.6),
+    ("ready_musket", KEEPS, 1.5),
+    ("release_musket", ONCE, 0.3),
+    ("reload_musket", ONCE, 2.0),
+    ("reload_musket_full", ONCE, 2.5),
+    ("reload_musket_two_third", ONCE, 1.7),
+    ("reload_musket_one_third", ONCE, 0.6),
+    ("jump", ONCE, 1.0),
+    ("strike_chest_front_stop", 0x0300_000f, 0.5),
 ];
 
-/// A bow with 52 m/s and arrows, a crossbow and bolts, javelins, a sword and a shield.
+/// A bow with 52 m/s and arrows, a crossbow and bolts, javelins, a sword, a shield, and a musket with 160 m/s and bullets.
 const ITEMS: &str = "itemsfile version 3
-7
+9
  itm_bow Bow Bows 1 bow 0 8 4096 100 0 1.0 100 0 0 0 0 0 100 52 0 0 271 0 
  0
 0
@@ -51,6 +60,12 @@ const ITEMS: &str = "itemsfile version 3
  itm_shield Shield Shields 1 shield 0 7 0 100 0 2.0 100 0 0 0 0 50 100 0 50 0 0 0 
  0
 0
+ itm_musket Musket Muskets 1 musket 0 17 549756338176 100 0 4.0 100 0 0 0 0 0 100 160 0 1 300 0 
+ 0
+0
+ itm_bullets Bullets Bullets 1 bullet 0 18 0 100 0 2.0 100 0 0 0 0 0 0 0 3 20 257 0 
+ 0
+0
 ";
 const BOW: u32 = 0;
 const ARROWS: u32 = 1;
@@ -59,6 +74,8 @@ const BOLTS: u32 = 3;
 const JAVELINS: u32 = 4;
 const SWORD: u32 = 5;
 const SHIELD: u32 = 6;
+const MUSKET: u32 = 7;
+const BULLETS: u32 = 8;
 
 /// The face of the shield looks ahead, and its upper end is up.
 const SHIELD_ARM: Mat3 = Mat3::from_cols(
@@ -82,8 +99,8 @@ fn rules() -> Rulebook {
         // The arm holds a shield before him, and the head is up there.
         axes: match n {
             12 => SHIELD_ARM.to_cols_array(),
-            // The chest: its Y is up, and its Z ahead.
-            8 => Mat3::from_cols(Vec3::NEG_X, Vec3::Z, Vec3::Y).to_cols_array(),
+            // The chest and the head: their Y is up, and their Z ahead.
+            8 | 9 => Mat3::from_cols(Vec3::NEG_X, Vec3::Z, Vec3::Y).to_cols_array(),
             _ => Mat3::IDENTITY.to_cols_array(),
         },
         position: match n {
@@ -108,8 +125,6 @@ fn rules() -> Rulebook {
 /// One with these things who looks along Y, and an enemy with others so far away.
 fn field(far: f32, own: &[u32], theirs: &[u32]) -> Mission {
     let mut mission = Mission::new(Arc::new(rules()), 0, 0);
-    // Shots go where they are aimed.
-    mission.shooting.spread = 0.0;
     for (team, things) in [own, theirs].into_iter().enumerate() {
         let mut gear = Gear::default();
         for (place, kind) in gear.items.iter_mut().zip(things) {
@@ -129,6 +144,8 @@ fn field(far: f32, own: &[u32], theirs: &[u32]) -> Mission {
         };
         let id = mission.arrive(who).unwrap();
         mission.agents.minds[id].steered = true;
+        // Shots go where they are aimed.
+        mission.agents.factors[id].accuracy = 1e6;
         mission.hold(id, Some(0));
     }
     mission
@@ -160,10 +177,13 @@ fn an_arrow_flies_when_the_string_is_let_go_and_not_before_it_is_drawn() {
     assert_eq!((mission.agents.doing[0].attack, mission.missiles.len()), (Attack::Readying, 0));
     go(&mut mission, 0.2);
     assert_eq!(mission.missiles.len(), 1);
-    assert!((mission.missiles[0].flies.length() - 52.0).abs() < 1.5);
     assert_eq!(mission.agents.gear[0].items[1].unwrap().ammo, 2);
     let shots = mission.take_shots();
     assert_eq!((shots.len(), shots[0].by, shots[0].weapon.kind), (1, 0, BOW));
+    // 1.2 x 52 metres a second, from 0.15 metres before his head.
+    let [at, flies] = shots[0].begins;
+    assert!(at.distance(Vec3::new(0.0, 0.15, 1.6)) < 1e-3, "{at}");
+    assert!(flies.distance(Vec3::Y * 62.4) < 1e-3, "{flies}");
 }
 
 #[test]
@@ -172,15 +192,14 @@ fn an_arrow_falls_is_slowed_by_the_air_and_lies_where_it_lands() {
     shoot(&mut mission, 0, 0.0, 1.6);
     go(&mut mission, 5.0);
     let landed = mission.missiles[0];
-    assert!(landed.lies && landed.at.z.abs() < 1e-3);
-    // Without air it falls 1.5 m in 0.553 s, and goes 28.8 m in that time and half a metre before.
-    assert!((27.5..29.2).contains(&landed.at.y), "{}", landed.at.y);
+    assert!(landed.lies && landed.at.z.abs() < 0.01, "{}", landed.at);
+    // 1.6 metres high, it flies for 27 points and a half, and its tip is 0.95 metres ahead. It goes in by 0.02 metres.
+    assert!((landed.at.y - 34.453).abs() < 0.02, "{}", landed.at.y);
     let mut airless = field(500.0, &[BOW, ARROWS], &[]);
     airless.shooting.friction = 0.0;
     shoot(&mut airless, 0, 0.0, 1.6);
     go(&mut airless, 5.0);
-    assert!((airless.missiles[0].at.y - 29.3).abs() < 0.9, "{}", airless.missiles[0].at.y);
-    assert!(airless.missiles[0].at.y > landed.at.y + 0.3);
+    assert!((airless.missiles[0].at.y - 35.21).abs() < 0.02, "{}", airless.missiles[0].at.y);
 }
 
 #[test]
@@ -214,31 +233,170 @@ fn power_draw_counts_up_to_four_levels_above_what_the_bow_asks_for() {
         shoot(&mut mission, 0, 0.0, 1.6);
         go(&mut mission, 1.0)[0].raw
     };
-    assert!((raw(2) / raw(0) - 1.28).abs() < 1e-3);
-    assert!((raw(4) / raw(0) - 1.56).abs() < 1e-3 && raw(9) == raw(4));
+    // The air slows them from point to point, and a faster one passes fewer of them.
+    assert!((raw(2) / raw(0) - 1.28).abs() < 1e-2);
+    assert!((raw(4) / raw(0) - 1.56).abs() < 1e-2 && raw(9) == raw(4));
 }
 
 #[test]
-fn a_crossbow_is_loaded_after_each_shot_and_nobody_shoots_without_bolts() {
+fn a_crossbow_shoots_soon_after_it_was_raised_and_is_loaded_when_he_says_so() {
     let mut mission = field(500.0, &[CROSSBOW, BOLTS], &[]);
-    shoot(&mut mission, 0, 0.3, 1.6);
-    go(&mut mission, 0.4);
-    assert_eq!(mission.agents.doing[0].attack, Attack::Reloading);
+    shoot(&mut mission, 0, 0.3, 0.1);
+    go(&mut mission, 0.15);
+    assert_eq!(mission.missiles.len(), 0);
+    // 0.2 of a second and a half.
+    go(&mut mission, 0.1);
+    assert_eq!(mission.missiles.len(), 1);
+    go(&mut mission, 1.0);
+    assert_eq!(mission.agents.doing[0].attack, Attack::None);
     assert!(mission.held(0).unwrap().is_empty);
-    // He cannot shoot before it is loaded.
     mission.agents.controls[0].attack = Some(Way::Thrust);
-    go(&mut mission, 0.5);
+    go(&mut mission, 0.9);
     assert_eq!((mission.agents.doing[0].attack, mission.missiles.len()), (Attack::Reloading, 1));
-    go(&mut mission, 0.5);
+    go(&mut mission, 0.2);
     assert_eq!(mission.agents.doing[0].attack, Attack::Readying);
     mission.agents.controls[0].attack = None;
-    go(&mut mission, 1.6);
+    go(&mut mission, 0.4);
     assert_eq!(mission.missiles.len(), 2);
 
     let mut mission = field(500.0, &[CROSSBOW, ARROWS], &[]);
     shoot(&mut mission, 0, 0.0, 2.0);
     go(&mut mission, 1.0);
     assert!(mission.missiles.is_empty() && mission.agents.doing[0].attack == Attack::None);
+}
+
+/// Somebody whose crossbow or musket is empty, and who loads it for so many seconds.
+fn loads(things: &[u32], seconds: f32) -> Mission {
+    let mut mission = field(500.0, things, &[]);
+    mission.agents.gear[0].items[0].as_mut().unwrap().is_empty = true;
+    mission.agents.controls[0].attack = Some(Way::Thrust);
+    go(&mut mission, seconds);
+    mission.agents.controls[0].attack = None;
+    assert_eq!(mission.agents.doing[0].attack, Attack::Reloading);
+    mission
+}
+
+#[test]
+fn whoever_goes_parries_or_jumps_has_to_begin_loading_anew() {
+    // A crossbow takes a second, and after 0.8 of that it does not matter any more that he goes.
+    let is_loaded = |seconds: f32, change: &dyn Fn(&mut Mission)| {
+        let mut mission = loads(&[CROSSBOW, BOLTS], seconds);
+        change(&mut mission);
+        go(&mut mission, 1.0);
+        !mission.held(0).unwrap().is_empty
+    };
+    let goes = |mission: &mut Mission| mission.agents.controls[0].go = Vec2::Y;
+    assert_eq!([0.5, 0.85].map(|seconds| is_loaded(seconds, &goes)), [false, true]);
+    assert!(is_loaded(0.5, &|_| ()));
+    let parries = |mission: &mut Mission| mission.agents.controls[0].parry = Some(Way::Thrust);
+    let jumps = |mission: &mut Mission| mission.agents.controls[0].jumps = true;
+    assert!(!is_loaded(0.85, &parries) && !is_loaded(0.5, &jumps));
+    // Nobody else is kept from it, and neither is the player with one that counts as a firearm.
+    assert!(is_loaded(0.5, &|mission| {
+        mission.agents.minds[0].steered = false;
+        goes(mission);
+    }));
+    assert!(is_loaded(0.5, &|mission| {
+        mission.shooting.as_firearm = true;
+        goes(mission);
+    }));
+}
+
+#[test]
+fn a_firearm_that_is_loaded_in_parts_is_loaded_on_from_where_he_was_kept_from_it() {
+    let needs = |seconds: f32, in_parts: bool| {
+        let mut mission = field(500.0, &[MUSKET, BULLETS], &[]);
+        mission.shooting.loads_in_parts = in_parts;
+        mission.agents.gear[0].items[0].as_mut().unwrap().is_empty = true;
+        mission.agents.controls[0].attack = Some(Way::Thrust);
+        go(&mut mission, seconds);
+        mission.agents.controls[0].parry = Some(Way::Thrust);
+        go(&mut mission, 0.2);
+        mission.agents.controls[0].parry = None;
+        let mut steps = 0;
+        while mission.held(0).unwrap().is_empty && steps < 300 {
+            go(&mut mission, STEP);
+            steps += 1;
+        }
+        (steps as f32 * STEP * 10.0).round() / 10.0
+    };
+    // 2.5 seconds for all of it, 1.7 for two thirds, and 0.6 for one. In one piece it is 2 seconds.
+    assert_eq!([0.5, 1.0, 2.1].map(|seconds| needs(seconds, true)), [2.5, 1.7, 0.6]);
+    assert_eq!(needs(1.0, false), 2.0);
+}
+
+#[test]
+fn what_is_thrown_leaves_the_hand_a_little_after_he_has_let_go() {
+    let mut mission = field(500.0, &[JAVELINS], &[]);
+    shoot(&mut mission, 0, 0.2, 0.7);
+    // A quarter of the 0.9 seconds of the throw.
+    go(&mut mission, 0.2);
+    assert_eq!((mission.agents.doing[0].attack, mission.missiles.len()), (Attack::Releasing, 0));
+    go(&mut mission, 0.1);
+    assert_eq!(mission.missiles.len(), 1);
+}
+
+#[test]
+fn shots_go_astray_by_how_he_aims() {
+    let mut mission = field(500.0, &[BOW, ARROWS], &[]);
+    mission.agents.factors[0].accuracy = 1.0;
+    mission.agents.controls[0].attack = Some(Way::Thrust);
+    let strays = |mission: &Mission| mission.agents.strides[0].strays;
+    // H is 70 + 8 x 15, and P is 100. A bow of this speed is drawn after 1.25 seconds, and steady for 0.3.
+    go(&mut mission, 0.5);
+    assert!(strays(&mission) > 0.3, "{}", strays(&mission));
+    let rest = 0.00006 * 140.0 + 0.08 * 0.01;
+    go(&mut mission, 7.5);
+    let tired = 0.5 * 0.0006 * 190.0;
+    assert!((strays(&mission) - rest - tired).abs() < 1e-4, "{}", strays(&mission));
+    // Whoever lowers it is steady again little by little.
+    mission.agents.controls[0].parry = Some(Way::Thrust);
+    go(&mut mission, 1.0);
+    assert!((strays(&mission) / (rest + tired) - (-1.0f32).exp()).abs() < 0.01);
+    // Shots stay within that.
+    let mut off = vec![];
+    for seed in 0..40 {
+        let mut mission = field(500.0, &[BOW, ARROWS], &[]);
+        mission.seed = seed;
+        mission.agents.factors[0].accuracy = 1.0;
+        shoot(&mut mission, 0, 0.0, 2.5);
+        let most = strays(&mission);
+        go(&mut mission, 0.1);
+        let [_, flies] = mission.take_shots()[0].begins;
+        off.push(flies.angle_between(Vec3::Y) / most);
+    }
+    let widest = off.iter().copied().fold(0.0, f32::max);
+    assert!((0.7..1.01).contains(&widest), "{off:?}");
+}
+
+#[test]
+fn an_enemy_who_runs_into_him_keeps_him_from_aiming() {
+    let upper = |yaw: f32, is_enemy: bool| {
+        let mut mission = field(3.0, &[BOW, ARROWS], &[SWORD]);
+        if !is_enemy {
+            mission.set_relation(0, 1, 1);
+        }
+        (mission.agents.controls[0].look.x, mission.agents.bodies[0].yaw) = (yaw, yaw);
+        mission.agents.controls[0].attack = Some(Way::Thrust);
+        mission.agents.controls[1].go = Vec2::Y;
+        go(&mut mission, 1.2);
+        let upper = mission.agents.doing[0].channels[1].running(&mission.rules.actions);
+        upper.unwrap().0.name.to_string()
+    };
+    assert_eq!(upper(0.0, true), "strike_chest_front_stop");
+    // From behind it makes no difference, and a friend does not do that either.
+    assert_eq!([upper(3.0, true), upper(0.0, false)], ["ready_bow", "ready_bow"]);
+}
+
+#[test]
+fn nothing_is_left_of_a_bullet_and_an_arrow_stays_where_it_has_hit() {
+    let left = |things: &[u32]| {
+        let mut mission = field(500.0, things, &[]);
+        shoot(&mut mission, 0, -0.1, 1.6);
+        go(&mut mission, 1.0);
+        (mission.take_lands().len(), mission.missiles.len())
+    };
+    assert_eq!((left(&[MUSKET, BULLETS]), left(&[BOW, ARROWS])), ((1, 0), (1, 1)));
 }
 
 #[test]
@@ -266,7 +424,7 @@ fn a_shield_stops_the_arrows_that_meet_it() {
         blow.blocked
     };
     // It hangs there whether he holds it up or not, but his legs are below it.
-    assert!(blocked(true, 0.03) && blocked(false, 0.03) && !blocked(true, -0.04));
+    assert!(blocked(true, 0.016) && blocked(false, 0.016) && !blocked(true, -0.054));
 }
 
 #[test]
@@ -318,8 +476,8 @@ fn many_arrows_hit_the_same_people_on_one_core_and_on_many() {
 struct Wall;
 
 impl Ground for Wall {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -341,7 +499,7 @@ fn a_wall_stops_an_arrow() {
         mission.step(&Wall);
     }
     assert!(mission.take_blows().is_empty());
-    assert!(mission.missiles[0].lies && (mission.missiles[0].at.y - 7.0).abs() < 1e-3);
+    assert!(mission.missiles[0].lies && (mission.missiles[0].at.y - 7.02).abs() < 1e-3);
 }
 
 #[test]
@@ -396,15 +554,15 @@ fn a_game_may_have_its_own_rule_for_shots_and_there_is_an_end_to_missiles() {
 }
 
 #[test]
-fn an_arrow_is_gone_where_it_falls_into_the_water() {
+fn an_arrow_that_falls_into_the_water_is_told_of_once_and_flies_on() {
     let mut mission = field(500.0, &[BOW, ARROWS], &[]);
     mission.water = 0.5;
     shoot(&mut mission, 0, 0.0, 1.6);
     go(&mut mission, 5.0);
     let dives = mission.take_dives();
     let [arrow] = dives[..] else { panic!("{dives:?}") };
-    assert!((arrow.at.z - 0.5).abs() < 1e-3 && (18.0..27.0).contains(&arrow.at.y), "{}", arrow.at);
-    assert!(mission.missiles.is_empty() && mission.take_dives().is_empty());
+    assert!(arrow.at.distance(Vec3::new(0.0, 28.571, 0.5)) < 0.02, "{}", arrow.at);
+    assert!(mission.missiles[0].lies && mission.missiles[0].at.y > 34.0);
 }
 
 #[test]
@@ -436,6 +594,7 @@ fn a_crossbow_that_was_put_away_is_as_empty_as_it_was() {
     mission.wield(0, Some(0));
     assert_eq!(empty(&mission), [true, false]);
     // It is loaded once he has done all of it.
+    mission.agents.controls[0].attack = Some(Way::Thrust);
     go(&mut mission, 0.5);
     assert_eq!((mission.agents.doing[0].attack, empty(&mission)[0]), (Attack::Reloading, true));
     go(&mut mission, 1.0);
@@ -463,6 +622,9 @@ fn it_is_told_when_somebody_loads_his_weapon_and_when_he_is_kept_from_it() {
     let mut mission = field(500.0, &[CROSSBOW, BOLTS, SWORD], &[]);
     shoot(&mut mission, 0, 0.3, 1.6);
     go(&mut mission, 0.4);
+    mission.agents.controls[0].attack = Some(Way::Thrust);
+    go(&mut mission, 0.4);
+    mission.agents.controls[0].attack = None;
     mission.wield(0, Some(2));
     go(&mut mission, 1.0);
     let loads = |mission: &mut Mission| -> Vec<Handled> {
@@ -471,6 +633,7 @@ fn it_is_told_when_somebody_loads_his_weapon_and_when_he_is_kept_from_it() {
     };
     assert_eq!(loads(&mut mission), [Handled::Reloads(true), Handled::Reloads(false)]);
     mission.wield(0, Some(0));
+    mission.agents.controls[0].attack = Some(Way::Thrust);
     go(&mut mission, 2.0);
     assert_eq!(loads(&mut mission), [Handled::Reloads(true), Handled::Reloads(false)]);
 }

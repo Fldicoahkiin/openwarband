@@ -28,8 +28,12 @@ const WORLD: f32 = 100_000.0;
 const SCALES: [f32; 2] = [1e-3, 1e3];
 /// Metres from the middle of the largest things to their ends.
 const LARGEST: f32 = 30.0;
-/// Metres from the feet to the eyes.
-pub(crate) const EYES: f32 = 1.6;
+/// Metres from the feet of somebody of the usual size to his eyes, and how much higher they are on a horse of the usual size.
+const EYES: [f32; 2] = [1.5, 0.9];
+/// Metres from his eyes to what he uses, to what he picks up, and to the feet of somebody to whom he talks.
+const USES: f32 = 2.7;
+pub(crate) const PICKS_UP: f32 = 3.5;
+const TALKS: f32 = 3.5;
 /// Metres from the middle of a thing within which it takes along whoever stands on it.
 const CARRIES: f32 = 60.0;
 
@@ -78,6 +82,9 @@ const ON_USE: f64 = -44.0;
 
 /// `sokf_` that say what a thing does in a mission.
 mod sokf {
+    pub const MISSILES_NOT_ATTACHED: u64 = 0x8_0000;
+    /// What `sokf_type_mask` leaves of a ladder.
+    pub const LADDER: u64 = 0xb;
     pub const INVISIBLE: u64 = 0x4000;
     pub const DESTRUCTIBLE: u64 = 0x8000;
     pub const DONT_MOVE_AGENT_OVER: u64 = 0x20_0000;
@@ -99,6 +106,16 @@ impl PropKind {
             }
         };
         table.rows("props").iter().map(kind).collect()
+    }
+
+    /// Whether nothing that was shot stays in it.
+    pub fn keeps_nothing(&self) -> bool {
+        self.flags & sokf::MISSILES_NOT_ATTACHED != 0
+    }
+
+    /// Whether people climb on it: `sokf_type_ladder`.
+    pub fn is_ladder(&self) -> bool {
+        self.flags & 0xff == sokf::LADDER
     }
 
     pub fn is_destructible(&self) -> bool {
@@ -424,7 +441,19 @@ pub struct Things {
     passed: f64,
 }
 
+impl Thing {
+    /// The row of a prop in its table.
+    fn prop_kind<'k>(&self, kinds: &'k [PropKind]) -> Option<&'k PropKind> {
+        kinds.get(usize::try_from(self.kind).ok().filter(|_| self.sort.is_prop())?)
+    }
+}
+
 impl Things {
+    /// What kind of prop one of them is.
+    pub(crate) fn kind<'k>(&self, id: ThingId, kinds: &'k [PropKind]) -> Option<&'k PropKind> {
+        self.all.get(id)?.prop_kind(kinds)
+    }
+
     pub fn len(&self) -> usize {
         self.all.len()
     }
@@ -638,8 +667,7 @@ impl Mission {
 
     /// The row of a prop in its table.
     pub fn prop_kind(&self, thing: &Thing) -> Option<&PropKind> {
-        let kind = usize::try_from(thing.kind).ok().filter(|_| thing.sort.is_prop())?;
-        self.rules.props.get(kind)
+        thing.prop_kind(&self.rules.props)
     }
 
     /// Puts up what the file of a scene lists, in its order. The answer is how many of them there is no room
@@ -1029,18 +1057,24 @@ impl Mission {
         }
     }
 
+    /// Where the eyes of somebody are.
+    pub(crate) fn eyes_of(&self, id: AgentId) -> Vec3 {
+        let horse = self.agents.riding[id].horse.map_or(0.0, |horse| self.size(horse));
+        self.agents.at(id) + Vec3::Z * (EYES[0] * self.size(id) + EYES[1] * horse)
+    }
+
     /// Whom somebody could talk to: the nearest one right before him.
     pub fn person_ahead(&self, id: AgentId) -> Option<AgentId> {
         let agents = &self.agents;
         let (at, yaw) = (agents.frame(id).at, agents.bodies[id].look.x);
-        let ahead = Quat::from_rotation_z(yaw) * Vec3::Y;
+        let (ahead, eyes) = (Quat::from_rotation_z(yaw) * Vec3::Y, self.eyes_of(id));
         let way = |other: AgentId| agents.frame(other).at - at;
         let good = |other: &AgentId| {
             let way = way(*other);
             *other != id
                 && agents.kinds[*other] == Kind::Human
                 && agents.is_alive(*other)
-                && way.length() < self.walking.uses
+                && agents.frame(*other).at.distance(eyes) < TALKS
                 && way.normalize_or(ahead).dot(ahead) > 0.7
         };
         agents.iter().filter(good).min_by(|a, b| way(*a).length().total_cmp(&way(*b).length()))
@@ -1053,8 +1087,8 @@ impl Mission {
         }
         let look = self.agents.bodies[id].look;
         let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
-        let eye = self.agents.at(id) + Vec3::Z * EYES;
-        let seen = ground.touches(eye, eye + ahead * self.walking.uses)?.thing?;
+        let eye = self.eyes_of(id);
+        let seen = ground.touches(eye, eye + ahead * USES)?.thing?;
         // The scene may have more than there was room for in the list.
         let thing = self.things.get(seen).filter(|_| self.things.usable.contains(&seen))?;
         (thing.usable_at <= self.time).then_some(seen)

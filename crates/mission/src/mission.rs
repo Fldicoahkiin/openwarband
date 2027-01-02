@@ -5,9 +5,10 @@ use crate::{
     Laws, Leaps, Missile, Mounts, Moves, Paths, PropKind, Shooting, Things, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
     mind::{Field, Glance},
+    onward::{Around, Onward, Stride},
     past::Past,
     rules::Asks,
-    step::{Does, Gait, Squares},
+    step::{Does, Squares},
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_table::{Parameters, Words, say};
@@ -190,8 +191,13 @@ pub struct Mission {
     /// When each of the three clocks for scripts was set to 0.
     pub clocks: [f64; 3],
     pub time_speed: f32,
-    /// It rains, which is bad for bows and crossbows.
+    /// It rains, which is bad for bows and crossbows, and whoever goes gets on more slowly.
     pub rains: bool,
+    /// The time of the day, from 0 to 24, and how far one can see in the fog: 0 if there is none.
+    pub hour: f32,
+    pub fog: f32,
+    /// The player sees through his own eyes, so that his body points to where he looks.
+    pub sees_as_player: bool,
     /// The speed that it goes to, and how much it changes in a second.
     pub(crate) slows: Option<(f32, f32)>,
     pub(crate) entries: BTreeMap<i64, Entry>,
@@ -258,12 +264,14 @@ pub struct Mission {
 /// begins without them, and two missions are the same whatever is in them.
 #[derive(Debug, Default)]
 pub(crate) struct Lists {
-    /// What becomes of everybody who walks by himself, and where he wants to go.
-    pub gaits: Vec<Gait>,
-    /// Where everybody stands who has not gone anywhere, and the [`crate::Ground::changes`] and the radius of people with which
-    /// that was found out. He stays there as long as both are the same.
+    /// Where everybody wants to get who walks by himself, who is around him, and what he keeps of it.
+    pub onward: Vec<Onward>,
+    pub around: Around,
+    pub strides: Vec<Stride>,
+    /// Where everybody stands who has not gone anywhere, and the [`crate::Ground::changes`] with which that was found out. He stays
+    /// there as long as they are the same.
     pub rests: Vec<Option<Vec3>>,
-    pub rested: Option<(u64, f32)>,
+    pub rested: Option<u64>,
     /// The numbers of everybody, what is known about each of them, and who is alive.
     pub numbers: Vec<AgentId>,
     pub glances: Vec<Glance>,
@@ -275,7 +283,6 @@ pub(crate) struct Lists {
     pub taken: Vec<u32>,
     /// Everybody who is alive in the squares of the ground, to find enemies.
     pub field: Field,
-    pub squares: Squares,
     /// Everybody who is alive, and how wide the squares are, or 0 once people have moved.
     pub people: Squares,
     pub gathered: f32,
@@ -319,6 +326,9 @@ impl Mission {
             clocks: [0.0; 3],
             time_speed: 1.0,
             rains: false,
+            hour: 12.0,
+            fog: 0.0,
+            sees_as_player: false,
             slows: None,
             entries: BTreeMap::new(),
             relations: BTreeMap::new(),

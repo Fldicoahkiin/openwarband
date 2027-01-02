@@ -1,10 +1,12 @@
 //! The rules of fights against what the program of the original makes of the same numbers.
 //!
 //! The examples come from the game, so they are not here: `OPENWARBAND_REFERENCE` names the folder that has them as
-//! `rules/damage.jsonl` and `rules/melee.jsonl`, with one example in each line.
+//! `rules/damage.jsonl` and so on, one file for each page of rules and one example in each line.
 
 mod damage;
 mod melee;
+mod ranged;
+mod walking;
 
 use glam::{Vec2, Vec3};
 use openwarband_mission::{ItemType, Way};
@@ -64,6 +66,11 @@ impl Example {
     /// Chance, from the seed of the example.
     pub fn chance(&self) -> Chance {
         Chance(self.of("seed").as_u64().unwrap() as u32)
+    }
+
+    /// What the program makes of it, if that is one number.
+    pub fn only(&self) -> f32 {
+        number(&self.got)
     }
 
     /// Whether an answer is as near to that of the program as it has to be.

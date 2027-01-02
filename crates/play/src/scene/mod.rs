@@ -22,7 +22,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-pub use walk::{Walk, Walker};
+pub use walk::{Pace, Walk, Walker};
 
 /// A shape that has been added, until it is removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,6 +38,8 @@ pub struct Ground {
     /// Upwards.
     pub normal: DVec3,
     pub material: MaterialId,
+    /// What of the scene it belongs to, by the numbers of [`Scene::add_parted_shape`].
+    pub part: u32,
 }
 
 /// Where a ray or a capsule meets something.
@@ -60,7 +62,8 @@ pub struct Hit {
 
 impl Hit {
     fn ground(self) -> Ground {
-        Ground { height: self.point.z, normal: self.normal, material: self.material }
+        let Self { point, normal, material, part, .. } = self;
+        Ground { height: point.z, normal, material, part }
     }
 }
 

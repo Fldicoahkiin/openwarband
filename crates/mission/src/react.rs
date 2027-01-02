@@ -7,9 +7,8 @@ use crate::{
     fight::Effect,
     itp,
     melee::{self, Heft, Stops, Weight},
-    step::wrap,
 };
-use glam::{Quat, Vec3, Vec3Swizzles};
+use glam::{Quat, Vec3};
 use std::collections::BTreeMap;
 
 /// Seconds for which somebody cannot control himself who was pushed, and whose horse has fallen under him.
@@ -86,8 +85,10 @@ fn place_of(bone: usize) -> usize {
     }
 }
 
-/// The bones of the right arm.
-const RIGHT_ARM: std::ops::RangeInclusive<usize> = 15..=19;
+/// A weapon that goes so much to the right of somebody makes him fall there: within about 73 degrees.
+const FALLS_RIGHT: f32 = 0.3;
+/// He stumbles to a side to which a blow goes within 60 degrees.
+const ASIDE: f32 = 0.5;
 
 impl Mission {
     /// Of several blows that somebody gets in the same step, only the hardest one counts.
@@ -288,7 +289,7 @@ impl Mission {
                     0 if strikes && self.draw(to) < 0.3 => 2,
                     0 => 1,
                     2 => 3,
-                    _ if strikes && RIGHT_ARM.contains(&blow.bone) => 4,
+                    _ if strikes && self.to_the_right(blow) > FALLS_RIGHT => 4,
                     _ => 5,
                 }]
             }
@@ -315,8 +316,8 @@ impl Mission {
             horse: blow.horse.is_some(),
             kick: blow.how.kick,
             crushed: blow.how.crushed,
-            always: false,
-            along: -blow.from,
+            always: blow.how.falls,
+            along: blow.along,
         };
         let doing = &self.agents.doing[to];
         let legs = doing.channels[0].action();
@@ -354,6 +355,7 @@ impl Mission {
         }
         if let Some(push) = reaction.push {
             self.push(to, push);
+            self.agents.strides[to].pushed_by = Some(blow.by);
         }
     }
 
@@ -402,15 +404,21 @@ impl Mission {
         }
     }
 
-    /// From where somebody is hit, by the numbers of [`SIDES`]. Whatever comes from behind comes from nowhere else.
+    /// How much of where a blow goes is to the right of whoever it hits, from -1 to 1.
+    fn to_the_right(&self, blow: &Blow) -> f32 {
+        self.agents.frame(blow.to).axes.x_axis.dot(blow.along)
+    }
+
+    /// How somebody stumbles, by the numbers of [`SIDES`]. Whatever comes from behind him does so in one way, and otherwise it
+    /// depends on where the blow goes.
     fn side(&self, blow: &Blow) -> usize {
-        let yaw = self.agents.frame(blow.to).yaw();
-        let way = blow.from.xy();
-        let aside = wrap((-way.x).atan2(way.y) - yaw);
-        match aside {
-            _ if aside.abs() > std::f32::consts::FRAC_PI_2 => BACK,
-            _ if aside.abs() <= std::f32::consts::FRAC_PI_4 => FRONT,
-            _ => usize::from(aside < 0.0),
+        if self.agents.frame(blow.to).axes.y_axis.dot(blow.from) < 0.0 {
+            return BACK;
+        }
+        match self.to_the_right(blow) {
+            right if right > ASIDE => 1,
+            right if right < -ASIDE => 0,
+            _ => FRONT,
         }
     }
 }

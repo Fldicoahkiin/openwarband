@@ -379,6 +379,7 @@ impl Mission {
             damage: if blocked { 0.0 } else { beyond },
             at,
             from: self.from(by, to),
+            along: damage::heading(way, self.has_spear(by), pointed),
             bone,
             beyond,
             met: match guard {
@@ -412,7 +413,7 @@ impl Mission {
         }
         self.meets_one(by, to);
         if beyond < self.interrupts() && weapon.is_some() {
-            self.stop(by, Stops::Held, 1.0);
+            self.stop(by, Stops::Light, 1.0);
         }
     }
 

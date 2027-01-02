@@ -83,6 +83,7 @@ fn blow() -> Blow {
         damage: 15.0,
         at: Vec3::Z,
         from: Vec3::Y,
+        along: Vec3::NEG_Y,
         bone: 8,
         beyond: 15.0,
         met: Defence::None,

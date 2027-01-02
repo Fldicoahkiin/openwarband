@@ -4,9 +4,7 @@
 
 The files of Warband do not say everything about how fast people walk, how high they jump or what they do when they are hit. The numbers here were measured in the running game: Warband 1.174 with WSE2 1.1.5.9 (64-bit) and the original module.
 
-For [health](#health) and for [blows](#hits), the engine goes by the rules of the original, and the numbers here are a check of them: each section says what the rules give for the same case. For walking, jumping and turning it still goes by the numbers themselves, except where there is a `[ ]`. What can be changed there is in the [`walk`](parameters.md#walk) parameters.
-
-- [ ] Walking backwards and sideways and a crowd against one man go by the numbers on this page too.
+The engine goes by the rules of the original. The numbers here are a check of them: each section says what the rules give for the same case. Where both differ and nobody knows why yet, there is a `[ ]`.
 
 Contents:
 
@@ -24,24 +22,27 @@ Contents:
 
 These are people without equipment, with an agility of 5 and no athletics. Distances in this section are in metres and speeds in metres a second. Slopes are right to 0.1 degrees and heights to 2 millimetres.
 
-| | Passes | Does not pass |
-|---|---|---|
-| Height of a step | 0.56 | 0.57 |
-| Slope | 61.5 degrees | 64 degrees |
-| Lower edge of a beam above the ground | 1.64 | 1.63 |
-| Gap between two walls | 0.615 | 0.595 |
+Their size was not read. A beam at 1.635 fits people of 0.92 of the usual size, and the numbers by the rule are for those.
 
-- Somebody who walks into a wall stops with the middle of the body 0.355 from it.
-- A step of up to 0.5 slows nobody down before it is reached. Getting onto it takes 0.8 to 0.9 seconds, at about 2.4 along the ground.
-- [ ] A step of 0.55 slows people down before they reach it.
+| | Passes | Does not pass | By the rule |
+|---|---|---|---|
+| Height of a step | 0.56 | 0.57 | From 0.39 on, an edge touches the round lower end of the body. In this engine the body gets over 0.46 |
+| Slope | 61.5 degrees | 64 degrees | None is too steep by itself. From 64.2 degrees on, the lower end of the body touches it |
+| Lower edge of a beam above the ground | 1.64 | 1.63 | 1.634 |
+| Gap between two walls | 0.615 | 0.595 | 0.6 |
 
-Speed along the slope on the way up. On level ground the same people do 3.2 to 3.4:
+- [ ] Steps between 0.46 and 0.56 stop these people in this engine, and did not in the original. The rule says that the round end slides up a little, and not how far.
+- [ ] Somebody who walks into a wall stopped with the middle of the body 0.355 from it. By the rule it is 0.3.
+- A step of up to 0.5 slows nobody down before it is reached. Getting onto it takes 0.8 to 0.9 seconds, at about 2.4 along the ground. By the rule people lose up to 45 in 100 of their speed while they come up, and they come up by 4.5 metres a second at most.
+
+Speed along the slope on the way up, for people who have run for three seconds:
 
 | Slope | 35 | 40 | 45 | 50 | 55 | 60 |
 |---|---|---|---|---|---|---|
-| Speed | 2.35 | 2.24 | 2.17 | 2.15 | 2.04 | 2.24 |
+| Measured | 2.35 | 2.24 | 2.17 | 2.15 | 2.04 | 2.24 |
+| By the rule | 2.35 | 2.25 | 2.18 | 2.14 | 2.14 | 2.18 |
 
-[ ] From 62 degrees on people still get up, but suddenly much slower, and only 64 degrees stop them. Metres gained in height every second:
+From 62 degrees on people got up much slower all at once, and only 64 degrees stopped them. Metres gained in height every second:
 
 | Slope | 61.5 | 62 | 62.5 | 63 | 63.5 | 64 |
 |---|---|---|---|---|---|---|
@@ -51,49 +52,50 @@ The player, with the forward key held down for 3 seconds:
 
 | Seconds since the key | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 to 2.0 | 2.2 | 2.5 | 2.8 |
 |---|---|---|---|---|---|---|---|---|
-| Speed | 0.96 | 1.65 | 2.37 | 2.87 | 2.93 | 3.07 | 3.24 | 3.42 |
+| Measured | 0.96 | 1.65 | 2.37 | 2.87 | 2.93 | 3.07 | 3.24 | 3.42 |
+| By the rule | 0.73 | 1.47 | 2.20 | 2.93 | 2.96 | 3.08 | 3.26 | 3.44 |
 
-After the key is let go, the player loses about 0.7 every 0.1 seconds and stands still after about 0.5 seconds.
+After the key is let go, the player loses about 0.7 every 0.1 seconds and stands still after about 0.5 seconds. By the rule it is 0.73, and 0.47 seconds.
 
 <a id="speed"></a>
 ## Running speed
 
-How fast an infantryman runs straight ahead on level ground follows from his agility, athletics and the weight of his things, in metres a second:
+How fast an infantryman runs straight ahead on level ground follows from his agility, athletics and the weight of his things. After three seconds on his way it is, in metres a second:
 
 ```text
-0.0291 × (90 + (28 + 0.7 × agility + 3 × athletics) ÷ (1 + weight ÷ 80))
+1.2 × 2.5 × (0.9 + (0.7 × agility + 3 × athletics + 25) × 0.7 ÷ (weight + 70))
 ```
 
-A point of athletics is worth a little more than four points of agility. Weight costs more speed the more athletics people have. At agility 30 and athletics 10, they are about 1% slower than this says.
+The weapon in his hand adds 2.5 × weight × length to the weight. With `can_run_faster_with_skills = 1` in `module.ini`, agility and athletics count for more, and so does the weight.
 
-| Agility | Athletics | Weight | Original | By the formula |
+| Agility | Athletics | Weight | Measured | By the rule |
 |---|---|---|---|---|
-| 24 | 5 | 0 | 4.36 | 4.36 |
-| 10 | 9 | 0 | 4.41 | 4.42 |
-| 10 | 0 | 11 | 3.52 | 3.51 |
-| 10 | 0 | 24 | 3.40 | 3.40 |
-| 10 | 5 | 11 | 3.90 | 3.90 |
-| 10 | 5 | 24 | 3.74 | 3.74 |
+| 24 | 5 | 0 | 4.36 | 4.40 |
+| 10 | 9 | 0 | 4.41 | 4.47 |
+| 10 | 0 | 11 | 3.52 | 3.53 |
+| 10 | 0 | 24 | 3.40 | 3.41 |
+| 10 | 5 | 11 | 3.90 | 3.92 |
+| 10 | 5 | 24 | 3.74 | 3.75 |
 
 <a id="jumping"></a>
 ## Jumping
 
-The player jumped three times from standing, with the same result: 1.008 metres high and 0.90 seconds in the air. The path is a parabola that starts at 4.44 metres a second under a gravity of 9.80 metres a second squared, and the jump is never more than 4 millimetres away from it.
+The player jumped three times from standing, with the same result: 1.008 metres high and 0.90 seconds in the air, on a parabola that starts at 4.44 metres a second. By the rule a jump begins with 4.5 metres a second, and with a gravity of 9.8 metres a second squared and the air it gets to 1.026 metres and takes 0.92 seconds.
 
 <a id="directions"></a>
 ## Walking backwards and sideways, and turning
 
 These are 80 foot soldiers in a fight, all moved by the AI. They move in eight directions, each with an action of its own, such as `run_backward_left`. Their speed, compared with the same man running forwards:
 
-| Direction | Speed, median |
-|---|---|
-| Running forwards | 1, which is 2.2 to 3.7 m a second for these people |
-| Forwards and to a side | 0.85 |
-| Left, right | 0.83 |
-| Backwards, backwards and to a side | 0.75 |
-| Forwards without running | 0.67 |
+| Direction | Speed, median | By the rule |
+|---|---|---|
+| Running forwards | 1, which is 2.2 to 3.7 m a second for these people | 1, and 1.2 after three seconds |
+| Forwards and to a side | 0.85 | 0.83 |
+| Left, right | 0.83 | 0.81 |
+| Backwards, backwards and to a side | 0.75 | 0.75 |
+| Forwards without running | 0.67 | 0.6 |
 
-A diagonal is exactly 45 degrees. Turning on the spot uses `turn_left` and `turn_right` and reaches about 260 degrees a second, and so does turning while walking.
+A diagonal is exactly 45 degrees. Turning on the spot uses `turn_left` and `turn_right` and reaches about 260 degrees a second, and so does turning while walking. By the rule the computer turns by 276 degrees a second at most, when its body is 55 degrees away from where it looks.
 
 <a id="crowd"></a>
 ## A crowd against one man
@@ -106,11 +108,22 @@ Swadian infantry with nothing but melee weapons are ordered to charge a player w
 | 15 from all sides | 13 | 15 | 0.71 m | 6, 9 | 49 degrees |
 | 30 from the front | 3 | 12 | 0.69 m | 10, 20 | 274 degrees |
 
+In this engine, with people who have the same sword and shield, without armor:
+
+| Arrangement | Within 1.5 m | Within 3 m | Between neighbours, median | Striking at the same time, median | Side with nobody on it |
+|---|---|---|---|---|---|
+| 15 from the front | 4 | 11 | 0.74 m | 3 | 285 degrees |
+| 15 from all sides | 13 | 15 | 0.74 m | 9 | 30 degrees |
+| 30 from the front | 5 | 15 | 0.74 m | 4 | 235 degrees |
+
+By the rule nobody waits behind a friend, and nobody pushes anybody aside: whoever goes loses only the part of his step that leads into somebody else. Two people on foot are 0.74 metres apart.
+
 - They press on the side that they come from, one close behind the other, and do not go around the player.
 - They do not take turns. Half of the time at least 6 to 10 of them are striking.
 - Each one faces the target, with a median error of 1 degree at most.
 - Of those within 3 m, only 1% to 3% are closer than 0.6 m to somebody else.
-- The player is pushed away without walking: 3 to 6 m when they come from the front, less than 1 m when they come from all sides.
+- [ ] The player is pushed away without walking: 3 to 6 m when they come from the front, less than 1 m when they come from all sides. By the rule only blows do that.
+- [ ] Fewer strike at the same time here than in the original when they come from the front.
 - Whoever has javelins or throwing axes stays 14 to 20 m away and throws them. With Nord footmen, that is 3 of 15.
 
 <a id="health"></a>

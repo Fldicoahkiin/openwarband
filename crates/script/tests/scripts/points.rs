@@ -6,7 +6,7 @@ use crate::{
     support::Module,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
-use openwarband_mission::{Frame, Ground, Touch};
+use openwarband_mission::{Footing, Frame, Ground, Touch, Walk};
 use openwarband_script::{Machine, Stage};
 use std::rc::Rc;
 
@@ -19,8 +19,8 @@ struct Field {
 const LEVEL: Field = Field { height: |_| Some(0.0), wall: None };
 
 impl Ground for Field {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -128,8 +128,8 @@ fn bare_ground_may_be_as_steep_as_it_likes() {
 struct Bare(Field);
 
 impl Ground for Bare {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -244,8 +244,8 @@ fn a_point_without_ground_gets_to_some_around_the_middle() {
 struct Costly(std::cell::Cell<u64>);
 
 impl Ground for Costly {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, _: Vec3, _: Vec3) -> Option<Touch> {

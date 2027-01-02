@@ -80,10 +80,11 @@ impl Machine {
         level.min(most).saturating_add(more.unwrap_or(0)).clamp(0, most)
     }
 
-    /// Adds to the skills that count for damage what a script of the module gives somebody more of them.
+    /// Adds to the skills that count in a fight what a script of the module gives somebody more of them.
     pub(crate) fn add_to_skills(&mut self, troop: i64, able: &mut Able) {
         let skills = [
             (23, &mut able.horse_archery),
+            (26, &mut able.shield),
             (33, &mut able.power_draw),
             (34, &mut able.power_throw),
             (35, &mut able.power_strike),

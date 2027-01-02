@@ -1,10 +1,12 @@
-//! What a module writes into its `module.ini` changes what comes of a blow.
+//! What a module writes into its `module.ini` changes what comes of a blow, and how people and horses get on.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use openwarband_mission::{
-    Fighting, Hurts, ItemType, Shooting, Way,
+    Fighting, Horses, Hurts, ItemType, Shooting, Walking, Way,
+    aiming::{self, Aim, Moment},
     damage::{self, Flying, Hit, Impact, Skill, Stroke},
     melee, parameters,
+    walking::{self, Effort, Hands, Limits, Turner},
 };
 use openwarband_module::Settings;
 use openwarband_table::{By, Origin, Parameters};
@@ -118,7 +120,58 @@ fn pierces(parameters: &Parameters) -> f32 {
 type Comes = fn(&Parameters) -> f32;
 
 /// Each setting of `module.ini` that says something about blows, another value for it, and something that comes of it.
-const CHANGES: [(&str, f64, Comes); 19] = [
+/// Metres a second of somebody with 20 points of agility and five of athletics who carries 15 kilograms.
+fn runs(parameters: &Parameters) -> f32 {
+    walking::full_speed(20, 5, 15.0, Walking::of(parameters).runs_by_skills)
+}
+
+/// The share of his speed that somebody has on his way who aims.
+fn aims(parameters: &Parameters) -> f32 {
+    let loads_on_the_way = Walking::of(parameters).loads_on_the_way;
+    let effort = Effort {
+        go: Vec2::Y,
+        walks: false,
+        hands: Hands::Aims,
+        proficiency: 0,
+        loads_on_the_way,
+        hurry: 1.0,
+    };
+    walking::wanted(&effort).length()
+}
+
+/// The damage of somebody who comes down upright at 12 metres a second.
+fn falls(parameters: &Parameters) -> f32 {
+    walking::lands(12.0, -10.0, 1.0, false, Walking::of(parameters).falls)
+}
+
+/// How far somebody turns in a tenth of a second who thrusts in multiplayer.
+fn turns(parameters: &Parameters) -> f32 {
+    let is_tight = Walking::of(parameters).turns_less_online;
+    let who = Turner { strikes: Some((false, false)), is_tight, ..Turner::default() };
+    who.turns(3.0, Limits::default(), 0.1).0
+}
+
+/// How far shots with a crossbow go astray for somebody who walks.
+fn strays(parameters: &Parameters) -> f32 {
+    let aim = Aim {
+        what: ItemType::Crossbow,
+        damage: 40,
+        difficulty: 0,
+        accuracy: 90,
+        quick: 1.0,
+        proficiency: 50,
+        power: 0,
+        riding: 0,
+        horse_archery: 0,
+        rides: false,
+        steady: 1.0,
+        as_firearm: Shooting::of(parameters).as_firearm,
+        by_weapon: 0.08,
+    };
+    aiming::spread(&aim, &Moment { since: 9.0, speed: 3.0, ..Moment::default() }).strays
+}
+
+const CHANGES: [(&str, f64, Comes); 28] = [
     ("melee_damage_speed_power", 1.4, strike),
     ("missile_damage_speed_power", 1.2, arrow),
     ("armor_soak_factor_against_cut", 0.9, |own| behind(own, Hurts::Cut, false)),
@@ -140,10 +193,19 @@ const CHANGES: [(&str, f64, Comes); 19] = [
     ("crush_through_threshold", 3.0, crushes),
     ("shield_penetration_offset", 20.0, pierces),
     ("shield_penetration_factor", 2.0, pierces),
+    ("can_run_faster_with_skills", 1.0, runs),
+    ("can_reload_while_moving", 1.0, aims),
+    ("fall_damage_multiplier", 2.0, falls),
+    ("restrict_attacks_more_in_multiplayer", 1.0, turns),
+    ("horses_rear_with_attack", 0.0, |own| f32::from(u8::from(Horses::of(own).rears))),
+    ("lance_pike_effect_speed", 5.0, |own| Horses::of(own).stopped_from),
+    ("use_crossbow_as_firearm", 1.0, strays),
+    ("use_phased_reload", 1.0, |own| f32::from(u8::from(Shooting::of(own).loads_in_parts))),
+    ("shorter_pistol_aiming", 1.0, |own| f32::from(u8::from(Shooting::of(own).pistol_at_once))),
 ];
 
 #[test]
-fn each_setting_changes_what_comes_of_a_blow() {
+fn each_setting_changes_what_comes_of_it() {
     for (name, other, comes) in CHANGES {
         let mut changed = all();
         let text = format!("{name} = {other}\n");
@@ -170,7 +232,7 @@ fn the_speed_counts_by_no_more_than_its_square() {
 
 #[test]
 #[ignore = "needs OPENWARBAND_MODULES, a folder with a folder for each module"]
-fn blows_go_by_the_settings_of_each_module() {
+fn everything_goes_by_the_settings_of_each_module() {
     let folder: PathBuf =
         std::env::var_os("OPENWARBAND_MODULES").expect("OPENWARBAND_MODULES").into();
     let modules = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
@@ -200,7 +262,7 @@ fn blows_go_by_the_settings_of_each_module() {
             if let Some(parameter) = parameter {
                 // One of these is another value than that of the module, and far enough from it.
                 let is = comes(&own);
-                let changes = [other, other * 0.5, 1.0].into_iter().any(|other| {
+                let changes = [other, other * 0.5, 1.0, 0.0].into_iter().any(|other| {
                     changed.set(By::Module("another".into()), &parameter, other).unwrap();
                     (comes(&changed) - is).abs() > 1e-3
                 });

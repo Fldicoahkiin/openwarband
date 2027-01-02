@@ -516,19 +516,19 @@ fn it_changes_parameters_of_the_engine() {
             let one = &found["values"]["engine.walk.turns"];
             (one["value"].clone(), one["default"].clone(), one["by"].clone())
         };
-        assert_eq!(turns(agent), (json!(6.0), json!(4.5), json!("plugin other")));
+        assert_eq!(turns(agent), (json!(6.0), json!(4.8), json!("plugin other")));
         let set = json!({ "engine.walk.turns": 9999, "engine.walk.brakes": true });
         let set = agent.call("values", json!({ "set": set, "save": "walk" }));
         let now = json!({ "engine.walk.turns": 1000.0, "engine.walk.brakes": true });
         assert_eq!(set["values"], now);
-        assert_eq!(turns(agent), (json!(1000.0), json!(4.5), json!("player")));
+        assert_eq!(turns(agent), (json!(1000.0), json!(4.8), json!("player")));
         // What the plugin has set is not kept with it.
         let kept = std::fs::read_to_string(agent.folder.join("files/values/walk.json")).unwrap();
         assert!(kept.contains("walk.turns") && !kept.contains("walk.first"), "{kept}");
         let wrong = agent.fails("values", json!({ "set": { "engine.walk.brakes": 1 } }));
         assert!(wrong["why"].as_str().unwrap().contains("true or false"), "{wrong}");
         agent.call("values", json!({ "reset": ["engine"] }));
-        assert_eq!(turns(agent).0, 4.5);
+        assert_eq!(turns(agent).0, 4.8);
         let loaded = agent.call("values", json!({ "load": "walk" }));
         assert_eq!(loaded["values"]["engine.walk.turns"], 1000.0, "{loaded}");
     });

@@ -75,6 +75,7 @@ fn a_blow_on_the_server_has_the_same_effect_for_all() {
         damage: 500.0,
         at: Vec3::Z,
         from: Vec3::Y,
+        along: Vec3::NEG_Y,
         bone: 9,
         blocked: false,
         beyond: 0.0,

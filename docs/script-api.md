@@ -156,7 +156,7 @@ Gives a table. nil when the whole way is free.
 <a id="plugin-scene-walk"></a>
 ## `plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`
 
-Moves something that walks. It slides along walls, goes up and down steps of up to 56 cm and slopes of up to 62 degrees like the people of the original, stays on the ground in between, and goes nowhere where its head has no room. A wall ahead stops it with its middle `radius` away. At its sides it is narrower, 85 % of that, so with a radius of 0.355 it passes between two walls that are 61 cm apart.
+Moves something that walks. It slides along walls and edges, goes up and down steps and slopes, stays on the ground in between, and goes nowhere where its head has no room. Every wall stays `radius` away from its middle, so a gap has to be twice as wide. People of the original have a radius of 0.3, and a height of 1.75 if they are of the usual size. With these it gets up steps of 52 cm and slopes of 66 degrees, and the more the higher it is.
 
 | | | |
 |---|---|---|

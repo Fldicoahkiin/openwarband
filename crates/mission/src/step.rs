@@ -5,13 +5,14 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Attack, CONFIG, Carry, Flags, Flight, Hurts, Kind, Mission, Paces, Rule, Rulebook,
-    Start, Status, Swing, ThingId, Way,
+    AgentId, Attack, CONFIG, Carry, Flags, Flight, Hurts, Kind, Mission, Paces, Rulebook, Start,
+    Status, Swing, ThingId, Way,
     agents::{Agents, Doing},
-    extras, fight,
+    extras, fight, horses,
     law::Law,
     moves::{self, Going},
     ride, shoot,
+    walking::{self, Gait},
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -44,23 +45,72 @@ pub struct Control {
     pub carries: Option<Carry>,
 }
 
-/// Something upright that is moved along a way.
+/// Somebody who goes on for a moment, or a horse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walk {
     pub foot: Vec3,
-    pub radius: f32,
+    /// Metres along the map, and up or down as well for whoever is in the air.
     pub way: Vec3,
+    /// How large he is, compared with others.
+    pub size: f32,
+    /// Where a horse points: radians to the left of Y. It is as long as it is.
+    pub points: Option<f32>,
+    /// How fast he goes, in metres a second, and for how long.
+    pub speed: f32,
+    pub seconds: f32,
+    pub floats: bool,
+    /// How high the water stands, for somebody who rather stays where he is than go down a cliff or too deep into it.
+    pub shuns: Option<f32>,
+}
+
+impl Walk {
+    /// A person of the usual size who goes there at once.
+    pub fn person(foot: Vec3, way: Vec3) -> Self {
+        let (speed, seconds) = (0.0, 1.0);
+        Self { foot, way, size: 1.0, points: None, speed, seconds, floats: false, shuns: None }
+    }
+}
+
+/// Where somebody has got to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footing {
+    pub at: Vec3,
+    /// The ground under his feet. Nothing in the air.
+    pub under: Option<Under>,
+    /// He has left the ground, and it is far below.
+    pub is_deep: bool,
+}
+
+/// What somebody stands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Under {
+    /// Upwards.
+    pub normal: Vec3,
+    /// The thing of the mission that it belongs to, or whether it is the bare ground.
+    pub thing: Option<ThingId>,
+    pub is_terrain: bool,
+}
+
+impl Footing {
+    /// On level ground that belongs to nothing.
+    pub fn level(at: Vec3) -> Self {
+        let under = Under { normal: Vec3::Z, thing: None, is_terrain: false };
+        Self { at, under: Some(under), is_deep: false }
+    }
+
+    pub fn in_the_air(at: Vec3) -> Self {
+        Self { at, under: None, is_deep: false }
+    }
 }
 
 /// The ground and the walls of a scene.
 pub trait Ground {
-    /// Moves something upright with this radius along a way, up steps and along walls. The answer is where
-    /// its foot is then.
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3;
+    /// Moves somebody along his way, up steps and along walls.
+    fn walk(&self, walk: &Walk) -> Footing;
 
     /// The same for many, none of whom is in the way of another.
-    fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
-        walks.iter().map(|walk| self.walk(walk.foot, walk.radius, walk.way)).collect()
+    fn walk_all(&self, walks: &[Walk]) -> Vec<Footing> {
+        walks.iter().map(|walk| self.walk(walk)).collect()
     }
 
     /// A number that is another one as soon as anything has changed on which or against which somebody walks. Nothing if nobody
@@ -116,8 +166,12 @@ impl Ground for Level {
         Some(0)
     }
 
-    fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
-        (foot + way).with_z(0.0)
+    fn walk(&self, walk: &Walk) -> Footing {
+        let to = walk.foot + walk.way;
+        match walk.floats && to.z > 0.0 {
+            true => Footing::in_the_air(to),
+            false => Footing::level(to.with_z(0.0)),
+        }
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -130,39 +184,14 @@ impl Ground for Level {
     }
 }
 
-pub static WALKING: [Parameter; 23] = [
-    Parameter::number("agent.speed", 2.62, [0.0, 100.0], Origin::Measured, || {
-        say!(
-            "Metres a second that everybody runs, whatever he can and carries.",
-            "跑步的底数，每秒多少米，和属性、负重都无关。"
-        )
-    }),
-    Parameter::number("agent.speed_light", 0.815, [0.0, 100.0], Origin::Measured, || {
-        say!("What comes to that for somebody who carries nothing.", "什么都不带时再加多少。")
-    }),
-    Parameter::number("agent.speed_by_agility", 0.0204, [0.0, 10.0], Origin::Measured, || {
-        say!("What each point of agility adds to it.", "敏捷每一点再加多少。")
-    }),
-    Parameter::number("agent.speed_by_athletics", 0.0873, [0.0, 10.0], Origin::Measured, || {
-        say!("What each level of athletics adds to it.", "跑动每一级再加多少。")
-    }),
-    Parameter::number("agent.weight", 80.0, [0.1, 10000.0], Origin::Measured, || {
-        say!(
-            "The weight of his things that takes half of the last three away.",
-            "身上的东西多重时，上面三项减半。"
-        )
-    }),
-    Parameter::number("agent.uses", 2.5, [0.0, 100.0], Origin::Unknown, || {
-        say!(
-            "Metres from which somebody can use a door, a ladder or a winch.",
-            "门、梯子、绞盘这些东西，离多少米以内能用。"
-        )
-    }),
+const INI: &str = "module.ini";
+
+pub static WALKING: [Parameter; 10] = [
     Parameter::number(
         "agent.dropped",
         180.0,
         [1.0, 86400.0],
-        Origin::File("module.ini", "mission_object_prune_time"),
+        Origin::File(INI, "mission_object_prune_time"),
         || {
             say!(
                 "Seconds for which a weapon stays on the ground that somebody has dropped.",
@@ -170,7 +199,7 @@ pub static WALKING: [Parameter; 23] = [
             )
         },
     ),
-    Parameter::number("agent.jumps", 4.44, [0.0, 100.0], Origin::Measured, || {
+    Parameter::number("agent.jumps", 4.5, [0.0, 100.0], Origin::Program, || {
         say!("Metres a second upwards with which a jump begins.", "起跳时每秒向上多少米。")
     }),
     Parameter::number(
@@ -209,106 +238,88 @@ pub static WALKING: [Parameter; 23] = [
             )
         },
     ),
-    Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
-        say!("The share of it for whoever walks.", "走路是跑步的多少。")
-    }),
-    Parameter::number("agent.aslant", 0.85, [0.0, 1.0], Origin::Measured, || {
-        say!("The share for running ahead and aside.", "斜着向前跑是多少。")
-    }),
-    Parameter::number("agent.aside", 0.83, [0.0, 1.0], Origin::Measured, || {
-        say!("The share for running to the side.", "向左右跑是多少。")
-    }),
-    Parameter::number("agent.backwards", 0.75, [0.0, 1.0], Origin::Measured, || {
-        say!("The share for going backwards.", "倒着走是多少。")
-    }),
-    Parameter::number("agent.first", 0.83, [0.0, 1.0], Origin::Measured, || {
-        say!("The share for the first two seconds on the way.", "上路头两秒是多少。")
-    }),
-    Parameter::number("agent.gains", 7.3, [0.1, 1000.0], Origin::Measured, || {
-        say!("Metres a second that he gets faster in a second.", "加速：每秒快多少米每秒。")
-    }),
-    Parameter::number("agent.loses", 7.0, [0.1, 1000.0], Origin::Measured, || {
-        say!("The same for getting slower.", "减速：每秒慢多少米每秒。")
-    }),
-    Parameter::number("agent.turns", 4.5, [0.0, 1000.0], Origin::Measured, || {
-        say!("Radians a second that he turns at most.", "转身最快每秒多少弧度。")
-    }),
-    Parameter::number("agent.radius", 0.355, [0.0, 10.0], Origin::Measured, || {
+    Parameter::number("agent.radius", 0.37, [0.0, 10.0], Origin::Program, || {
         say!(
-            "Metres around his middle that belong to him. Walls and other people stay outside.",
-            "身体中间往外多少米是他占的地方，墙和别人都进不来。"
+            "Metres around his middle that belong to him. Others stay outside.",
+            "身体中间往外多少米是他占的地方，别人进不来。"
         )
     }),
-    Parameter::number("agent.stride", 1.48, [0.1, 10.0], Origin::Measured, || {
-        say!("Metres for each round of the legs of somebody who walks.", "走路时腿每一轮走多少米。")
-    }),
-    Parameter::number("agent.run_rounds", 0.5, [0.0, 10.0], Origin::Measured, || {
-        say!(
-            "Rounds a second of the legs of somebody who runs, however slowly.",
-            "跑步时不管多慢，腿每秒至少转几轮。"
-        )
-    }),
-    Parameter::number("agent.run_rounds_by_speed", 0.25, [0.0, 10.0], Origin::Measured, || {
-        say!("More of them for each metre a second.", "速度每多一米每秒，每秒多转几轮。")
-    }),
+    Parameter::number(
+        "agent.runs_by_skills",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "can_run_faster_with_skills"),
+        || {
+            say!(
+                "With 1, agility and athletics make people on foot faster than usual, and what they carry slower.",
+                "写 1 时，敏捷和跑动让步行的人快得更多，负重也让他们慢得更多。"
+            )
+        },
+    ),
+    Parameter::number(
+        "agent.loads_on_the_way",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "can_reload_while_moving"),
+        || {
+            say!(
+                "With 1, whoever aims or loads a crossbow or a firearm goes on meanwhile, but slowly.",
+                "写 1 时，瞄准或装填弩和枪时还能走，只是慢。"
+            )
+        },
+    ),
+    Parameter::number(
+        "agent.falls",
+        1.0,
+        [0.0, 1000.0],
+        Origin::File(INI, "fall_damage_multiplier"),
+        || say!("The damage of a fall, as a factor.", "坠落的伤害乘多少。"),
+    ),
+    Parameter::number(
+        "agent.turns_less_online",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "restrict_attacks_more_in_multiplayer"),
+        || {
+            say!(
+                "With 1, whoever thrusts or strikes from above in multiplayer turns by 11 radians a second at most, and not by 16.",
+                "写 1 时，联机中直刺和从上打的人每秒最多转 11 弧度，不是 16。"
+            )
+        },
+    ),
 ];
 
 /// [`WALKING`] at present.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walking {
-    pub uses: f32,
     pub jumps: f32,
     pub jumps_again: f32,
     pub switches_again: f32,
     pub dropped_by_all: f32,
     pub dropped: f32,
-    pub speed: f32,
-    pub speed_light: f32,
-    pub speed_by_agility: f32,
-    pub speed_by_athletics: f32,
-    pub weight: f32,
-    pub walks: f32,
-    pub aslant: f32,
-    pub aside: f32,
-    pub backwards: f32,
-    pub first: f32,
-    pub gains: f32,
-    pub loses: f32,
-    pub turns: f32,
     pub radius: f32,
-    pub stride: f32,
-    pub run_rounds: f32,
-    pub run_rounds_by_speed: f32,
+    pub runs_by_skills: bool,
+    pub loads_on_the_way: bool,
+    pub falls: f32,
+    pub turns_less_online: bool,
     pub blend: f32,
 }
 
 impl Walking {
     pub fn of(parameters: &Parameters) -> Self {
         let number = |name| parameters.value(name) as f32;
+        let is_on = |name| parameters.is_on(name);
         Self {
-            uses: number("agent.uses"),
             jumps: number("agent.jumps"),
             jumps_again: number("agent.jumps_again"),
             switches_again: number("agent.switches_again"),
             dropped_by_all: number("agent.dropped_by_all"),
             dropped: number("agent.dropped"),
-            speed: number("agent.speed"),
-            speed_light: number("agent.speed_light"),
-            speed_by_agility: number("agent.speed_by_agility"),
-            speed_by_athletics: number("agent.speed_by_athletics"),
-            weight: number("agent.weight"),
-            walks: number("agent.walks"),
-            aslant: number("agent.aslant"),
-            aside: number("agent.aside"),
-            backwards: number("agent.backwards"),
-            first: number("agent.first"),
-            gains: number("agent.gains"),
-            loses: number("agent.loses"),
-            turns: number("agent.turns"),
             radius: number("agent.radius"),
-            stride: number("agent.stride"),
-            run_rounds: number("agent.run_rounds"),
-            run_rounds_by_speed: number("agent.run_rounds_by_speed"),
+            runs_by_skills: is_on("agent.runs_by_skills"),
+            loads_on_the_way: is_on("agent.loads_on_the_way"),
+            falls: number("agent.falls"),
+            turns_less_online: is_on("agent.turns_less_online"),
             blend: number("action.blend"),
         }
     }
@@ -322,43 +333,12 @@ impl Default for Walking {
     }
 }
 
-/// The share of his speed that somebody loses in a second who slides because something has pushed him.
-const SLIDES: f32 = 0.75;
-
-/// Seconds on his way for which somebody has only the first share of his speed, and in which he gets the
-/// rest.
-const FIRST: f32 = 2.0;
-const THEN: f32 = 1.0;
-
-/// Metres a second that somebody runs straight ahead. What he can adds to it, and what he carries takes from
-/// what that adds.
-pub(crate) fn run(mission: &Mission, id: AgentId) -> f32 {
-    let (walking, agents) = (&mission.walking, &mission.agents);
-    let (kinds, gear, able) = (&mission.rules.items, &agents.gear[id], &agents.able[id]);
-    if agents.kinds[id] == Kind::Horse {
-        return mission.gallop(id);
-    }
-    let light = walking.speed_light
-        + able.agility.max(0) as f32 * walking.speed_by_agility
-        + able.athletics.max(0) as f32 * walking.speed_by_athletics;
-    walking.speed + light / (1.0 + gear.weight(kinds) / walking.weight.max(0.1))
-}
-
-/// Metres a second that somebody can go this way: the usual rule for [`crate::Laws`].
+/// Metres a second that somebody can go the way that he wants to go: the usual rule for [`crate::Laws`].
 pub(crate) fn speed(mission: &Mission, id: AgentId) -> f32 {
-    let (walking, agents) = (&mission.walking, &mission.agents);
-    let control = &agents.controls[agents.riding[id].rider.unwrap_or(id)];
-    let (right, ahead) = (control.go.x.abs() > 0.5, control.go.y);
-    let way = match () {
-        () if ahead < -0.5 => walking.backwards,
-        () if control.walks => walking.walks,
-        () if right && ahead > 0.5 => walking.aslant,
-        () if right => walking.aside,
-        () => 1.0,
-    };
-    let on_way = agents.doing[id].goes_for;
-    let begun = walking.first + (1.0 - walking.first) * ((on_way - FIRST) / THEN).clamp(0.0, 1.0);
-    run(mission, id) * way * begun * agents.factors[id].speed
+    match mission.agents.kinds[id] {
+        Kind::Human => mission.speed_on_foot(id),
+        Kind::Horse => mission.speed_of_horse(id),
+    }
 }
 
 pub(crate) fn wrap(angle: f32) -> f32 {
@@ -443,19 +423,6 @@ pub(crate) fn among(count: usize, is: impl Fn(AgentId) -> bool + Sync) -> Vec<Ag
     some.collect::<Vec<_>>().concat()
 }
 
-/// Does something to what these people have in a list, with their places in `who` and their numbers. `who` is either
-/// everybody in order, who are divided among the cores, or a few.
-pub(crate) fn for_who<T: Send>(
-    who: &[AgentId],
-    all: &mut [T],
-    does: impl Fn(usize, AgentId, &mut T) + Sync,
-) {
-    if who.len() == all.len() {
-        return each_mut(all, |id, own| does(id, id, own));
-    }
-    who.iter().enumerate().for_each(|(n, id)| does(n, *id, &mut all[*id]));
-}
-
 /// Does something to each of many, with the number that it has. A crowd is divided among the cores.
 pub fn each_mut<T: Send>(all: &mut [T], does: impl Fn(usize, &mut T) + Sync) {
     if all.len() < 4 * SHARE {
@@ -480,11 +447,6 @@ pub(crate) fn with(
     all.extend(others.into_iter().filter(|id| is(*id)));
     all.sort_unstable();
     all
-}
-
-/// Goes from one number to another by no more than so much.
-fn towards(from: Vec2, to: Vec2, most: f32) -> Vec2 {
-    from + (to - from).clamp_length_max(most)
 }
 
 /// Everybody by the square of the ground that he is in.
@@ -573,10 +535,19 @@ impl Squares {
         self.near_with_places(at).map(|(id, _)| id)
     }
 
+    /// The same for a distance that may be larger than the squares are.
+    pub fn within(&self, at: Vec3, far: f32) -> impl Iterator<Item = (AgentId, Vec3)> {
+        self.around(at, (far / self.wide).ceil() as i32)
+    }
+
     /// The same with the places where they are.
     pub fn near_with_places(&self, at: Vec3) -> impl Iterator<Item = (AgentId, Vec3)> {
+        self.around(at, 1)
+    }
+
+    fn around(&self, at: Vec3, far: i32) -> impl Iterator<Item = (AgentId, Vec3)> {
         let [x, y] = self.square(at);
-        let around = (-1..=1).flat_map(move |i| (-1..=1).map(move |j| [i, j]));
+        let around = (-far..=far).flat_map(move |i| (-far..=far).map(move |j| [i, j]));
         around.flat_map(move |[i, j]| {
             let square = [x.saturating_add(i), y.saturating_add(j)];
             let slot = self.slot(square);
@@ -608,7 +579,6 @@ impl Mission {
         self.find_kicks(ground);
         self.find_lances();
         self.use_things(ground);
-        self.ride_down();
         self.fly(ground, seconds);
         self.keep_hardest();
         self.carry_things();
@@ -633,23 +603,23 @@ impl Mission {
         let agents = &self.agents;
         self.lists.alive = among(agents.len(), |id| agents.there[id] && agents.is_alive(id));
         (self.replays, self.asks.quiet) = (true, true);
-        let plans = self.plans_of(&who);
+        let (plans, blows) = (self.plans_of(&who), self.blows.len());
         self.move_people(&who, plans, ground, STEP * self.time_speed);
+        self.blows.truncate(blows);
         (self.replays, self.asks.quiet) = (false, false);
     }
 
     fn move_people(&mut self, who: &[AgentId], plans: Plans, ground: &dyn Ground, seconds: f32) {
-        let Plans { floats, handles, fights, gets_off } = plans;
-        self.go(who, floats, ground, seconds);
-        self.make_room(who, ground);
+        let Plans { leaps, handles, fights } = plans;
+        self.go(who, &leaps, ground, seconds);
         // Whoever has taken or put away something may do more with his hands than he has planned.
         self.handle(&handles, ground);
         let fights = with(fights, &handles, |id| self.changes_hands(id, &self.agents.controls[id]));
         self.fight(&fights, seconds);
-        let legs = with(gets_off, &handles, |id| self.gets_off(id));
         self.act(who, seconds);
-        self.dismount(&legs, ground);
-        self.twist(who, seconds);
+        let riders = std::mem::take(&mut self.lists.riders);
+        self.twist(&riders, seconds);
+        self.lists.riders = riders;
         self.note_loading(who);
     }
 
@@ -664,161 +634,9 @@ impl Mission {
         plans
     }
 
-    /// Whether somebody who wants to do this is in the air or leaps, has something to handle, does something new with his
-    /// hands, and is getting off his horse.
-    pub(crate) fn plan(&self, id: AgentId, control: &Control) -> [bool; 4] {
-        [
-            self.agents.bodies[id].lifts.is_some() || control.jumps || control.kicks,
-            self.handles(id),
-            self.changes_hands(id, control),
-            self.gets_off(id),
-        ]
-    }
-
-    /// Everybody who walks by himself: people on foot, and horses with a rider or without.
-    fn goes_by_himself(&self, id: AgentId) -> bool {
-        let agents = &self.agents;
-        agents.there[id]
-            && agents.lives[id].status == Status::Alive
-            && agents.riding[id].horse.is_none()
-            && !agents.bodies[id].fixed
-    }
-
-    fn go(&mut self, who: &[AgentId], mut floats: Vec<AgentId>, ground: &dyn Ground, seconds: f32) {
-        // Few leap or are in the air, and they do so one after the other.
-        floats.retain(|&id| {
-            if self.agents.bodies[id].lifts.is_none() && self.goes_by_himself(id) {
-                self.leap(id);
-            }
-            self.agents.there[id] && self.agents.bodies[id].lifts.is_some()
-        });
-        for (id, falls) in floats.iter().zip(self.falls(&floats, ground, seconds)) {
-            self.float(*id, falls);
-        }
-        floats.sort_unstable();
-        let mut lists = std::mem::take(&mut self.lists);
-        // Whoever has stood in the same place before stays there, as long as nothing has changed.
-        let radius = self.walking.radius;
-        let changes = ground.changes().map(|changes| (changes, radius));
-        if changes.is_none() || lists.rested != changes {
-            lists.rests.clear();
-            lists.rested = changes;
-        }
-        let (gaits, rests) = (&mut lists.gaits, &mut lists.rests);
-        rests.resize(self.agents.len(), None);
-        gaits.resize(who.len(), Gait::Stands);
-        // Each core makes a list of those who walk. Behind one another, they are all of them.
-        let some = who.par_chunks(SOME).zip(gaits.par_chunks_mut(SOME)).map(|(who, gaits)| {
-            let mut walks = vec![];
-            for (&id, gait) in who.iter().zip(gaits) {
-                *gait = match floats.binary_search(&id) {
-                    Ok(_) => Gait::Floats,
-                    _ if self.goes_by_himself(id) => self.gait(id, seconds * self.agents.pace(id)),
-                    _ => Gait::Stands,
-                };
-                let Gait::Walks { foot, way, to, .. } = gait else { continue };
-                if *way != Vec2::ZERO || rests[id] != Some(*foot) {
-                    *to = Some(walks.len());
-                    walks.push(Walk { foot: *foot, radius, way: way.extend(0.0) });
-                }
-            }
-            walks
-        });
-        let some: Vec<Vec<Walk>> = some.collect();
-        let begins = some.iter().scan(0, |all, own| Some(std::mem::replace(all, *all + own.len())));
-        let begins: Vec<usize> = begins.collect();
-        let tos = ground.walk_all(&some.concat());
-        if self.asks.has(Rule::Speed) {
-            for (id, gait) in who.iter().zip(&*gaits) {
-                let Gait::Walks { usual, .. } = gait else { continue };
-                self.asks.ask(Rule::Speed, || vec![*id as f64, (*usual).into()]);
-            }
-        }
-        let gaits = &*gaits;
-        let gets_to = |n: usize, to: usize| tos[begins[n / SOME] + to];
-        for_who(who, &mut self.agents.bodies, |n, _, body| match gaits[n] {
-            Gait::Floats => (),
-            Gait::Stands => body.speed = Vec3::ZERO,
-            Gait::Walks { seconds, now, yaw, look, to, foot, .. } => {
-                (body.yaw, body.look) = (yaw, look);
-                let to = to.map_or(foot, |to| gets_to(n, to));
-                body.speed = now.extend((to.z - body.at.z) / seconds.max(1e-6));
-                body.at = to;
-            }
-        });
-        for_who(who, &mut self.agents.doing, |n, _, doing| {
-            let Gait::Walks { seconds, now, turned, .. } = gaits[n] else { return };
-            doing.goes_for = if now.length() > 0.1 { doing.goes_for + seconds } else { 0.0 };
-            doing.turns = turned / seconds.max(1e-6);
-        });
-        for_who(who, rests, |n, _, rests| {
-            if let Gait::Walks { foot, way: Vec2::ZERO, to: Some(to), .. } = gaits[n] {
-                *rests = (gets_to(n, to) == foot).then_some(foot);
-            }
-        });
-        self.lists = lists;
-    }
-
-    /// How somebody goes on in this time who walks by himself.
-    fn gait(&self, id: AgentId, seconds: f32) -> Gait {
-        let body = &self.agents.bodies[id];
-        // A horse does what its rider wants, and stands still while he gets on or off.
-        let rider = self.agents.riding[id].rider;
-        let mut control = self.agents.controls[rider.unwrap_or(id)];
-        if self.is_rearing(id) || rider.is_some_and(|rider| self.is_mounting(rider)) {
-            (control.go, control.heading) = (Vec2::ZERO, Some(body.yaw));
-        }
-        let is_horse = self.agents.kinds[id] == Kind::Horse;
-        if self.is_kicking(id) {
-            control.go = Vec2::ZERO;
-        }
-        if rider.is_none() && is_horse {
-            control = Control { heading: Some(body.yaw), ..Control::default() };
-        }
-        // Kilometres an hour.
-        let limit = self.agents.minds[rider.unwrap_or(id)].speed_limit;
-        let limit = limit.map_or(f32::MAX, |limit| limit / 3.6);
-        let asks = self.asks.has(Rule::Speed);
-        let usual = match is_horse {
-            true => self.gallop(id),
-            // It plays no part for whoever stands still.
-            false if control.go == Vec2::ZERO && !asks => 0.0,
-            false => (self.rules.laws.speed.run)(self, id),
-        };
-        let told = self.agents.told[id].speed.filter(|_| asks);
-        let full = told.unwrap_or(usual);
-        let reins = is_horse.then(|| self.rein(id, &control, full, seconds));
-        let wanted = match control.go.try_normalize() {
-            _ if let Some((ahead, ..)) = reins => Vec2::Y * ahead.min(limit),
-            Some(way) => way * (full * control.go.length().min(1.0)).min(limit).max(0.0),
-            None => Vec2::ZERO,
-        };
-        let walking = &self.walking;
-        let own = self.agents.extras(id);
-        let pushed = self.time < self.agents.doing[id].balance;
-        let slides = pushed || own.is_some_and(|own| self.time < own.slides);
-        let most = own.and_then(|own| own.turns).unwrap_or(walking.turns) * seconds;
-        let turned = match reins {
-            Some((_, turned, _)) => turned,
-            // Whoever has lost his balance cannot turn.
-            None if pushed => 0.0,
-            None => wrap(control.look.x - body.yaw).clamp(-most, most),
-        };
-        let yaw = wrap(body.yaw + turned);
-        let now = body.speed.xy();
-        // Whoever has been pushed goes on as he does.
-        let wanted = if slides { now } else { wanted };
-        let (now, wanted) = match pushed {
-            true => (now * (1.0 - SLIDES * seconds), now * (1.0 - SLIDES * seconds)),
-            false => (now, wanted),
-        };
-        let gains = wanted.length_squared() > now.length_squared();
-        let change = if gains { walking.gains } else { walking.loses } * seconds;
-        let change = reins.map_or(change, |(.., change)| change);
-        let now = towards(now, wanted, change);
-        let way = Vec2::from_angle(yaw).rotate(now) * seconds;
-        let foot = body.at;
-        Gait::Walks { seconds, now, turned, yaw, look: control.look, foot, way, usual, to: None }
+    /// Whether somebody who wants to do this leaps, has something to handle, and does something new with his hands.
+    pub(crate) fn plan(&self, id: AgentId, control: &Control) -> [bool; 3] {
+        [control.jumps || control.kicks, self.handles(id), self.changes_hands(id, control)]
     }
 
     /// Those who do something behind their movements in this step.
@@ -838,115 +656,65 @@ impl Mission {
         squares
     }
 
-    /// Nobody is in the place of somebody else. Both of two who are too close make room, each by half.
-    fn make_room(&mut self, who: &[AgentId], ground: &dyn Ground) {
-        let wide = 2.0 * self.walking.radius.max(self.horses.radius);
-        if wide <= 0.0 {
-            return;
-        }
-        let counts = |id: AgentId| {
-            self.agents.there[id]
-                && self.agents.lives[id].status == Status::Alive
-                && self.agents.riding[id].horse.is_none()
-        };
-        let mut lists = std::mem::take(&mut self.lists);
-        let squares = &mut lists.squares;
-        let bodies = &self.agents.bodies;
-        squares.fill_some(&lists.alive, wide, |id| counts(id).then(|| bodies[id].at));
-        // Nobody has more room than that, unless a script gives it to him.
-        let widest = if self.agents.extras.is_empty() { wide } else { f32::INFINITY };
-        let moved = each_some(who, |&id| {
-            if !counts(id) || bodies[id].fixed || bodies[id].lifts.is_some() {
-                return None;
-            }
-            let at = bodies[id].at;
-            let mut away = Vec2::ZERO;
-            for (other, theirs) in squares.near_with_places(at) {
-                let apart = at - theirs;
-                if other == id || apart.xy().length() >= widest || apart.z.abs() > 1.8 {
-                    continue;
-                }
-                // A horse at a gallop pushes nobody aside, see [`Mission::ride_down`].
-                let on_foot = |id: AgentId| self.agents.kinds[id] == Kind::Human;
-                let runs = |id: AgentId| self.runs_down(id);
-                if on_foot(id) && runs(other) || on_foot(other) && runs(id) {
-                    continue;
-                }
-                let left = self.radius(id) + self.radius(other) - apart.xy().length();
-                if left <= 0.0 {
-                    continue;
-                }
-                // Two in the very same place go apart along X.
-                let aside = if id < other { Vec2::NEG_X } else { Vec2::X };
-                let share = if bodies[other].fixed { 1.0 } else { 0.5 };
-                away += apart.xy().try_normalize().unwrap_or(aside) * left * share;
-            }
-            (away != Vec2::ZERO).then_some((id, away.clamp_length_max(wide * 0.5)))
-        });
-        let radius = self.walking.radius;
-        let walk = |(id, away): &(AgentId, Vec2)| Walk {
-            foot: self.agents.bodies[*id].at,
-            radius,
-            way: away.extend(0.0),
-        };
-        let walks: Vec<Walk> = moved.iter().map(walk).collect();
-        for ((id, _), to) in moved.iter().zip(ground.walk_all(&walks)) {
-            self.agents.bodies[*id].at = to;
-        }
-        self.lists = lists;
-        // Whoever rides is where his horse is.
-        for &id in who {
-            if let Some(horse) = self.agents.riding[id].horse {
-                let carries = self.agents.bodies[horse];
-                let body = &mut self.agents.bodies[id];
-                (body.at, body.yaw, body.speed) = (carries.at, carries.yaw, carries.speed);
-                body.look = self.agents.controls[id].look;
-            }
-        }
-    }
-
     /// Chooses what the legs do, and lets both channels go on.
     fn act(&mut self, who: &[AgentId], seconds: f32) {
         let (rules, walking, replays) = (self.rules.clone(), self.walking, self.replays);
-        let fast = self.horses.runs_down;
         let Rulebook { actions, items, moves, .. } = &*rules;
         let mut riders = those(who, |id| self.agents.riding[id].horse.is_some());
         riders.sort_unstable();
         let couches = each(&riders, |id| self.couches(*id));
         let agents = &mut self.agents;
-        let Agents { there, bodies, controls, riding, kinds, lives, gear, origins, .. } = agents;
+        let Agents {
+            there,
+            bodies,
+            controls,
+            riding,
+            kinds,
+            lives,
+            gear,
+            origins,
+            able,
+            strides,
+            ..
+        } = agents;
+        let sizes = |horse: AgentId| {
+            let kind = gear[horse].items[8].and_then(|item| item.of(items));
+            kind.map(|kind| kind.length)
+                .filter(|size| *size > 0)
+                .map_or(1.0, |size| size as f32 / 100.0)
+        };
         let act = |id: AgentId, doing: &mut Doing| {
             if !there[id] {
                 doing.happens = Default::default();
                 return;
             }
-            let (body, control) = (&bodies[id], &controls[id]);
+            let (body, own) = (&bodies[id], &strides[id]);
             let (kind, alive) = (kinds[id], lives[id].status == Status::Alive);
-            let stance = moves::stance(items, &gear[id], doing);
             let choice = origins[id].dna;
-            let fast = body.speed.xy().length();
-            let runs = !control.walks && body.speed.y > -0.1;
-            let rounds = match runs {
-                _ if kind == Kind::Horse => ride::rounds(&body.speed),
-                true => walking.run_rounds + walking.run_rounds_by_speed * fast,
-                false => fast / walking.stride,
+            let (fast, back) = (body.speed.xy().length(), body.speed.y < -0.1);
+            let size = body.scale * if kind == Kind::Horse { sizes(id) } else { 1.0 };
+            let rounds = match kind {
+                Kind::Horse => horses::rounds(own.pace, body.speed.y, size),
+                Kind::Human => {
+                    let athletics = able[id].athletics.max(0);
+                    walking::rounds(own.gait, fast, back, size, athletics)
+                }
             };
-            if fast > 0.1 {
-                let way = if body.speed.y < -0.1 { -1.0 } else { 1.0 };
+            if rounds > 0.0 {
+                let way = if back { -1.0 } else { 1.0 };
                 doing.paces.walk = (doing.paces.walk + way * rounds * seconds).rem_euclid(1.0);
             }
             doing.paces.stand = (doing.paces.stand + seconds / 3.0).fract();
             if alive {
+                let stance = moves::stance(items, &gear[id], doing);
                 let going = Going {
                     right: body.speed.x,
                     ahead: body.speed.y,
-                    runs,
-                    goes: doing.goes,
-                    turns: doing.turns,
+                    gait: own.gait,
+                    turns: own.turns,
                 };
-                doing.goes = going.is_on_way();
-                let own = match (kind, riding[id].horse) {
-                    (Kind::Human, None) if !doing.goes => {
+                let legs = match (kind, riding[id].horse) {
+                    (Kind::Human, None) if own.gait == Gait::Stands => {
                         doing.stands.or_else(|| moves.legs(stance, &going))
                     }
                     (Kind::Human, None) => {
@@ -954,15 +722,16 @@ impl Mission {
                         let given = doing.walks.filter(|_| ahead);
                         given.or_else(|| moves.legs(stance, &going))
                     }
-                    (Kind::Human, Some(_)) => {
-                        let couches = riders.binary_search(&id).ok().and_then(|n| couches[n]);
-                        couches.or_else(|| moves.rider(ride::pace(&body.speed)))
-                    }
-                    (Kind::Horse, _) => moves.horse(ride::pace(&body.speed)),
+                    (Kind::Human, Some(horse)) => moves.rider(strides[horse].pace),
+                    (Kind::Horse, _) => moves.horse(own.pace, own.turns),
                 };
                 let start = Start { choice, blend: walking.blend, ..Start::default() };
-                if let Some(own) = own.filter(|_| body.lifts.is_none()) {
-                    doing.channels[0].start(actions, own, &start);
+                if let Some(legs) = legs.filter(|_| body.lifts.is_none()) {
+                    doing.channels[0].start(actions, legs, &start);
+                }
+                // A lance under his arm takes what he does not need for anything else.
+                if let Some(lance) = riders.binary_search(&id).ok().and_then(|n| couches[n]) {
+                    doing.channels[1].start(actions, lance, &start);
                 }
             }
             let paces: Paces = doing.paces;
@@ -992,7 +761,6 @@ impl Mission {
                     strikes: doing.attack == Attack::Releasing && !doing.has_hit,
                     kicks: rules.leaps.is_kick(doing.channels[0].action()) && !doing.has_kicked,
                     uses: controls[id].uses || doing.uses.is_some(),
-                    gallops: kinds[id] == Kind::Horse && bodies[id].speed.y >= fast,
                 };
             });
         } else {
@@ -1012,22 +780,21 @@ impl Mission {
     }
 }
 
-/// Those who do in a step what not everybody does: who are in the air or leap, who have something to handle, who do something
-/// new with their hands, and who are getting off their horses.
+/// Those who do in a step what not everybody does: who leap, who have something to handle, and who do something
+/// new with their hands.
 #[derive(Debug, Default)]
 pub(crate) struct Plans {
-    pub floats: Vec<AgentId>,
+    pub leaps: Vec<AgentId>,
     pub handles: Vec<AgentId>,
     pub fights: Vec<AgentId>,
-    pub gets_off: Vec<AgentId>,
 }
 
 impl Plans {
-    fn all(&mut self) -> [&mut Vec<AgentId>; 4] {
-        [&mut self.floats, &mut self.handles, &mut self.fights, &mut self.gets_off]
+    fn all(&mut self) -> [&mut Vec<AgentId>; 3] {
+        [&mut self.leaps, &mut self.handles, &mut self.fights]
     }
 
-    pub fn add(&mut self, id: AgentId, plan: [bool; 4]) {
+    pub fn add(&mut self, id: AgentId, plan: [bool; 3]) {
         let all = self.all().into_iter().zip(plan).filter(|(_, is)| *is);
         all.for_each(|(all, _)| all.push(id));
     }
@@ -1050,32 +817,6 @@ pub(crate) struct Does {
     pub kicks: bool,
     /// He uses something or wants to.
     pub uses: bool,
-    /// It is a horse that nobody stops.
-    pub gallops: bool,
-}
-
-/// What becomes of somebody in a step who may walk.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Gait {
-    /// He is in the air, and has gone on already.
-    Floats,
-    /// He does not walk by himself.
-    Stands,
-    Walks {
-        seconds: f32,
-        /// How fast he goes to his right and ahead, how far he turns, and where he looks then.
-        now: Vec2,
-        turned: f32,
-        yaw: f32,
-        look: Vec2,
-        /// Where he stands, and metres along the ground from there.
-        foot: Vec3,
-        way: Vec2,
-        /// How fast he could go by the usual rule.
-        usual: f32,
-        /// The place of his way in the list of those around him. Nothing if he stays where he is.
-        to: Option<usize>,
-    },
 }
 
 /// Tells how many metres a second somebody can go the way that he wants to go.
@@ -1101,12 +842,11 @@ pub struct Laws {
 
 impl Default for Laws {
     fn default() -> Self {
-        let usual = "native";
         Self {
-            speed: Law::new(usual, std::sync::Arc::new(speed)),
-            damage: Law::new(usual, std::sync::Arc::new(fight::hardness)),
-            shot: Law::new(usual, std::sync::Arc::new(shoot::hardness)),
-            charge: Law::new(usual, std::sync::Arc::new(ride::charge)),
+            speed: Law::usual(std::sync::Arc::new(speed)),
+            damage: Law::usual(std::sync::Arc::new(fight::hardness)),
+            shot: Law::usual(std::sync::Arc::new(shoot::hardness)),
+            charge: Law::usual(std::sync::Arc::new(ride::charge)),
         }
     }
 }

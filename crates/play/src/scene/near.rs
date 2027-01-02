@@ -2,7 +2,7 @@
 
 use super::{
     Ground, Hit, Scene, ShapeId,
-    contact::Capsule,
+    contact::{Capsule, Lying},
     solid::{Face, Found, Shape},
 };
 use glam::{DVec3, Vec3};
@@ -31,8 +31,8 @@ pub(super) struct Near<'s> {
 enum Faces<'s> {
     /// Looked up for this box alone.
     Own(Vec<Face>),
-    /// Everything in a patch where there is nothing but gentle ground.
-    Bare(&'s [Face]),
+    /// Everything in a patch where there is nothing but ground, which rises by so much at most for each metre.
+    Bare(&'s [Face], f64),
     /// Some of a patch.
     Some(&'s [Face], SmallVec<[u16; MOST]>),
 }
@@ -41,7 +41,7 @@ impl Faces<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Own(faces) => faces.len(),
-            Self::Bare(faces) => faces.len(),
+            Self::Bare(faces, _) => faces.len(),
             Self::Some(_, picked) => picked.len(),
         }
     }
@@ -49,7 +49,7 @@ impl Faces<'_> {
     fn at(&self, at: usize) -> &Face {
         match self {
             Self::Own(faces) => &faces[at],
-            Self::Bare(faces) => &faces[at],
+            Self::Bare(faces, _) => &faces[at],
             Self::Some(faces, picked) => &faces[usize::from(picked[at])],
         }
     }
@@ -61,10 +61,14 @@ const SLACK: f64 = 0.02;
 /// large as a plugin likes.
 const MOST: usize = 96;
 
+/// More triangles than this around a horse are not looked at.
+const MOST_AROUND: usize = 4096;
+
 /// The edge of a patch in metres, and how far around it its triangles are known: to the sides, down and up. That is
 /// enough for somebody of the usual size who stands anywhere in it and makes a step.
 const EDGE: f64 = 2.0;
-const AROUND: f64 = 0.9;
+/// For people, and for what is as long as a horse.
+const AROUND: [f64; 2] = [0.9, 1.6];
 const BELOW: f64 = 1.8;
 const ABOVE: f64 = 2.4;
 /// Where there are more triangles than this in a patch, each walk looks for its own.
@@ -73,12 +77,13 @@ const MOST_IN_PATCH: usize = 512;
 /// A place in a scene with everything that is near it.
 struct Patch {
     at: [i32; 3],
+    is_wide: bool,
     faces: Vec<Face>,
     /// Around each of them.
     boxes: Vec<[Vec3; 2]>,
     shapes: Vec<(ShapeId, Range<usize>)>,
-    /// There is nothing but gentle ground.
-    is_bare: bool,
+    /// By how much it rises at most for each metre, if there is nothing but ground.
+    rises: Option<f64>,
     /// There are too many triangles for a patch, and it has none of them.
     is_full: bool,
 }
@@ -89,15 +94,16 @@ impl Patch {
         (foot / EDGE).floor().as_ivec3().to_array()
     }
 
-    fn reach(at: [i32; 3]) -> [DVec3; 2] {
+    fn reach(at: [i32; 3], is_wide: bool) -> [DVec3; 2] {
         let low = DVec3::from(at.map(f64::from)) * EDGE;
-        let below = DVec3::new(AROUND, AROUND, BELOW);
-        let above = DVec3::new(AROUND, AROUND, ABOVE);
+        let around = AROUND[usize::from(is_wide)];
+        let below = DVec3::new(around, around, BELOW);
+        let above = DVec3::new(around, around, ABOVE);
         [low - below, low + EDGE + above]
     }
 
-    fn new(scene: &Scene, at: [i32; 3]) -> Self {
-        let [low, high] = Self::reach(at);
+    fn new(scene: &Scene, at: [i32; 3], is_wide: bool) -> Self {
+        let [low, high] = Self::reach(at, is_wide);
         let (mut faces, mut shapes, seen) = (vec![], vec![], Cell::new(0));
         let wide = [low - SLACK, high + SLACK];
         scene.tree().gather(wide, &seen, |id| {
@@ -114,11 +120,15 @@ impl Patch {
             (faces, shapes) = (vec![], vec![]);
         }
         faces.shrink_to_fit();
-        let is_bare =
-            !is_full && faces.len() <= MOST && faces.iter().all(|face| face.is_ground(GENTLE));
+        let rises = (!is_full && faces.len() <= MOST).then(|| rises(faces.iter())).flatten();
         let boxes = faces.iter().map(Face::around).collect();
-        Self { at, faces, boxes, shapes, is_bare, is_full }
+        Self { at, is_wide, faces, boxes, shapes, rises, is_full }
     }
+}
+
+/// By how much ground rises at most for each metre. Nothing if something else is there as well.
+fn rises<'f>(mut faces: impl Iterator<Item = &'f Face>) -> Option<f64> {
+    faces.try_fold(0.0f64, |most, face| Some(most.max(face.rises()?)))
 }
 
 /// The patches of a scene in which somebody has walked, for whoever comes there next. They go when the scene changes.
@@ -151,18 +161,24 @@ impl std::fmt::Debug for Patches {
 
 impl Patches {
     /// The patch around a foot, if it has all that is in this box.
-    fn find<'s>(&'s self, scene: &Scene, foot: DVec3, box_: [DVec3; 2]) -> Option<&'s Patch> {
+    fn find<'s>(
+        &'s self,
+        scene: &Scene,
+        foot: DVec3,
+        box_: [DVec3; 2],
+        is_wide: bool,
+    ) -> Option<&'s Patch> {
         let all = match self.all.get() {
             Some(all) => all,
             None if self.walks.fetch_add(1, Ordering::Relaxed) < WORTH => return None,
             None => self.all.get_or_init(|| (0..PLACES).map(|_| OnceLock::new()).collect()),
         };
         let at = Patch::of(foot);
-        let [low, high] = Patch::reach(at);
+        let [low, high] = Patch::reach(at, is_wide);
         if !(box_[0].cmpge(low).all() && box_[1].cmple(high).all()) {
             return None;
         }
-        let mixed = at.iter().fold(0u64, |mixed, part| {
+        let mixed = at.iter().fold(u64::from(is_wide), |mixed, part| {
             (mixed ^ u64::from(*part as u32)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29)
         });
         let place = &all[(mixed >> 20) as usize % PLACES];
@@ -170,21 +186,18 @@ impl Patches {
             return None;
         }
         let patch = place.get_or_init(|| {
-            let patch = Patch::new(scene, at);
+            let patch = Patch::new(scene, at, is_wide);
             self.faces.fetch_add(patch.faces.len(), Ordering::Relaxed);
             Box::new(patch)
         });
-        (patch.at == at && !patch.is_full).then_some(patch)
+        (patch.at == at && patch.is_wide == is_wide && !patch.is_full).then_some(patch)
     }
 }
 
-/// Ground that rises by less than this for each metre is gentle: an angle of about 35 degrees.
-pub(super) const GENTLE: f64 = 0.7;
-
 impl<'s> Near<'s> {
-    /// What is around a foot, in this box.
-    pub fn around(scene: &'s Scene, foot: DVec3, low: DVec3, high: DVec3) -> Self {
-        match scene.patches.find(scene, foot, [low, high]) {
+    /// What is around a foot, in this box. It is a wide one for what is as long as a horse.
+    pub fn around(scene: &'s Scene, foot: DVec3, low: DVec3, high: DVec3, is_wide: bool) -> Self {
+        match scene.patches.find(scene, foot, [low, high], is_wide) {
             Some(patch) => Self::among(scene, patch, low, high),
             None => Self::new(scene, low, high),
         }
@@ -193,9 +206,16 @@ impl<'s> Near<'s> {
     fn among(scene: &'s Scene, patch: &'s Patch, low: DVec3, high: DVec3) -> Self {
         let shape = |id: &ShapeId| &scene.shapes[id];
         let seen = Cell::new(0);
-        if patch.is_bare {
+        if let Some(rises) = patch.rises {
             let shapes = patch.shapes.iter().map(|(id, own)| (shape(id), own.clone())).collect();
-            return Self { scene, low, high, found: Faces::Bare(&patch.faces), shapes, seen };
+            return Self {
+                scene,
+                low,
+                high,
+                found: Faces::Bare(&patch.faces, rises),
+                shapes,
+                seen,
+            };
         }
         let wide = [(low - SLACK).as_vec3(), (high + SLACK).as_vec3()];
         let (mut picked, mut shapes) = (SmallVec::new(), SmallVec::new());
@@ -234,11 +254,13 @@ impl<'s> Near<'s> {
         Self { scene, low, high, found: Faces::Own(faces), shapes, seen }
     }
 
-    /// Whether there is nothing but bare ground in the box that is [`GENTLE`].
-    pub fn is_bare(&self) -> bool {
-        let is_known = matches!(self.found, Faces::Bare(_));
-        let mut all = (0..self.found.len()).map(|at| self.found.at(at));
-        self.low.x <= self.high.x && (is_known || all.all(|face| face.is_ground(GENTLE)))
+    /// By how much the ground rises at most for each metre, if there is nothing else in the box.
+    pub fn rises(&self) -> Option<f64> {
+        match self.found {
+            _ if self.low.x > self.high.x => None,
+            Faces::Bare(_, rises) => Some(rises),
+            _ => rises((0..self.found.len()).map(|at| self.found.at(at))),
+        }
     }
 
     fn holds(&self, low: DVec3, high: DVec3) -> bool {
@@ -263,6 +285,45 @@ impl<'s> Near<'s> {
                 shape.sweep_among(self.faces(own), capsule, way, best, &names)
             })
         })
+    }
+
+    /// The same for a body that lies, with the ends of the line in its middle.
+    pub fn sweep_lying(&self, ends: [DVec3; 2], radius: f64, way: DVec3) -> Option<Hit> {
+        let names = |a: u32, b: u32| self.scene.order(a, b);
+        let body = Lying::new(ends, radius);
+        let find = |by: DVec3, way: DVec3| {
+            let [low, high] = [ends[0].min(ends[1]) + by, ends[0].max(ends[1]) + by];
+            let (low, high) = (low + way.min(DVec3::ZERO), high + way.max(DVec3::ZERO));
+            let (low, high) = (low - radius - SLACK, high + radius + SLACK);
+            let own = body.moved(by);
+            let stop = |best: Option<Found>, face: &Face| {
+                let [from, to] = face.around();
+                let is_near = from.as_dvec3().cmple(high).all() && to.as_dvec3().cmpge(low).all();
+                if is_near { face.stop_lying(&own, way, best, &names) } else { best }
+            };
+            if self.holds(low + SLACK, high - SLACK) {
+                self.seen.set(self.seen.get() + self.found.len() as u64);
+                return (0..self.found.len()).map(|at| self.found.at(at)).fold(None, stop);
+            }
+            let (mut faces, seen) = (vec![], Cell::new(0));
+            self.scene.tree().gather([low, high], &seen, |id| {
+                let shape = &self.scene.shapes[&ShapeId(id)];
+                shape.gather([low, high], MOST_AROUND, &seen, &mut faces);
+                faces.len() <= MOST_AROUND
+            });
+            self.seen.set(self.seen.get() + seen.get());
+            faces.iter().fold(None, stop)
+        };
+        let mut hit = Scene::hit(find(DVec3::ZERO, way)?);
+        if let Some(mut out) = hit.out {
+            for _ in 1..super::MOST_PUSHES {
+                let next = find(out, DVec3::ZERO).map(Scene::hit);
+                let Some(more) = next.and_then(|hit| hit.out) else { break };
+                out += more;
+            }
+            hit.out = Some(out);
+        }
+        Some(hit)
     }
 
     /// See [`Scene::ground`].
@@ -362,7 +423,7 @@ mod tests {
             for _ in 0..3000 {
                 let foot = draw.place(DVec3::new(13.0, 13.0, 1.5));
                 let wide = DVec3::new(0.5, 0.5, 1.6);
-                let near = Near::around(scene, foot, foot - wide, foot + wide);
+                let near = Near::around(scene, foot, foot - wide, foot + wide, false);
                 kept += usize::from(!matches!(near.found, Faces::Own(_)));
                 let way = draw.place(DVec3::splat(0.1));
                 for way in [way, DVec3::ZERO, DVec3::Z * way.z] {
@@ -395,7 +456,7 @@ mod tests {
         scene.add_shape(&cells.flat_map(cell).collect::<Vec<_>>(), "stone");
         scene.add_shape(&[Vec3::splat(-90.0).with_z(0.0), Vec3::X * 90.0, Vec3::Y * 90.0], "earth");
         let ask = |foot: DVec3| {
-            let near = Near::around(&scene, foot, foot - 0.5, foot + 0.5);
+            let near = Near::around(&scene, foot, foot - 0.5, foot + 0.5, false);
             assert_eq!(
                 near.ground(foot + DVec3::Z * 0.2, 0.4),
                 scene.ground(foot + DVec3::Z * 0.2, 0.4)

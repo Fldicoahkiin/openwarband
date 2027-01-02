@@ -25,30 +25,17 @@
 
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
-| `agent.aside` | 0.83 | 0, 1 | 量出来的，还没有换成规则 | 向左右跑是多少。 |
-| `agent.aslant` | 0.85 | 0, 1 | 量出来的，还没有换成规则 | 斜着向前跑是多少。 |
-| `agent.backwards` | 0.75 | 0, 1 | 量出来的，还没有换成规则 | 倒着走是多少。 |
 | `agent.dropped` | 180 | 1, 86400 | 原版 `module.ini` 里的 `mission_object_prune_time` | 丢下的武器在地上留多少秒。 |
 | `agent.dropped_by_all` | 500 | 0, 4096 | 原版 `rgl_config.ini` 里的 `iMaxNumPrunableMissionObjects` | 人丢下的东西，一个场景里最多留多少件。先丢的先没。 |
-| `agent.first` | 0.83 | 0, 1 | 量出来的，还没有换成规则 | 上路头两秒是多少。 |
-| `agent.gains` | 7.3 | 0.1, 1000 | 量出来的，还没有换成规则 | 加速：每秒快多少米每秒。 |
-| `agent.jumps` | 4.44 | 0, 100 | 量出来的，还没有换成规则 | 起跳时每秒向上多少米。 |
+| `agent.falls` | 1 | 0, 1000 | 原版 `module.ini` 里的 `fall_damage_multiplier` | 坠落的伤害乘多少。 |
+| `agent.jumps` | 4.5 | 0, 100 | 原版程序里写死的 | 起跳时每秒向上多少米。 |
 | `agent.jumps_again` | 2 | 0, 60 | 原版 `rgl_config.ini` 里的 `fJumpCooldown` | 从起跳开始，隔多少秒才能再跳或再踢。 |
-| `agent.loses` | 7 | 0.1, 1000 | 量出来的，还没有换成规则 | 减速：每秒慢多少米每秒。 |
+| `agent.loads_on_the_way` | 0 | 0, 1 | 原版 `module.ini` 里的 `can_reload_while_moving` | 写 1 时，瞄准或装填弩和枪时还能走，只是慢。 |
 | `agent.opens` | 5 | 0, 100 | 原版程序里写死的 | 箱子离玩家的眼睛多少米以内能打开。 |
-| `agent.radius` | 0.355 | 0, 10 | 量出来的，还没有换成规则 | 身体中间往外多少米是他占的地方，墙和别人都进不来。 |
-| `agent.run_rounds` | 0.5 | 0, 10 | 量出来的，还没有换成规则 | 跑步时不管多慢，腿每秒至少转几轮。 |
-| `agent.run_rounds_by_speed` | 0.25 | 0, 10 | 量出来的，还没有换成规则 | 速度每多一米每秒，每秒多转几轮。 |
-| `agent.speed` | 2.62 | 0, 100 | 量出来的，还没有换成规则 | 跑步的底数，每秒多少米，和属性、负重都无关。 |
-| `agent.speed_by_agility` | 0.0204 | 0, 10 | 量出来的，还没有换成规则 | 敏捷每一点再加多少。 |
-| `agent.speed_by_athletics` | 0.0873 | 0, 10 | 量出来的，还没有换成规则 | 跑动每一级再加多少。 |
-| `agent.speed_light` | 0.815 | 0, 100 | 量出来的，还没有换成规则 | 什么都不带时再加多少。 |
-| `agent.stride` | 1.48 | 0.1, 10 | 量出来的，还没有换成规则 | 走路时腿每一轮走多少米。 |
+| `agent.radius` | 0.37 | 0, 10 | 原版程序里写死的 | 身体中间往外多少米是他占的地方，别人进不来。 |
+| `agent.runs_by_skills` | 0 | 0, 1 | 原版 `module.ini` 里的 `can_run_faster_with_skills` | 写 1 时，敏捷和跑动让步行的人快得更多，负重也让他们慢得更多。 |
 | `agent.switches_again` | 1 | 0, 60 | 原版 `rgl_config.ini` 里的 `fToggleItemModeCooldown` | 换过武器的用法以后，隔多少秒才能再换。 |
-| `agent.turns` | 4.5 | 0, 1000 | 量出来的，还没有换成规则 | 转身最快每秒多少弧度。 |
-| `agent.uses` | 2.5 | 0, 100 | 还没有照原版核对 | 门、梯子、绞盘这些东西，离多少米以内能用。 |
-| `agent.walks` | 0.67 | 0, 1 | 量出来的，还没有换成规则 | 走路是跑步的多少。 |
-| `agent.weight` | 80 | 0.1, 10000 | 量出来的，还没有换成规则 | 身上的东西多重时，上面三项减半。 |
+| `agent.turns_less_online` | 0 | 0, 1 | 原版 `module.ini` 里的 `restrict_attacks_more_in_multiplayer` | 写 1 时，联机中直刺和从上打的人每秒最多转 11 弧度，不是 16。 |
 
 <a id="ai"></a>
 ## `ai`
@@ -66,7 +53,6 @@
 | `ai.moves` | 0.2 | 0, 60 | 还没有照原版核对 | 隔多少秒重新决定往哪里走。 |
 | `ai.parries` | 0.5 | 0, 1 | 还没有照原版核对 | 看见对方出手时，有几成机会去挡。 |
 | `ai.rests` | 1.36 | 0, 60 | 量出来的，还没有换成规则 | 一次出手收完以后，最多隔多少秒再举起武器。 |
-| `ai.room` | 0.85 | 0, 100 | 还没有照原版核对 | 自己人站在正前方多少米以内时，他停在后面等。 |
 | `ai.row` | 10 | 1, 1000 | 还没有照原版核对 | 列队时一排站几个人。 |
 | `ai.shares` | 1.5 | 0, 1000 | 还没有照原版核对 | 近的敌人每已经有一个自己人在打，他宁可多走多少米去找别人。 |
 | `ai.shoots` | 60 | 0, 1000 | 还没有照原版核对 | 敌人在多少米以内时，会射箭的人站住射，不再靠近。 |
@@ -150,16 +136,11 @@
 |---|---|---|---|---|
 | `horse.charge` | 1 | 0, 1000 | 原版 `module.ini` 里的 `horse_charge_damage_multiplier` | 马撞人的伤害乘多少。 |
 | `horse.couched` | 0.65 | 0, 1000 | 原版 `module.ini` 里的 `couched_lance_damage_multiplier` | 夹枪冲刺的伤害乘多少。 |
-| `horse.gains` | 4 | 0.1, 1000 | 还没有照原版核对 | 马每秒快多少米每秒。 |
-| `horse.loses` | 7 | 0.1, 1000 | 还没有照原版核对 | 马每秒慢多少米每秒。 |
-| `horse.radius` | 0.6 | 0, 10 | 还没有照原版核对 | 马身中间往外多少米是它占的地方。 |
+| `horse.jumps_again` | 4 | 0, 60 | 原版 `rgl_config.ini` 里的 `fHorseJumpCooldown` | 马起跳以后过多少秒才能再跳。 |
+| `horse.rears` | 1 | 0, 1 | 原版 `module.ini` 里的 `horses_rear_with_attack` | 写 1 时，马撞上长杆武器的刺会立起来。 |
 | `horse.runs_down` | 3.5 | 0, 1000 | 原版 `rgl_config.ini` 里的 `fHorseBumpMinSpeed` | 马跑到每秒多少米起会撞人，不再把人挤开。 |
-| `horse.speed` | 0.25 | 0, 10 | 还没有照原版核对 | 马的速度每一点是每秒多少米。 |
-| `horse.speed_by_riding` | 0.03 | 0, 10 | 还没有照原版核对 | 骑术每一级让马快几成、转得快几成。 |
 | `horse.stopped_by` | 1.3 | 0, 100 | 原版 `rgl_config.ini` 里的 `fLancePikeEffectMinLength` | 这样的武器至少多少米长。 |
 | `horse.stopped_from` | 3 | 0, 1000 | 原版 `module.ini` 里的 `lance_pike_effect_speed` | 马跑到每秒多少米起，撞上长杆武器的刺会立起来停下。 |
-| `horse.turns` | 0.055 | 0, 10 | 还没有照原版核对 | 站着的马转身，灵活度每一点是每秒多少弧度。 |
-| `horse.turns_by_speed` | 0.12 | 0, 10 | 还没有照原版核对 | 速度每一米每秒把它除小多少：0.12 是到 8 左右减半。 |
 
 <a id="lamps"></a>
 ## `lamps`
@@ -375,16 +356,17 @@
 
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
+| `shot.as_firearm` | 0 | 0, 1 | 原版 `module.ini` 里的 `use_crossbow_as_firearm` | 写 1 时，弩和枪按另一组数散布，弩可以边走边装。 |
 | `shot.friction` | 0.002 | 0, 1 | 原版 `module.ini` 里的 `air_friction_arrow` | 空气让箭慢下来多少，按速度的平方算。 |
 | `shot.friction_bullet` | 0.002 | 0, 1 | 原版 `module.ini` 里的 `air_friction_bullet` | 对子弹是多少。 |
 | `shot.lies` | 180 | 0, 86400 | 原版 `rgl_config.ini` 里的 `fMissileItemPruneTime` | 射出去的东西在打中的地方留多少秒。 |
+| `shot.loads_in_parts` | 0 | 0, 1 | 原版 `module.ini` 里的 `use_phased_reload` | 写 1 时，单人游戏里装枪被打断以后，从断的地方接着装。 |
 | `shot.penetrates` | 30 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_offset` | 盾没有抗性时，多少点伤害能射穿它。 |
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_factor` | 盾的抗性每一点再加多少。 |
+| `shot.pistol_at_once` | 0 | 0, 1 | 原版 `module.ini` 里的 `shorter_pistol_aiming` | 写 1 时，手枪举起来以后和弩一样很快就能开火。 |
 | `shot.power_draw` | 0.14 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_draw` | 强弓每一级让弓的伤害多几成。 |
 | `shot.power_throw` | 0.1 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_throw` | 强掷每一级让投掷的伤害多几成。 |
 | `shot.speed_power` | 1.9 | 1, 2 | 原版 `module.ini` 里的 `missile_damage_speed_power` | 箭矢的伤害按剩下的速度的几次方变。 |
-| `shot.spread` | 0.03 | 0, 1 | 还没有照原版核对 | 熟练度是 0 的人，射出去最多偏多少弧度。 |
-| `shot.spread_by_proficiency` | 0.01 | 0, 1 | 还没有照原版核对 | 熟练度每一点把它除小多少：0.01 是到 100 点时减半。 |
 
 <a id="trade"></a>
 ## `trade`
@@ -433,15 +415,15 @@
 
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
-| `walk.ahead` | 0.355 | 0, 10 | 量出来的，还没有换成规则 | 迎面的墙在离身体中间多少米处把他挡住，按身高 1.8 米算。人更高时按比例变大，下面三个也是。 |
+| `walk.ahead` | 0.3 | 0, 10 | 原版程序里写死的 | 迎面的墙在离身体中间多少米处把他挡住，按身高 1.8 米算。人更高时按比例变大，下面三个也是。 |
 | `walk.brakes` | 关 |  | 引擎自己定的 | 快到墙时先慢下来。不开时一直走到被墙挡住。 |
-| `walk.climbs` | 0.7 | 0.1, 1 | 量出来的，还没有换成规则 | 上台阶和上坡时，以及之后的一会儿，还有多少速度。写 1 就是不受影响。 |
-| `walk.first` | 0.83 | 0.1, 1 | 量出来的，还没有换成规则 | 上路头两秒只有多少速度，1 是全部。之后再用一秒加到全部。写 1 就是一开始便用全部速度。 |
-| `walk.gains` | 7.3 | 0.1, 1000 | 量出来的，还没有换成规则 | 加速有多快：每秒快多少米每秒。动画图给速度写了 `change` 时按图里的。 |
-| `walk.head` | 1.635 | 0.1, 10 | 量出来的，还没有换成规则 | 头顶离地多少米以内不能有东西挡着。 |
-| `walk.loses` | 7 | 0.1, 1000 | 量出来的，还没有换成规则 | 减速有多快，写法同上。 |
-| `walk.side` | 0.3025 | 0.01, 10 | 量出来的，还没有换成规则 | 身体中间往两边各要多少米的空。 |
-| `walk.steepest` | 62.5 | 0, 89 | 量出来的，还没有换成规则 | 能上多少度的坡。 |
-| `walk.step` | 0.565 | 0, 10 | 量出来的，还没有换成规则 | 一级台阶最高多少米能上去。 |
+| `walk.climbs` | 0.7 | 0.1, 1 | 原版程序里写死的 | 上台阶时以及之后的一会儿，还有多少速度。在斜坡上，沿坡面每走一米升高多少米，就慢掉 0.8 倍那么多。写 1 时两样都不影响。 |
+| `walk.first` | 0.833 | 0.1, 1 | 原版程序里写死的 | 上路头两秒只有多少速度，1 是全部。之后再用一秒加到全部。写 1 就是一开始便用全部速度。 |
+| `walk.gains` | 7.33 | 0.1, 1000 | 原版程序里写死的 | 加速有多快：每秒快多少米每秒。这是敏捷 5、身上没有东西的人。动画图给速度写了 `change` 时按图里的。 |
+| `walk.head` | 1.75 | 0.1, 10 | 原版程序里写死的 | 头顶离地多少米以内不能有东西挡着。 |
+| `walk.loses` | 7.33 | 0.1, 1000 | 原版程序里写死的 | 减速有多快，写法同上。 |
+| `walk.side` | 0.3 | 0.01, 10 | 原版程序里写死的 | 身体中间往两边各要多少米的空。 |
+| `walk.steepest` | 66.4 | 0, 89 | 引擎自己定的 | 能上多少度的坡。 |
+| `walk.step` | 0.52 | 0, 10 | 引擎自己定的 | 一级台阶最高多少米能上去。 |
 | `walk.turn_gains` | 0 | 0, 1000 | 引擎自己定的 | 转身加快和放慢有多快：每秒变多少弧度每秒。写 0 就是立刻变。 |
-| `walk.turns` | 4.5 | 0, 1000 | 量出来的，还没有换成规则 | 转身最快每秒多少弧度。动画图写了 `turns` 时按图里的。 |
+| `walk.turns` | 4.8 | 0, 1000 | 原版程序里写死的 | 转身最快每秒多少弧度。动画图写了 `turns` 时按图里的。 |

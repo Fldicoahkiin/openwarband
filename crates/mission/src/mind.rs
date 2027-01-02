@@ -6,9 +6,12 @@
 
 use crate::{
     Act, AgentId, Attack, Carry, Control, DIVISIONS, Frame, Ground, Handled, ItemType, Kind,
-    Mission, Orders, Rule, Status, TEAMS, WEAPON_SLOTS, Way, itp, ride, rules,
+    Mission, Orders, Rule, Status, TEAMS, WEAPON_SLOTS, Way, horses, itp,
+    mount::GETS_ON,
+    ride, rules,
     shoot::{LANES, flat},
-    step::{Plans, SOME, Squares, among, each, each_hard, whole, with},
+    step::{Plans, SOME, among, each, each_hard, whole, with},
+    walking,
 };
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -41,7 +44,7 @@ pub(crate) mod mordr {
     pub const RETREAT: i32 = 14;
 }
 
-pub static THINKING: [Parameter; 16] = [
+pub static THINKING: [Parameter; 15] = [
     Parameter::number("ai.mounts", 20.0, [0.0, 1000.0], Origin::Unknown, || {
         say!(
             "Metres from which somebody goes to a horse without a rider when he is told to ride.",
@@ -111,12 +114,6 @@ pub static THINKING: [Parameter; 16] = [
             "近的敌人每已经有一个自己人在打，他宁可多走多少米去找别人。"
         )
     }),
-    Parameter::number("ai.room", 0.85, [0.0, 100.0], Origin::Unknown, || {
-        say!(
-            "Metres within which somebody of his own who stands right in front of him makes him wait.",
-            "自己人站在正前方多少米以内时，他停在后面等。"
-        )
-    }),
     Parameter::number("ai.eyes", 1.6, [0.0, 100.0], Origin::Unknown, || {
         say!(
             "Metres from the feet of somebody to his eyes and to what others see of him, if nothing is known of his bones.",
@@ -150,7 +147,6 @@ pub struct Thinking {
     pub close: f32,
     pub breaks: f32,
     pub shares: f32,
-    pub room: f32,
     pub eyes: f32,
     pub looks: usize,
 }
@@ -172,7 +168,6 @@ impl Thinking {
             close: number("ai.close"),
             breaks: number("ai.breaks"),
             shares: number("ai.shares"),
-            room: number("ai.room"),
             eyes: number("ai.eyes"),
             looks: parameters.value("ai.looks") as usize,
         }
@@ -690,6 +685,8 @@ const CIRCLES: f32 = 25.0;
 
 /// Metres from the middle of somebody to his hand.
 const ARM: f32 = 0.6;
+/// Metres from a place from which on somebody sets off to it, and at which he stops on his way.
+const THERE: [f32; 2] = [0.45, 0.3];
 /// Nobody strikes or parries on foot if the other one is farther away than so many metres: the longest weapon has ten.
 const TOO_FAR: f32 = 12.0;
 
@@ -1023,14 +1020,10 @@ impl Mission {
         let people = glances.iter().enumerate().filter(|(_, own)| own.is_alive && own.is_human);
         let people = people.map(|(id, own)| (id, own.team, own.at, own.is_alarmed));
         let (mut divisions, mut alarmed) = (vec![], vec![]);
-        let mut squares = std::mem::take(&mut self.lists.squares);
-        let wide = self.thinking.room.max(1.0) * 2.0;
-        let mut near = || squares.fill(&all, wide, |id| glances[id].at);
         if quiet.is_empty() {
             let in_order = || divisions = self.in_order(&due, &glances);
-            rayon::join(|| field.fill(people), || rayon::join(in_order, near));
+            rayon::join(|| field.fill(people), in_order);
         } else {
-            near();
             field.fill(people);
             alarmed = self.look_around(&quiet, &field, ground);
         }
@@ -1046,8 +1039,7 @@ impl Mission {
         }
         self.lists.field = field;
         let moves = with(moves, &due, |id| self.agents.thoughts[id].moves_at <= now);
-        self.go_on(&moves, &glances, &squares);
-        self.lists.squares = squares;
+        self.go_on(&moves, &glances);
         let mut plans = self.look_and_strike(&all, &glances);
         self.lists.glances = glances;
         self.act_as_told(&acts);
@@ -1125,17 +1117,12 @@ impl Mission {
     }
 
     /// Lets those take their next steps whose time has come.
-    fn go_on(&mut self, due: &[AgentId], glances: &[Glance], squares: &Squares) {
+    fn go_on(&mut self, due: &[AgentId], glances: &[Glance]) {
         let now = self.time;
         if due.is_empty() {
             return;
         }
-        let moves = each(due, |id| {
-            let moved = self.move_on(*id, glances);
-            let waits = self.queues(*id, &moved.control, squares);
-            let go = if waits { Vec2::ZERO } else { moved.control.go };
-            Moved { control: Control { go, ..moved.control }, ..moved }
-        });
+        let moves = each(due, |id| self.move_on(*id, glances));
         for (&id, Moved { control, passed, beyond }) in due.iter().zip(moves) {
             let agents = &mut self.agents;
             agents.controls[id] = control;
@@ -1404,11 +1391,20 @@ impl Mission {
         match self.orders(id).map_or(0, |orders| orders.riding) {
             MOUNT if !riding => {
                 let near = |far: f32| self.horse_near(id, far);
-                (near(self.walking.uses).is_some(), near(self.thinking.mounts))
+                (near(GETS_ON[1]).is_some(), near(self.thinking.mounts))
             }
             DISMOUNT => (riding, None),
             _ => (false, None),
         }
+    }
+
+    /// Where somebody stands who gets on a horse: at the side of it that is nearer to him, as close as he gets to it. He looks
+    /// at it.
+    fn beside_horse(&self, at: Vec3, horse: AgentId) -> Frame {
+        let own = self.agents.frame(horse);
+        let side = own.axes.x_axis * own.axes.x_axis.dot(at - own.at).signum();
+        let far = walking::WIDE[0] + horses::THICK[1];
+        Frame::upright(own.at + side * far, yaw_to(-side))
     }
 
     /// Whether he stops his horse to get off it.
@@ -1466,7 +1462,7 @@ impl Mission {
         };
         // He gets his horse first.
         let (behavior, target, place) = match horse.filter(|_| !mind.flees) {
-            Some(horse) => (behavior::GO_TO_POS, None, Some(self.agents.frame(horse))),
+            Some(horse) => (behavior::GO_TO_POS, None, Some(self.beside_horse(at, horse))),
             None => (behavior, target, place),
         };
         // A script may say what he does for a while.
@@ -1628,7 +1624,7 @@ impl Mission {
         ARM + kind.map_or(0.1, |kind| kind.length.clamp(0, 1000) as f32 / 100.0)
     }
 
-    /// What somebody does next on his way.
+    /// What somebody does next on his way. He does not wait for those before him, but makes his way past them.
     fn move_on(&self, id: AgentId, glances: &[Glance]) -> Moved {
         let Glance { at, target, rides, .. } = glances[id];
         let target =
@@ -1644,7 +1640,7 @@ impl Mission {
             return self.ride_on(id, next, target, moved);
         }
         let (go, yaw) = if let Some(next) = next {
-            (Vec2::Y, Some(yaw_to(next - at)))
+            (self.steps_to(id, next - at), Some(yaw_to(next - at)))
         } else if let Some(other) = target {
             let far = glances[other].at.distance(at);
             let reach = self.reach(id);
@@ -1655,39 +1651,40 @@ impl Mission {
                 () if far < reach * 0.4 => -1.0,
                 () => 0.0,
             };
-            (Vec2::Y * ahead, None)
+            (self.steps_to(id, (glances[other].at - at) * ahead), None)
         } else if let Some(place) = self.agents.thoughts[id].place {
             let way = (place.at - at).with_z(0.0);
             let far = way.length();
-            match far > 0.5 {
-                true => (Vec2::Y * (far / 2.0).min(1.0), Some(yaw_to(way))),
+            let goes = control.go != Vec2::ZERO;
+            match far > THERE[usize::from(goes)] {
+                true => (self.steps_to(id, way), Some(yaw_to(way))),
                 false => (Vec2::ZERO, Some(place.yaw())),
             }
         } else {
             (Vec2::ZERO, None)
         };
+        // He loads his weapon where he is, if he cannot do that on his way.
+        let held = target.and(self.held(id)).filter(|item| item.is_empty);
+        let kind = held.and_then(|item| item.of(&self.rules.items));
+        let loads =
+            kind.is_some_and(|kind| self.loads_standing(kind)) && self.ammo_for(id).is_some();
+        let go = if loads { Vec2::ZERO } else { go };
         let look = yaw.map_or(control.look, |yaw| Vec2::new(yaw, 0.0));
         Moved { control: Control { go, look, ..control }, ..moved }
     }
 
-    /// Whoever has somebody of his own right in front of him waits behind him. Nobody goes around: that is how
-    /// people crowd in the original, see `docs/measurements.md`.
-    fn queues(&self, id: AgentId, control: &Control, squares: &Squares) -> bool {
-        if control.go.y <= 0.5 {
-            return false;
-        }
-        let (own, room) = (self.agents.at(id), self.thinking.room);
-        let ahead = Vec2::from_angle(control.look.x).rotate(Vec2::Y);
-        let blocks = |other: AgentId, theirs: Vec3| {
-            let off = (theirs - own).xy();
-            let far = off.dot(ahead);
-            // Those who run on are out of his way soon.
-            let is_before =
-                far > 0.0 && off.length() < room && off.perp_dot(ahead).abs() < room * 0.6;
-            is_before && self.agents.bodies[other].speed.length() < 1.0
+    /// The keys that somebody presses to get that way, whichever way his body points. He goes in one of eight directions.
+    fn steps_to(&self, id: AgentId, way: Vec3) -> Vec2 {
+        /// The part of the way to one side from which on he presses a key, and from which on he keeps it.
+        const PRESSES: [f32; 2] = [0.45, 0.35];
+        let own =
+            Vec2::from_angle(-self.agents.bodies[id].yaw).rotate(way.xy().normalize_or_zero());
+        let before = self.agents.controls[id].go;
+        let key = |part: f32, before: f32| {
+            let least = PRESSES[usize::from(before * part > 0.0)];
+            if part.abs() > least { part.signum() } else { 0.0 }
         };
-        let mut near = squares.near_with_places(own).filter(|(other, _)| *other != id);
-        near.any(|(other, at)| blocks(other, at) && self.relation(id, other) > 0)
+        Vec2::new(key(own.x, before.x), key(own.y, before.y))
     }
 
     /// A rider charges past his enemy, turns, and comes again. Whoever shoots keeps his distance and goes around.
@@ -1763,7 +1760,7 @@ impl Mission {
         let aims = shoots && self.agents.extras(id).is_none_or(|own| own.aims);
         let aims = aims.then(|| Aims {
             at,
-            from: self.muzzle(id),
+            from: self.eyes_of(id),
             speed: self.shot_speed(id),
             target: theirs.at,
             moves: self.over_ground(other),
@@ -1910,7 +1907,9 @@ impl Mission {
             return;
         }
         let doing = &self.agents.doing[id];
-        let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= 1.0);
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        let ready = kind.filter(|_| shoots).map_or(1.0, |kind| self.shoots_from(kind.what));
+        let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= ready);
         // A strike is where it hits after about a third of a second.
         let reach = self.reach(id);
         let comes_near = far < (closing * 0.33 + reach * 0.5).max(reach);

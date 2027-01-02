@@ -6,17 +6,28 @@ use std::{fmt, sync::Arc};
 pub struct Law<F: ?Sized> {
     pub name: String,
     pub run: Arc<F>,
+    /// It is that of the original, and whoever knows more already may work it out without asking it.
+    is_usual: bool,
 }
 
 impl<F: ?Sized> Law<F> {
     pub fn new(name: impl Into<String>, run: Arc<F>) -> Self {
-        Self { name: name.into(), run }
+        Self { name: name.into(), run, is_usual: false }
+    }
+
+    /// The rule of the original.
+    pub(crate) fn usual(run: Arc<F>) -> Self {
+        Self { name: "native".into(), run, is_usual: true }
+    }
+
+    pub(crate) fn is_usual(&self) -> bool {
+        self.is_usual
     }
 }
 
 impl<F: ?Sized> Clone for Law<F> {
     fn clone(&self) -> Self {
-        Self { name: self.name.clone(), run: self.run.clone() }
+        Self { name: self.name.clone(), run: self.run.clone(), is_usual: self.is_usual }
     }
 }
 
