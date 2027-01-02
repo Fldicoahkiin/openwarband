@@ -110,15 +110,24 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
-| `fight.fist` | 5 | 0, 1000 | not compared with the original yet | Points of damage of a fist. |
-| `fight.from` | 0.2 | 0, 1 | not compared with the original yet | The share of a strike after which it can hit. |
-| `fight.interrupts` | 3 | 0, 1000 | `damage_interrupt_attack_threshold` in `module.ini` of the original | Damage from which on somebody stops his own strike when he is hit. |
-| `fight.kick` | 5 | 0, 1000 | not compared with the original yet | What a kick does without armor. |
+| `fight.crush_through` | 2.4 | 0, 1000 | `crush_through_treshold` in `module.ini` of the original | How many times as heavy as what somebody holds up a strike has to be to go through it, if its weapon has `itp_crush_through`. |
+| `fight.extra_reduces` | 1 | 0, 1000 | `extra_penetration_factor_reduction` in `module.ini` of the original | The same for the hundredths. |
+| `fight.extra_soak` | 1 | 0, 1000 | `extra_penetration_factor_soak` in `module.ini` of the original | What the first share is multiplied by for a weapon with `itp_extra_penetration`. |
+| `fight.fist` | 2 | 0, 1000 | fixed in the program of the original | Points of damage of a fist. |
+| `fight.fist_by_strength` | 0.3 | 0, 1000 | fixed in the program of the original | What each point of strength adds to that. |
+| `fight.friend_from` | 0.45 | 0, 1 | `fMinActionProgressForAllyCollision` in `rgl_config.ini` of the original | The share of a strike after which a friend stops it. It does nothing to him. |
+| `fight.friend_until` | 0.6 | 0, 1 | `fMaxActionProgressForAllyCollision` in `rgl_config.ini` of the original | The share after which it goes past friends. |
+| `fight.from` | 0.2 | 0, 1 | fixed in the program of the original | The share of a strike from a side or from above after which it can hit. A thrust always can. |
+| `fight.interrupts` | 3 | 0, 1000 | `damage_interrupt_attack_threshold` in `module.ini` of the original | Damage from which on somebody stops his own strike when he is hit. A strike that does less bounces off. |
+| `fight.interrupts_online` | 1 | 0, 1000 | `damage_interrupt_attack_threshold_mp` in `module.ini` of the original | The same where several people play. |
+| `fight.kick` | 0.35 | 0, 1000 | fixed in the program of the original | What a kick does without armor, for each point of strength and for 10 more. |
 | `fight.kick_again` | 1.8 | 0, 60 | `fKickCooldown` in `rgl_config.ini` of the original | Seconds from the beginning of a kick until the next kick or jump. |
-| `fight.kick_range` | 0.16 | 0, 10 | `fKickRange` in `rgl_config.ini` of the original | Metres around the foot of whoever kicks that meet somebody. |
-| `fight.parries` | 0.75 | 0, 60 | `defend` in `actions.txt` of the original | Seconds that a parry without a shield holds. |
+| `fight.kick_range` | 0.16 | 0, 10 | `fKickRange` in `rgl_config.ini` of the original | How near to the place 0.6 metres before whoever kicks somebody has to stand to be hit: the square of the metres. |
+| `fight.not_in_the_air` | 0 | 0, 1 | `disable_attack_while_jumping` in `module.ini` of the original | With 1, nobody readies a strike while he is in the air. |
 | `fight.power_strike` | 0.08 | 0, 10 | `skl_power_strike` in `skills.txt` of the original | The share by which each level of power strike adds to the damage of a strike. |
-| `fight.proficiency` | 0.0015 | 0, 100 | not compared with the original yet | What each point of proficiency adds to that share. |
+| `fight.proficiency` | 0.0015 | 0, 100 | fixed in the program of the original | What each point of proficiency adds to that share. |
+| `fight.prop_by_bonus` | 1.1 | 0, 1000 | `fBonusDamageToPropsFactor` in `rgl_config.ini` of the original | The same for a weapon with `itp_bonus_against_shield`. |
+| `fight.prop_by_missile` | 0.1 | 0, 1000 | `fRangedDamageToPropsFactor` in `rgl_config.ini` of the original | What is left of the damage of something that was shot or thrown at a prop, as a factor. |
 | `fight.prop_from` | 0.4 | 0, 1 | `fMinActionProgressForPropCollisionSwingLeft` in `rgl_config.ini` of the original | The share of a strike after which it can hit a prop. |
 | `fight.prop_until` | 0.8 | 0, 1 | `fMaxActionProgressForPropCollisionSwingLeft` in `rgl_config.ini` of the original | The share after which it cannot hit a prop any more. |
 | `fight.prop_until_over` | 0.75 | 0, 1 | `fMaxActionProgressForPropCollisionOverswing` in `rgl_config.ini` of the original | The same for a strike from above. |
@@ -128,11 +137,11 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `fight.soak_blunt` | 0.5 | 0, 1000 | `armor_soak_factor_against_blunt` in `module.ini` of the original | The same for something blunt. |
 | `fight.soak_cut` | 0.8 | 0, 1000 | `armor_soak_factor_against_cut` in `module.ini` of the original | The share of the armor that is taken off the damage of a cut. |
 | `fight.soak_pierce` | 0.65 | 0, 1000 | `armor_soak_factor_against_pierce` in `module.ini` of the original | The same for a thrust with a point. |
-| `fight.speed_power` | 2 | 0, 1000 | `melee_damage_speed_power` in `module.ini` of the original | The power by which the damage of a strike goes with the speed at which both meet. |
-| `fight.strength` | 0.2 | 0, 100 | not compared with the original yet | Points of damage that each point of strength adds. |
-| `fight.thick` | 0.03 | 0, 1 | not compared with the original yet | Metres around the line of a weapon that hit. |
-| `fight.unskilled` | 0.85 | 0, 100 | not compared with the original yet | The share of the damage for somebody whose proficiency is 0. |
-| `fight.until` | 0.8 | 0, 1 | not compared with the original yet | The share after which it cannot hit any more. |
+| `fight.speed_power` | 2 | 1, 2 | `melee_damage_speed_power` in `module.ini` of the original | The power by which the damage of a strike goes with the speed at which both meet. |
+| `fight.strength` | 0.2 | 0, 100 | fixed in the program of the original | Points of damage that each point of strength adds. |
+| `fight.thick` | 0.1 | 0, 1 | fixed in the program of the original | Metres around the line of a weapon that hit. |
+| `fight.unskilled` | 0.85 | 0, 100 | fixed in the program of the original | The share of the damage for somebody whose proficiency is 0. |
+| `fight.until` | 0.9 | 0, 1 | fixed in the program of the original | The share after which no strike can hit any more. |
 
 <a id="horse"></a>
 ## `horse`
@@ -140,9 +149,8 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `horse.charge` | 1 | 0, 1000 | `horse_charge_damage_multiplier` in `module.ini` of the original | The damage of a horse that runs into somebody, as a factor. |
-| `horse.couched` | 0.65 | 0, 1000 | `couched_lance_damage_multiplier` in `module.ini` of the original | What a lance under the arm of a rider does: its thrust times metres a second times this. |
+| `horse.couched` | 0.65 | 0, 1000 | `couched_lance_damage_multiplier` in `module.ini` of the original | The damage of a lance under the arm of a rider, as a factor. |
 | `horse.gains` | 4 | 0.1, 1000 | not compared with the original yet | Metres a second that a horse gets faster in a second. |
-| `horse.knocks_down` | 5 | 0, 1000 | not compared with the original yet | Points of damage from which on somebody falls whom a horse runs into. Others stumble. |
 | `horse.loses` | 7 | 0.1, 1000 | not compared with the original yet | The same for getting slower. |
 | `horse.radius` | 0.6 | 0, 10 | not compared with the original yet | Metres around the middle of a horse that belong to it. |
 | `horse.runs_down` | 3.5 | 0, 1000 | `fHorseBumpMinSpeed` in `rgl_config.ini` of the original | Metres a second from which on a horse runs into people instead of pushing them aside. |
@@ -368,7 +376,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | `shield_penetration_factor` in `module.ini` of the original | What each point of the shield adds to that. |
 | `shot.power_draw` | 0.14 | 0, 10 | `skl_power_draw` in `skills.txt` of the original | The share by which each level of power draw adds to the damage of a bow. |
 | `shot.power_throw` | 0.1 | 0, 10 | `skl_power_throw` in `skills.txt` of the original | The share by which each level of power throw adds to the damage of what is thrown. |
-| `shot.speed_power` | 1.9 | 0, 10 | `missile_damage_speed_power` in `module.ini` of the original | The power by which the damage of a missile goes with what is left of its speed. |
+| `shot.speed_power` | 1.9 | 1, 2 | `missile_damage_speed_power` in `module.ini` of the original | The power by which the damage of a missile goes with what is left of its speed. |
 | `shot.spread` | 0.03 | 0, 1 | not compared with the original yet | Radians by which the shots of somebody without any proficiency go astray, at most. |
 | `shot.spread_by_proficiency` | 0.01 | 0, 1 | not compared with the original yet | How much each point of proficiency divides that by: 0.01 halves it at 100. |
 

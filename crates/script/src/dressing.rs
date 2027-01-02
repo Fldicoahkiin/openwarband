@@ -9,10 +9,15 @@ use crate::{
     online::Role,
     troops::HORSE,
 };
-use openwarband_mission::{AgentId, Gear, Item, ItemKind, ItemType, Kind, itp};
+use openwarband_mission::{
+    AgentId, Gear, Item, ItemKind, ItemType, Kind,
+    damage::{self, HorseSuffers},
+    itp,
+    melee::{self, Breaks},
+};
 
 /// `mtf_arena_fight` and `mtf_synch_inventory` in `header_mission_templates.py`.
-const ARENA_FIGHT: i64 = 1;
+pub(crate) const ARENA_FIGHT: i64 = 1;
 const SYNCH_INVENTORY: i64 = 0x1_0000;
 
 /// Types of items by `itp_type_`: what the player gets back behind each mission, what is thrown, and what others get back.
@@ -20,15 +25,8 @@ const REFILLED: [i64; 3] = [5, 6, 7];
 const THROWN: i64 = 10;
 const USED_UP: [i64; 5] = [5, 6, 7, THROWN, 18];
 
-/// `imod_cracked`, `imod_battered`, `imod_lame` and `imod_swaybacked` in `header_item_modifiers.py`.
-const CRACKED: i32 = 1;
-const BATTERED: i32 = 5;
+/// `imod_lame` in `header_item_modifiers.py`.
 const LAME: i64 = 30;
-const SWAYBACKED: i64 = 31;
-
-/// How often a horse that has died under the player stays lame or is lost, and how often he hears what has become of a
-/// shield that broke.
-const SUFFERS: f64 = 0.2;
 
 /// What the player came into a scene with.
 #[derive(Clone, Debug, Default)]
@@ -233,10 +231,13 @@ impl Machine {
             self.item(own.item).is_none_or(|item| item.flags as u64 & itp::UNIQUE != 0)
         });
         let counts = rides && flags & BATTLE_MODE != 0 && self.is_campaign() && !is_spared;
-        if !counts || self.state.dice() >= SUFFERS {
+        let modifier = own.and_then(|own| i32::try_from(own.modifier).ok()).unwrap_or(0);
+        let chance = &mut || self.state.dice() as f32;
+        let Some(suffers) = counts.then(|| damage::horse_suffers(modifier, chance)).flatten()
+        else {
             return;
-        }
-        let is_weak = own.is_some_and(|own| [LAME, SWAYBACKED].contains(&own.modifier));
+        };
+        let is_weak = suffers == HorseSuffers::Lost;
         // As in WSE2, it is only said where nothing is kept.
         let is_lost = is_weak && flags & SYNCH_INVENTORY != 0;
         if let Some(place) = self.lasting(player).and_then(|things| things.get_mut(HORSE)) {
@@ -258,13 +259,15 @@ impl Machine {
     pub(crate) fn lose_shield(&mut self, id: AgentId, shield: Item) {
         let is_his = self.mission.as_ref().is_some_and(|mission| mission.player == Some(id));
         let is_his = is_his && self.scene.brought.shields.contains(&(shield.kind, shield.modifier));
-        if !is_his || !self.is_campaign() || self.state.dice() >= SUFFERS {
+        if !is_his || !self.is_campaign() {
             return;
         }
-        let words = match shield.modifier {
-            CRACKED => ("ui_shield_broken", "Shield broken."),
-            BATTERED => ("ui_shield_cracked", "Shield cracked."),
-            _ => ("ui_shield_deformed", "Shield deformed."),
+        let chance = &mut || self.state.dice() as f32;
+        let Some(breaks) = melee::breaks(shield.modifier, chance) else { return };
+        let words = match breaks {
+            Breaks::Lost => ("ui_shield_broken", "Shield broken."),
+            Breaks::Cracked => ("ui_shield_cracked", "Shield cracked."),
+            Breaks::Battered => ("ui_shield_deformed", "Shield deformed."),
         };
         self.say_in_words(words, Some(0xdd_bbbb));
     }

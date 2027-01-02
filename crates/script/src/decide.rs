@@ -142,7 +142,7 @@ impl Machine {
             _ => vec![by, to, kind(blow.weapon), f64::from(blow.way as u8), raw, hurts],
         };
         let Some(answer) = self.ask_rule(rule, &values) else { return };
-        if let Some(mission) = &self.mission {
+        if let Some(mission) = &mut self.mission {
             mission.weigh(blow, answer[0], answer.get(1).copied());
         }
     }

@@ -6,7 +6,7 @@
 
 use crate::{
     Act, AgentId, Attack, Carry, Frame, Ground, Handled, ItemType, Kind, Mission, Orders, Rule,
-    Status, TEAMS, WEAPON_SLOTS, Way, ride, rules,
+    Status, TEAMS, WEAPON_SLOTS, Way, itp, ride, rules,
     shoot::flat,
     step::{Squares, each},
 };
@@ -233,6 +233,25 @@ pub struct Thought {
     drawn: u32,
 }
 
+/// Numbers by chance for one person.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Chance {
+    seed: u64,
+    /// How many there have been.
+    drawn: u32,
+}
+
+impl Chance {
+    pub fn draw(&mut self) -> f32 {
+        self.drawn = self.drawn.wrapping_add(1);
+        let mut v = self.seed ^ u64::from(self.drawn);
+        for factor in [0xbf58_476d_1ce4_e5b9, 0x94d0_49bb_1331_11eb] {
+            v = (v ^ (v >> 30)).wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_mul(factor);
+        }
+        ((v ^ (v >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
 /// How somebody goes in a row of his division.
 #[derive(Clone, Copy)]
 struct Lane {
@@ -421,13 +440,20 @@ impl Mission {
     /// A number from 0 to 1 that only depends on the mission, on whom it is for, and on how many he has had. So
     /// it plays no part who thinks first.
     pub(crate) fn draw(&mut self, id: AgentId) -> f32 {
-        let thought = &mut self.agents.thoughts[id];
-        thought.drawn = thought.drawn.wrapping_add(1);
-        let mut v = self.seed ^ ((id as u64) << 32) ^ u64::from(thought.drawn);
-        for factor in [0xbf58_476d_1ce4_e5b9, 0x94d0_49bb_1331_11eb] {
-            v = (v ^ (v >> 30)).wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_mul(factor);
-        }
-        ((v ^ (v >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+        let mut chance = self.chance(id);
+        let drawn = chance.draw();
+        self.keep_chance(id, chance);
+        drawn
+    }
+
+    /// The numbers that somebody gets next, for a rule that looks at the mission while it draws them. They count once
+    /// they are kept.
+    pub(crate) fn chance(&self, id: AgentId) -> Chance {
+        Chance { seed: self.seed ^ ((id as u64) << 32), drawn: self.agents.thoughts[id].drawn }
+    }
+
+    pub(crate) fn keep_chance(&mut self, id: AgentId, chance: Chance) {
+        self.agents.thoughts[id].drawn = chance.drawn;
     }
 
     /// Whether what somebody does is thought out here.
@@ -1257,7 +1283,11 @@ impl Mission {
         let closing = (self.over_ground(id) - self.over_ground(other)).dot(toward).max(0.0);
         if let Some(way) = strike.filter(|_| !shoots && at_me && far < self.reach(other) + 0.5) {
             if self.agents.thoughts[id].seen != Some((other, begun)) {
-                let usual = (self.draw(id) < self.thinking.parries).then_some(way);
+                // Nobody tries it with a weapon that is not made for that.
+                let weapon = self.held(id).filter(|_| self.shield(id).is_none());
+                let weapon = weapon.and_then(|own| own.of(&self.rules.items));
+                let can = !weapon.is_some_and(|kind| kind.has(itp::NO_PARRY));
+                let usual = (self.draw(id) < self.thinking.parries && can).then_some(way);
                 let values = || vec![id as f64, other as f64, way as u8 as f64, rules::way(usual)];
                 let asks = self.asks.ask(Rule::Parry, values);
                 let thought = &mut self.agents.thoughts[id];

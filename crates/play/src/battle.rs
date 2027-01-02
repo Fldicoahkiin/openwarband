@@ -9,6 +9,7 @@ use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rulebook,
     STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_mut,
+    melee::{self, Chooses},
 };
 use openwarband_script::{Keys, Machine, Pressed, Stage};
 use openwarband_words::{Words, say};
@@ -46,8 +47,9 @@ mod does {
 const YES: i64 = 0x1c;
 const NO: i64 = 0x01;
 
-/// Counts of the mouse within which it does not say from where to strike.
-const STILL: f32 = 4.0;
+/// How much more it counts that the mouse goes up or down than that it goes aside, when the player chooses from where he
+/// strikes: `control_mouse_movement_y_scale` in `rgl_config.txt`.
+const UPRIGHT: f32 = 1.5;
 
 /// Somebody at one moment: his place in the scene, and each of his bones as seen from there.
 #[derive(Clone, Debug, PartialEq)]
@@ -213,6 +215,8 @@ pub struct Battle {
     eye: Option<Vec3>,
     /// How the mouse has moved lately, to the right and down.
     swipe: Vec2,
+    /// Steps for which it has not moved.
+    still: u32,
     way: Option<Way>,
 }
 
@@ -415,6 +419,10 @@ impl openwarband_mission::Ground for Walkable<'_> {
         Some(Touch { at: hit.point.as_vec3(), normal: hit.normal.as_vec3(), thing })
     }
 
+    fn touch_all(&self, lines: &[[Vec3; 2]]) -> Vec<Option<Touch>> {
+        each(lines, |[from, to]| self.touches(*from, *to))
+    }
+
     fn looked(&self) -> u64 {
         self.0.looked()
     }
@@ -438,7 +446,9 @@ impl Battle {
 
     /// What the player wants to do, from the keys that are down and from where he looks.
     pub(crate) fn steer(&mut self, mission: &mut Mission, keys: &Keys, mouse: Vec2, look: Vec2) {
-        self.swipe = self.swipe * 0.8 + mouse;
+        let went = mouse * Vec2::new(1.0, UPRIGHT);
+        self.swipe = melee::sweeps(self.swipe, went, self.still);
+        self.still = if mouse == Vec2::ZERO { self.still.saturating_add(1) } else { 0 };
         let Some(player) = mission.player.filter(|id| mission.agents.is_alive(*id)) else { return };
         if !mission.agents.minds[player].steered {
             return;
@@ -480,16 +490,14 @@ impl Battle {
 
     /// The way that the mouse has gone, if he can strike that way with what he holds.
     fn strikes(&self, mission: &Mission, player: AgentId) -> Way {
-        let Vec2 { x, y } = self.swipe;
-        let wanted = match () {
-            () if x.abs().max(y.abs()) < STILL => Way::Over,
-            () if x.abs() > y.abs() && x > 0.0 => Way::Right,
-            () if x.abs() > y.abs() => Way::Left,
-            () if y < 0.0 => Way::Over,
-            () => Way::Thrust,
-        };
+        let wanted = melee::chooses(Chooses::ByMouse { went: self.swipe, turned: false });
         let can = mission.ways(player);
-        if can.contains(&wanted) { wanted } else { can.first().copied().unwrap_or(wanted) }
+        // What the weapon cannot do is a thrust instead, or else a strike from above.
+        [wanted, Way::Thrust, Way::Over]
+            .into_iter()
+            .find(|way| can.contains(way))
+            .or(can.first().copied())
+            .unwrap_or(wanted)
     }
 
     /// Notes where everybody is after a step.

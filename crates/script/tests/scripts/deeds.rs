@@ -348,6 +348,7 @@ fn keys_and_what_is_held_off_are_told_and_a_trigger_decides_what_goes_through() 
             met: Defence::Parrying,
             blocked,
             pierces: false,
+            how: Default::default(),
         };
         assert!(machine.mission.as_mut().unwrap().add_blow(blow));
         assert!(machine.go_on(&Level));

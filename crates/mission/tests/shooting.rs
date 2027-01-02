@@ -60,6 +60,13 @@ const JAVELINS: u32 = 4;
 const SWORD: u32 = 5;
 const SHIELD: u32 = 6;
 
+/// The face of the shield looks ahead, and its upper end is up.
+const SHIELD_ARM: Mat3 = Mat3::from_cols(
+    Vec3::new(-std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2),
+    Vec3::new(std::f32::consts::FRAC_1_SQRT_2, 0.0, std::f32::consts::FRAC_1_SQRT_2),
+    Vec3::Y,
+);
+
 fn rules() -> Rulebook {
     let mut text = format!("{}\n", LIST.len());
     for (name, flags, seconds) in LIST {
@@ -72,14 +79,25 @@ fn rules() -> Rulebook {
     let bone = |n: usize| assets::Bone {
         name: format!("bone {n}"),
         parent: if n == 0 { None } else { Some(0) },
-        axes: Mat3::IDENTITY.to_cols_array(),
-        position: [0.0; 3],
+        // The arm holds a shield before him, and the head is up there.
+        axes: match n {
+            12 => SHIELD_ARM.to_cols_array(),
+            // The chest: its Y is up, and its Z ahead.
+            8 => Mat3::from_cols(Vec3::NEG_X, Vec3::Z, Vec3::Y).to_cols_array(),
+            _ => Mat3::IDENTITY.to_cols_array(),
+        },
+        position: match n {
+            8 => [0.0, 0.0, 1.2],
+            9 => [0.0, 0.0, 1.6],
+            12 => [-0.14, 0.35, 1.3],
+            _ => [0.0; 3],
+        },
     };
     let skeleton = assets::Skeleton::new("skel_human".into(), (0..20).map(bone).collect()).unwrap();
     rules.figure = Some(Figure {
         skeleton: Skeleton::new(&skeleton),
         clips: Arc::new(Clips::default()),
-        capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
+        capsules: vec![Capsule { bone: 7, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
         items: [14, 19],
         foot: None,
         head: None,
@@ -177,11 +195,15 @@ fn it_hits_the_first_enemy_on_its_way_with_bow_and_arrow_together() {
     assert!((15.0..16.0).contains(&blow.raw), "{}", blow.raw);
     assert!((blow.at.y - 14.7).abs() < 0.1, "{}", blow.at);
     assert!(mission.missiles.is_empty());
-    // Friends are not hit.
-    let mut mission = field(15.0, &[BOW, ARROWS], &[]);
-    mission.set_relation(0, 1, 1);
-    shoot(&mut mission, 0, 0.0, 1.6);
-    assert!(go(&mut mission, 1.0).is_empty());
+    // At friends it ends and does nothing to them, unless it is the player who shoots.
+    for (is_player, hits) in [(false, 0), (true, 1)] {
+        let mut mission = field(15.0, &[BOW, ARROWS], &[]);
+        mission.set_relation(0, 1, 1);
+        mission.player = is_player.then_some(0);
+        shoot(&mut mission, 0, 0.0, 1.6);
+        assert_eq!(go(&mut mission, 1.0).len(), hits);
+        assert!(mission.missiles.is_empty());
+    }
 }
 
 #[test]
@@ -233,12 +255,63 @@ fn javelins_are_gone_when_the_last_one_is_thrown() {
 }
 
 #[test]
-fn a_shield_stops_arrows_from_the_front_while_it_is_held_up() {
-    let mut mission = field(15.0, &[BOW, ARROWS], &[SWORD, SHIELD]);
-    mission.agents.controls[1].parry = Some(Way::Thrust);
-    shoot(&mut mission, 0, 0.0, 1.6);
-    let blows = go(&mut mission, 1.0);
-    assert!(blows.len() == 1 && blows[0].blocked && blows[0].damage == 0.0);
+fn a_shield_stops_the_arrows_that_meet_it() {
+    let blocked = |parry: bool, up: f32| {
+        let mut mission = field(15.0, &[BOW, ARROWS], &[SWORD, SHIELD]);
+        mission.agents.controls[1].parry = parry.then_some(Way::Thrust);
+        shoot(&mut mission, 0, up, 1.6);
+        let blows = go(&mut mission, 1.0);
+        let [blow] = blows[..] else { panic!("{blows:?}") };
+        assert_eq!(blow.blocked, blow.damage == 0.0);
+        blow.blocked
+    };
+    // It hangs there whether he holds it up or not, but his legs are below it.
+    assert!(blocked(true, 0.03) && blocked(false, 0.03) && !blocked(true, -0.04));
+}
+
+#[test]
+fn a_shield_on_the_back_is_as_good_as_armor() {
+    let damage = |carried: bool, yaw: f32| {
+        let mut mission = field(15.0, &[BOW, ARROWS], &[SWORD, SHIELD]);
+        let rules = Arc::make_mut(&mut mission.rules);
+        // A large one that hangs on the back.
+        let shield = &mut rules.items[SHIELD as usize];
+        (shield.capabilities, shield.length, shield.body_armor) = (0x12 << 28, 90, 30);
+        mission.agents.gear[1].held[1] = None;
+        if !carried {
+            mission.agents.gear[1].items[1] = None;
+        }
+        mission.agents.bodies[1].yaw = yaw;
+        mission.agents.controls[1].look.x = yaw;
+        mission.agents.factors[0].ranged_damage = 5.0;
+        shoot(&mut mission, 0, 0.0, 1.6);
+        go(&mut mission, 1.0)[0].damage
+    };
+    let from_behind = [damage(true, 0.0), damage(false, 0.0)];
+    assert!(from_behind[0] < from_behind[1] - 10.0, "{from_behind:?}");
+    // It does nothing for his face.
+    assert_eq!(damage(true, std::f32::consts::PI), damage(false, std::f32::consts::PI));
+}
+
+#[test]
+fn many_arrows_hit_the_same_people_on_one_core_and_on_many() {
+    let hits = |cores: usize| {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(cores).build().unwrap();
+        pool.install(|| {
+            let mut mission = field(15.0, &[BOW, ARROWS], &[SWORD]);
+            let [bow, arrow] = [BOW, ARROWS].map(|kind| Item::new(&mission.rules.items, kind, 0));
+            for n in 0..400 {
+                // Some come later, since only the hardest hit of a step counts.
+                let [across, along] = [n % 20, n / 20].map(|n| n as f32);
+                let at = Vec3::new(across * 0.1 - 1.0, along * 0.6, 1.2);
+                mission.add_missile(0, at, Vec3::Y * 50.0, bow, arrow).unwrap();
+            }
+            go(&mut mission, 1.0)
+        })
+    };
+    let one = hits(1);
+    assert!(one.len() > 5, "{}", one.len());
+    assert_eq!([4, 8].map(hits), [one.clone(), one]);
 }
 
 /// A wall between both.
@@ -306,7 +379,7 @@ fn orders_decide_which_weapon_somebody_takes() {
 fn a_game_may_have_its_own_rule_for_shots_and_there_is_an_end_to_missiles() {
     let mut mission = field(15.0, &[BOW, ARROWS], &[]);
     let mut rules = rules();
-    rules.laws.shot = Law::new("magic", Arc::new(|_, _, _, _| (300.0, Hurts::Blunt)));
+    rules.laws.shot = Law::new("magic", Arc::new(|_, _| (300.0, Hurts::Blunt)));
     mission.rules = Arc::new(rules);
     let bow = mission.held(0).unwrap();
     mission.add_missile(0, Vec3::new(0.0, 1.0, 1.0), Vec3::Y * 40.0, bow, bow).unwrap();

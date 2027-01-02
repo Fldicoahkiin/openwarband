@@ -4,15 +4,15 @@
 //! second and radians out of them is not known.
 
 use crate::{
-    AgentId, Blow, CONFIG, Control, Defence, Hurts, ItemType, Kind, Mission, Start, Way,
-    fight::soaked,
+    AgentId, Blow, CONFIG, Control, Defence, Hurts, ItemType, Kind, Mission, Start, Way, damage,
+    fight::How,
     step::{Squares, wrap},
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 use std::f32::consts::PI;
 
-pub static RIDING: [Parameter; 13] = [
+pub static RIDING: [Parameter; 12] = [
     Parameter::number("horse.speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
         say!(
             "Metres a second for each point of speed that a horse has.",
@@ -80,8 +80,8 @@ pub static RIDING: [Parameter; 13] = [
         Origin::File("module.ini", "couched_lance_damage_multiplier"),
         || {
             say!(
-                "What a lance under the arm of a rider does: its thrust times metres a second times this.",
-                "夹枪冲刺的伤害：枪刺的伤害，乘每秒多少米，再乘这个数。"
+                "The damage of a lance under the arm of a rider, as a factor.",
+                "夹枪冲刺的伤害乘多少。"
             )
         },
     ),
@@ -104,12 +104,6 @@ pub static RIDING: [Parameter; 13] = [
         Origin::File(CONFIG, "fLancePikeEffectMinLength"),
         || say!("Metres that such a weapon is long at least.", "这样的武器至少多少米长。"),
     ),
-    Parameter::number("horse.knocks_down", 5.0, [0.0, 1000.0], Origin::Unknown, || {
-        say!(
-            "Points of damage from which on somebody falls whom a horse runs into. Others stumble.",
-            "被马撞到，伤害多少点起会倒下。不到的只是绊一下。"
-        )
-    }),
 ];
 
 /// [`RIDING`] at present.
@@ -127,7 +121,6 @@ pub struct Horses {
     pub stopped_by: f32,
     pub charge: f32,
     pub couched: f32,
-    pub knocks_down: f32,
 }
 
 impl Horses {
@@ -146,7 +139,6 @@ impl Horses {
             stopped_by: number("horse.stopped_by"),
             charge: number("horse.charge"),
             couched: number("horse.couched"),
-            knocks_down: number("horse.knocks_down"),
         }
     }
 }
@@ -204,14 +196,14 @@ pub(crate) fn rounds(speed: &Vec3) -> f32 {
     speed.y.abs() / STRIDES[pace - 1]
 }
 
-/// What a horse does to somebody whom it runs into, without armor: the usual rule for [`crate::Laws`]. It goes
-/// with the square of how much of its full speed it has.
-pub(crate) fn charge(mission: &Mission, horse: AgentId, _to: AgentId) -> f32 {
-    let kind = mission.agents.gear[horse].items[8].and_then(|item| item.of(&mission.rules.items));
-    let Some(kind) = kind else { return 0.0 };
-    let full = (kind.missile_speed.max(1) as f32 * mission.horses.speed).max(0.1);
-    let share = (mission.agents.bodies[horse].speed.y / full).clamp(0.0, 1.5);
-    kind.thrust.points as f32 * share * share * mission.horses.charge
+/// What a horse does to somebody whom it runs into, without armor: the usual rule for [`crate::Laws`].
+pub(crate) fn charge(mission: &Mission, horse: AgentId, to: AgentId) -> f32 {
+    let Some(item) = mission.agents.gear[horse].items[8] else { return 0.0 };
+    let bodies = &mission.agents.bodies;
+    let way = (bodies[to].at - bodies[horse].at).with_z(0.0).normalize_or_zero();
+    let nears = (mission.over_ground(horse) - mission.over_ground(to)).dot(way);
+    let (charge, speed) = (item.charge(&mission.rules.items), bodies[horse].speed.y);
+    damage::charge(charge, speed, nears, mission.horses.charge)
 }
 
 impl Mission {
@@ -334,7 +326,7 @@ impl Mission {
             let Some(to) = squares.near(breast).find(good) else { continue };
             self.agents.doing[horse].charged_at = self.time;
             let raw = (rules.laws.charge.run)(self, horse, to);
-            let damage = soaked(&self.fighting, raw, Hurts::Blunt, self.armor(to, 8));
+            let damage = self.hurts(to, 8, (raw, Hurts::Blunt), None);
             let theirs = self.agents.bodies[to].at;
             self.blows.push(Blow {
                 by: rider,
@@ -353,6 +345,7 @@ impl Mission {
                 beyond: damage,
                 met: Defence::None,
                 pierces: false,
+                how: How { charges: true, ..How::default() },
             });
         }
     }

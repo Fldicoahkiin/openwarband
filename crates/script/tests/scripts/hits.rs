@@ -88,6 +88,7 @@ fn blow() -> Blow {
         met: Defence::None,
         blocked: false,
         pierces: false,
+        how: Default::default(),
     }
 }
 
@@ -205,6 +206,31 @@ fn the_player_chooses_how_well_others_fight() {
     let part = machine.program().named("choose").unwrap();
     assert!(machine.run(part, &[]) && machine.go_on(&Level));
     assert_eq!((global(&machine, "$was"), machine.mission.as_ref().unwrap().ease), (2, 0));
+}
+
+#[test]
+fn the_player_chooses_how_much_blows_cost_him_and_his_party() {
+    let lost = |to: usize, player: i64, party: i64| {
+        let (mut machine, _) = open("eased", Module::default());
+        let mut mission = field(rules());
+        mission.template = 0;
+        mission.agents.minds.iter_mut().for_each(|mind| mind.steered = true);
+        // Agents 0 and 1 are of his party, and agent 4 is his horse.
+        for id in [0, 1] {
+            mission.agents.origins[id].party = 0;
+        }
+        mission.agents.origins[2].party = 7;
+        machine.mission = Some(Box::new(mission));
+        (machine.options.damage_to_player, machine.options.damage_to_friends) = (player, party);
+        assert!(machine.go_on(&Level));
+        let mission = machine.mission.as_mut().unwrap();
+        mission.hurts(to, 8, (40.0, Hurts::Blunt), None)
+    };
+    for (to, hundredths) in [(0, [50, 100]), (4, [50, 100]), (1, [100, 75]), (2, [100, 100])] {
+        let (usual, eased) = (lost(to, 100, 100), lost(to, 50, 75));
+        let wanted = hundredths.into_iter().min().unwrap() as f32 / 100.0;
+        assert!(usual > 20.0 && (eased / usual - wanted).abs() < 1e-3, "{to}: {eased} of {usual}");
+    }
 }
 
 #[test]

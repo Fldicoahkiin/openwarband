@@ -14,7 +14,7 @@ use std::sync::Arc;
 const KEEPS: u32 = 0x0420_000a;
 const RELEASES: u32 = 0x8220_000a;
 const ONCE: u32 = 0x0200_000f;
-const LIST: [(&str, u32, f32); 36] = [
+const LIST: [(&str, u32, f32); 41] = [
     ("stand_single", 0, 1.0),
     ("ready_slashright_onehanded", KEEPS, 0.35),
     ("release_slashright_onehanded", RELEASES, 0.6),
@@ -29,14 +29,19 @@ const LIST: [(&str, u32, f32); 36] = [
     ("release_slashright_twohanded_continue", 0x0220_0001, 0.4),
     ("ready_swingright_fist", KEEPS, 0.35),
     ("release_swingright_fist", RELEASES, 0.6),
-    ("defend_right_onehanded", 0x0200_000e, 0.75),
-    ("defend_right_onehanded_keep", 0x0400_000e, 2.0),
-    ("defend_right_onehanded_parry_1", ONCE, 0.6),
+    ("defend_left_onehanded", 0x0200_000e, 0.75),
+    ("defend_left_onehanded_keep", 0x0400_000e, 2.0),
+    ("defend_left_onehanded_parry_1", ONCE, 0.6),
     ("defend_shield", 0x0200_000e, 0.75),
     ("defend_shield_keep", 0x0400_000e, 2.0),
     ("defend_shield_parry_1", ONCE, 0.6),
     ("strike2_chest_front", 0x0a00_0050, 0.55),
     ("strike2_chest_back", 0x0a00_0050, 0.55),
+    ("strike3_chest_front", 0x0a00_0050, 0.8),
+    ("strike_chest_front", 0x0a00_0050, 0.6),
+    ("strike_fall_back_rise", 0x0a00_0050, 1.7),
+    ("strike_fall_back_rise_upper", 0x0a00_0050, 1.44),
+    ("fall_rider_right", 0x0400_005f, 1.0),
     ("fall_chest_front", 0x0400_005f, 1.0),
     ("fall_abdomen_hold_front", 0x0400_005f, 2.0),
     ("fall_right_front", 0x0400_005f, 1.0),
@@ -53,13 +58,13 @@ const LIST: [(&str, u32, f32); 36] = [
     ("kick_right_leg", 0x0300_0021, 0.7),
 ];
 
-/// A sword for one hand, one for both, a shield, and a shirt of mail.
+/// A sword for one hand, one for both, a shield, and a shirt of mail. Both swords can parry.
 const ITEMS: &str = "itemsfile version 3
 4
- itm_sword Sword Swords 1 sword 0 2 268435470 100 0 1.5 100 0 0 0 0 0 100 0 100 0 280 28 
+ itm_sword Sword Swords 1 sword 0 2 1099780063246 100 0 1.5 100 0 0 0 0 0 100 0 100 0 280 28 
  0
 0
- itm_long Sword Swords 1 sword 0 2097155 64 100 0 2.5 100 0 0 0 0 0 100 0 120 0 280 40 
+ itm_long Sword Swords 1 sword 0 2097155 17592186044480 100 0 2.5 100 0 0 0 0 0 100 0 120 0 280 40 
  0
 0
  itm_shield Shield Shields 1 shield 0 7 4831838208 100 0 2.0 100 0 0 0 0 50 100 0 50 0 0 0 
@@ -74,7 +79,7 @@ const LONG: u32 = 1;
 const SHIELD: u32 = 2;
 const MAIL: u32 = 3;
 
-/// The bone that kicks. It is always out in front.
+/// The left foot. It is always out in front.
 const FOOT: usize = 3;
 
 /// One metre above the ground, everybody has a ball for a chest. He holds his weapon straight ahead of it.
@@ -86,6 +91,8 @@ fn figure() -> Figure {
         position: match n {
             0 => [0.0, 0.0, 1.0],
             FOOT => [0.0, 0.7, 0.0],
+            6 => [0.0, 0.0, -1.0],
+            9 => [0.0, 0.0, 0.6],
             _ => [0.0; 3],
         },
     };
@@ -147,7 +154,8 @@ fn go(mission: &mut Mission, seconds: f32) -> Vec<(Blow, Effect)> {
     for _ in 0..(seconds / STEP).round() as usize {
         mission.step(&Level);
         for blow in mission.take_blows() {
-            let effect = mission.strike(&blow, if blow.blocked { blow.raw } else { blow.damage });
+            let shield = mission.against_shield(&blow);
+            let effect = mission.strike(&blow, if blow.blocked { shield } else { blow.damage });
             out.push((blow, effect));
         }
     }
@@ -181,10 +189,12 @@ fn a_strike_is_readied_released_and_hits_once() {
     let blows = go(&mut mission, 0.5);
     assert_eq!(mission.agents.doing[0].attack, Attack::Releasing);
     let [(blow, effect)] = blows[..] else { panic!("{} blows", blows.len()) };
-    assert_eq!((blow.by, blow.to, blow.damage, blow.hurts), (0, 1, 28.0, Hurts::Cut));
+    // He has held it for longer than is of use, and the other one has no armor.
+    assert!((blow.raw - 30.8).abs() < 0.01 && (27.7..30.8).contains(&blow.damage), "{blow:?}");
+    assert_eq!((blow.by, blow.to, blow.hurts), (0, 1, Hurts::Cut));
     assert_eq!((blow.bone, blow.blocked, effect), (8, false, Effect::default()));
     assert!((blow.at.z - 1.0).abs() < 0.01 && blow.from.distance(Vec3::NEG_Y) < 0.01);
-    assert_eq!(mission.agents.lives[1].health, 22.0);
+    assert_eq!(mission.agents.lives[1].health, 50.0 - blow.damage);
     assert_eq!(does(&mission, 1), "strike2_chest_front");
     // The one that follows comes to its end, too.
     assert!(go(&mut mission, 1.0).is_empty());
@@ -270,9 +280,9 @@ fn a_shield_holds_off_what_comes_from_the_front_until_it_breaks() {
     let blows = strike(&mut mission, 0);
     assert!(blows.len() == 1 && blows[0].0.blocked && blows[0].0.damage == 0.0);
     assert_eq!(mission.agents.lives[1].health, 50.0);
-    // It takes 28 of its 50 with each blow.
-    assert_eq!(mission.shield(1).unwrap().hit_points, 22);
-    strike(&mut mission, 0);
+    // It takes half of the 30 of each blow, as long as he holds it up.
+    assert_eq!(mission.shield(1).unwrap().hit_points, 35);
+    (0..3).for_each(|_| _ = strike(&mut mission, 0));
     assert!(mission.shield(1).is_none());
 
     // From behind it is of no use.
@@ -281,7 +291,7 @@ fn a_shield_holds_off_what_comes_from_the_front_until_it_breaks() {
     mission.agents.controls[1].look.x = 0.0;
     mission.agents.controls[1].parry = Some(Way::Thrust);
     let blows = strike(&mut mission, 0);
-    assert!(!blows[0].0.blocked && mission.agents.lives[1].health == 22.0);
+    assert!(!blows[0].0.blocked && mission.agents.lives[1].health < 25.0);
 }
 
 #[test]
@@ -300,31 +310,122 @@ fn a_weapon_parries_only_the_way_that_it_is_held() {
     };
     let (held, attack, parries) = blocked(Way::Right);
     assert!(held && attack == Attack::Parried);
-    assert_eq!(parries, "defend_right_onehanded_parry_1");
+    // What comes from the right of the one is on the left of the other.
+    assert_eq!(parries, "defend_left_onehanded_parry_1");
     assert!(!blocked(Way::Over).0);
-    // It does not hold for ever.
+}
+
+#[test]
+fn somebody_holds_up_his_weapon_for_as_long_as_he_wants_to_and_a_little_longer() {
     let mut mission = duel(1.0, &[SWORD], &[SWORD]);
     mission.agents.controls[1].parry = Some(Way::Right);
-    go(&mut mission, 0.5);
-    assert_eq!(mission.agents.doing[1].defence, Defence::Parrying);
-    go(&mut mission, 0.5);
-    assert_eq!(mission.agents.doing[1].defence, Defence::None);
-    // Once he has let go of it, he can begin anew.
+    go(&mut mission, 9.0);
+    let guard = |mission: &Mission| {
+        let doing = &mission.agents.doing[1];
+        (doing.defence, doing.direction)
+    };
+    assert_eq!(guard(&mission), (Defence::Parrying, 1));
+    // He cannot say any more that it is against something else, unless he lets go of it first.
+    mission.agents.controls[1].parry = Some(Way::Over);
+    go(&mut mission, 1.0);
+    assert_eq!(guard(&mission), (Defence::Parrying, 1));
     mission.agents.controls[1].parry = None;
+    go(&mut mission, 0.4);
+    assert_eq!(guard(&mission), (Defence::Parrying, 1));
+    go(&mut mission, 0.2);
+    assert_eq!((guard(&mission), does(&mission, 1)), ((Defence::None, -1), ""));
+    // A strike does not have to wait for that.
+    mission.agents.controls[1].parry = Some(Way::Right);
+    go(&mut mission, 0.5);
+    (mission.agents.controls[1].parry, mission.agents.controls[1].attack) =
+        (None, Some(Way::Right));
     go(&mut mission, 0.1);
-    assert_eq!((does(&mission, 1), mission.agents.doing[1].direction), ("", -1));
+    assert_eq!(does(&mission, 1), "ready_slashright_onehanded");
+    // And whoever readies one can hold his weapon up at any time.
     mission.agents.controls[1].parry = Some(Way::Right);
     go(&mut mission, 0.1);
-    assert_eq!(mission.agents.doing[1].defence, Defence::Parrying);
+    assert_eq!(mission.agents.doing[1].attack, Attack::None);
+    assert_eq!(does(&mission, 1), "defend_left_onehanded_keep");
+}
+
+#[test]
+fn whoever_is_held_off_cannot_strike_again_at_once() {
+    // The time from a blow to the next strike, and whether the other one was ready sooner.
+    let waits = |guard: bool, parry: bool| {
+        let other: &[u32] = if guard { &[SWORD, SHIELD] } else { &[SWORD] };
+        let mut mission = duel(1.0, &[SWORD], other);
+        mission.agents.controls[1].parry = parry.then_some(Way::Right);
+        mission.agents.controls[0].attack = Some(Way::Right);
+        go(&mut mission, 0.5);
+        mission.agents.controls[0].attack = None;
+        while go(&mut mission, STEP).is_empty() {}
+        mission.agents.controls[0].attack = Some(Way::Right);
+        let begun = mission.agents.doing[0].begun;
+        let steps = (0..).take_while(|_| {
+            go(&mut mission, STEP);
+            mission.agents.doing[0].begun == begun
+        });
+        steps.count() as f32 * STEP
+    };
+    // It is stopped early on its way, where it does not have all of its force yet, but he looks at the other one.
+    for guard in [true, false] {
+        let waited = waits(guard, true);
+        assert!((0.33..0.4).contains(&waited), "{guard}: {waited}");
+    }
+    // Otherwise his strike goes on to its end.
+    assert!(waits(false, false) > 0.4);
+}
+
+#[test]
+fn a_strike_bounces_off_friends_and_walls_and_goes_through_a_horse() {
+    let strikes = |far: f32, change: &dyn Fn(&mut Mission), ground: &dyn Ground| {
+        let mut mission = duel(far, &[SWORD], &[]);
+        change(&mut mission);
+        mission.agents.controls[0].attack = Some(Way::Right);
+        go(&mut mission, 0.5);
+        mission.agents.controls[0].attack = None;
+        let (mut blows, mut stops) = (0, false);
+        for _ in 0..30 {
+            mission.step(ground);
+            blows += mission.take_blows().len();
+            stops |= does(&mission, 0).starts_with("blocked");
+        }
+        (blows, stops)
+    };
+    let friends = |mission: &mut Mission| mission.set_relation(0, 1, 1);
+    let nobody = |mission: &mut Mission| mission.set_relation(0, 1, 0);
+    assert_eq!(strikes(1.0, &|_| (), &Level), (1, false));
+    assert_eq!(strikes(1.0, &friends, &Level), (0, true));
+    assert_eq!(strikes(1.0, &nobody, &Level), (0, true));
+    // The last 0.3 metres of it meet no wall.
+    assert_eq!(strikes(3.0, &|_| (), &Wall(0.5)), (0, true));
+    assert_eq!(strikes(3.0, &|_| (), &Wall(0.9)), (0, false));
+    // Something that hardly hurts bounces off as well.
+    let weak = |mission: &mut Mission| mission.agents.factors[0].damage = 0.05;
+    assert_eq!(strikes(1.0, &weak, &Level), (1, true));
+}
+
+/// What the sword does to somebody without armor if it was made ready for so many seconds.
+fn plain(seconds: f32) -> f32 {
+    28.0 * (1.0 + (seconds - 0.35) / 2.0)
 }
 
 #[test]
 fn armor_takes_off_a_part_and_makes_the_rest_less() {
     let mut mission = duel(1.0, &[SWORD], &[SWORD, MAIL]);
     let blows = strike(&mut mission, 0);
-    // 20 points against a cut: 28 less 0.8 for each, and what is left by 20 hundredths.
-    assert!((blows[0].0.damage - 9.6).abs() < 0.01, "{}", blows[0].0.damage);
-    assert_eq!(blows[0].0.raw, 28.0);
+    // 20 points against a cut: 0.45 to all of 0.8 of them are taken off 27.7 to 30.8, and the rest gets less by e to the
+    // power of 0.014 for each of them.
+    assert!((8.0..21.2).contains(&blows[0].0.damage), "{}", blows[0].0.damage);
+    let more: Vec<f32> = (0..50)
+        .map(|seed| {
+            let mut mission = duel(1.0, &[SWORD], &[SWORD, MAIL]);
+            mission.seed = seed;
+            strike(&mut mission, 0)[0].0.damage
+        })
+        .collect();
+    let [least, most] = [f32::min, f32::max].map(|of| more.iter().copied().reduce(of).unwrap());
+    assert!((8.0..12.0).contains(&least) && (17.0..21.2).contains(&most), "{least} to {most}");
 }
 
 #[test]
@@ -332,7 +433,7 @@ fn power_strike_adds_eight_hundredths_for_each_level() {
     let mut mission = duel(1.0, &[SWORD], &[]);
     mission.agents.able[0].power_strike = 5;
     let blows = strike(&mut mission, 0);
-    assert!((blows[0].0.raw - 28.0 * 1.4).abs() < 1e-3, "{}", blows[0].0.raw);
+    assert!((blows[0].0.raw / plain(0.5) - 1.4).abs() < 1e-3, "{}", blows[0].0.raw);
 }
 
 #[test]
@@ -404,13 +505,14 @@ fn what_he_can_and_how_fast_they_meet_change_the_damage() {
         change(&mut mission);
         strike(&mut mission, 0)[0].0.raw
     };
-    let near = |own: f32, wanted: f32| assert!((own - wanted).abs() < 1e-3, "{own}, not {wanted}");
-    near(raw(|_| ()), 28.0);
-    near(raw(|mission| mission.agents.able[0].strength = 15), 31.0);
-    near(raw(|mission| mission.agents.able[0].proficiencies = [0; 7]), 28.0 * 0.85);
-    near(raw(|mission| mission.agents.able[0].proficiencies[0] = 200), 28.0 * 1.15);
-    // The clips of this test do not move, so a strike has no speed of its own that could be compared.
-    near(raw(|mission| mission.agents.controls[1].go.y = 1.0), 28.0);
+    let near = |own: f32, wanted: f32| assert!((own - wanted).abs() < 0.5, "{own}, not {wanted}");
+    let usual = plain(0.5);
+    near(raw(|_| ()), usual);
+    near(raw(|mission| mission.agents.able[0].strength = 15), usual + 3.0);
+    near(raw(|mission| mission.agents.able[0].proficiencies = [0; 7]), usual * 0.85);
+    near(raw(|mission| mission.agents.able[0].proficiencies[0] = 200), usual * 1.15);
+    // A strike from the side gets no faster by somebody who comes straight on. A thrust of 19.5 metres a second does.
+    near(raw(|mission| mission.agents.controls[1].go.y = 1.0), usual);
 }
 
 /// Lets people fight by themselves until one side has fallen, and gives how many are left of each.
@@ -540,7 +642,7 @@ fn a_battle_goes_the_same_way_on_one_core_and_on_many() {
     };
     let one = fought(1);
     assert!(one.iter().any(|(.., health)| *health < 50.0), "nobody has been hit");
-    assert_eq!(fought(4), one);
+    assert_eq!([4, 8].map(fought), [one.clone(), one]);
 }
 
 #[test]
@@ -683,9 +785,14 @@ fn a_kick_meets_somebody_once_and_makes_him_stumble() {
     let blows = go(&mut mission, 0.4);
     mission.agents.controls[0].kicks = false;
     let [(blow, _)] = blows[..] else { panic!("{blows:?}") };
-    assert_eq!((blow.by, blow.to, blow.raw, blow.hurts), (0, 1, 5.0, Hurts::Blunt));
-    assert_eq!(does(&mission, 1), "strike2_chest_front");
+    // 0.35 for each of ten points more than his strength, which is none.
+    assert_eq!((blow.by, blow.to, blow.raw, blow.hurts), (0, 1, 3.5, Hurts::Blunt));
+    // What he was about to do ends, and he is pushed away.
+    let legs = mission.agents.doing[1].channels[0].running(&mission.rules.actions).unwrap();
+    assert_eq!((&*legs.0.name, does(&mission, 1)), ("strike3_chest_front", ""));
+    assert_eq!(mission.agents.doing[1].attack, Attack::None);
     assert!(go(&mut mission, 1.0).is_empty());
+    assert!(mission.agents.bodies[1].at.y > 1.9, "{}", mission.agents.bodies[1].at);
     let mut far = duel(1.6, &[SWORD], &[SWORD]);
     far.agents.controls[0].kicks = true;
     assert!(go(&mut far, 0.6).is_empty());
@@ -843,14 +950,16 @@ fn a_strike_meets_several_if_a_script_says_so_and_goes_through_parries() {
         met
     };
     assert_eq!((three(1).len(), three(2).len(), three(9)), (1, 2, vec![1, 2, 3]));
-    let blocked = |crushes: u8| {
+    let blocked = |crushes: u8, hard: f32| {
         let mut mission = duel(1.0, &[SWORD], &[SWORD]);
+        mission.agents.factors[0].damage = hard;
         mission.agents.extras_mut(0).crushes = crushes;
         mission.agents.controls[1].parry = Some(Way::Right);
         strike(&mut mission, 0)[0].0.blocked
     };
-    // One that only counts from above does not help against a parry from the side.
-    assert_eq!([0, 1, 2].map(blocked), [true, true, false]);
+    // One that only counts from above does not help against a parry from the side, and none does if the strike is weak.
+    assert_eq!([0, 1, 2].map(|crushes| blocked(crushes, 12.0)), [true, true, false]);
+    assert!(blocked(2, 1.0));
 }
 
 #[test]

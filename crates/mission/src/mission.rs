@@ -81,6 +81,21 @@ pub struct Team {
     pub divisions: [Orders; DIVISIONS],
 }
 
+/// What is left of what a hit costs somebody, as a share, as the player has chosen it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eases {
+    /// For the player and his horse.
+    pub player: f32,
+    /// For all others of his party and theirs.
+    pub party: f32,
+}
+
+impl Default for Eases {
+    fn default() -> Self {
+        Self { player: 1.0, party: 1.0 }
+    }
+}
+
 /// Where people come into the scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Entry {
@@ -173,6 +188,8 @@ pub struct Mission {
     /// When each of the three clocks for scripts was set to 0.
     pub clocks: [f64; 3],
     pub time_speed: f32,
+    /// It rains, which is bad for bows and crossbows.
+    pub rains: bool,
     /// The speed that it goes to, and how much it changes in a second.
     pub(crate) slows: Option<(f32, f32)>,
     pub(crate) entries: BTreeMap<i64, Entry>,
@@ -187,6 +204,16 @@ pub struct Mission {
     /// Between which shares of a strike it meets props, for each way of it, where a script has said so.
     pub meets_props: [Option<[f32; 2]>; 4],
     pub advantage: i64,
+    /// Several people play, and some rules are other ones.
+    pub online: bool,
+    /// Nobody dies in it: `mtf_arena_fight`.
+    pub arena: bool,
+    /// How well the party of the player heals. It keeps some of his side from dying.
+    pub surgery: Option<i32>,
+    /// How fast weapons are, from 0 to 4, by `combat_speed`. 2 is the usual.
+    pub tempo: i32,
+    /// What is left of the damage to the player and to his party.
+    pub eases: Eases,
     /// How poorly those fight whom nobody steers, as the player has chosen: 0 is good, 1 is average, and 2 is poor.
     pub ease: i32,
     /// When it ends, once somebody has said so.
@@ -249,6 +276,7 @@ impl Mission {
             time: 0.0,
             clocks: [0.0; 3],
             time_speed: 1.0,
+            rains: false,
             slows: None,
             entries: BTreeMap::new(),
             relations: BTreeMap::new(),
@@ -257,6 +285,11 @@ impl Mission {
             paths: Arc::default(),
             meets_props: [None; 4],
             advantage: 0,
+            online: false,
+            arena: false,
+            surgery: None,
+            tempo: 2,
+            eases: Eases::default(),
             ease: 2,
             ends: None,
             can_talk: true,
@@ -453,6 +486,7 @@ impl Mission {
                 doing.channels[1].stop();
             }
             (doing.attack, doing.strikes) = (Attack::None, None);
+            doing.end_guard();
         }
         let items = &self.rules.items;
         let gear = &mut self.agents.gear[id];
@@ -521,13 +555,14 @@ impl Mission {
             return false;
         }
         life.health = (life.health - points).min(life.most).max(0.0);
-        if life.health > 0.0 {
+        if life.health >= 1.0 {
             return false;
         }
         if life.cannot_die {
             life.health = 1.0;
             return false;
         }
+        life.health = 0.0;
         life.status = if wounded { Status::Wounded } else { Status::Dead };
         life.until = Some(time);
         self.agents.mount(id, None);

@@ -219,6 +219,7 @@ impl Mission {
         };
         let doing = &mut self.agents.doing[id];
         (doing.attack, doing.strikes) = (Attack::None, None);
+        doing.end_guard();
         doing.channels[1].stop();
         doing.puts_away = None;
         let begins = |doing: &mut crate::Doing, action: Option<u16>| {

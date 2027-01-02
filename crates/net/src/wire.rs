@@ -3,8 +3,8 @@
 
 use glam::{Mat3, Vec3};
 use openwarband_mission::{
-    Able, Blow, Defence, Deform, Factors, Fade, Frame, Gear, Hurts, Item, Kind, Moving, Origin,
-    Side, Sort, Status, TEAMS, Tumbles, WEAPON_SLOTS, Way,
+    Able, Blow, Defence, Deform, Factors, Fade, Frame, Gear, How, Hurts, Item, Kind, Moving,
+    Origin, Side, Sort, Status, TEAMS, Tumbles, WEAPON_SLOTS, Way, melee::Stops,
 };
 use openwarband_script::{Face, MailPart, Position, Tally};
 
@@ -264,6 +264,7 @@ cases!(Kind { 0 => Human {}, 1 => Horse {} });
 cases!(Status { 1 => Alive {}, 3 => Routed {}, 4 => Wounded {}, 5 => Dead {} });
 cases!(Way { 0 => Thrust {}, 1 => Right {}, 2 => Left {}, 3 => Over {} });
 cases!(Defence { 0 => None {}, 1 => Parrying {}, 2 => Blocking {} });
+cases!(Stops { 0 => Held {}, 1 => Raised {}, 2 => Strike {} });
 cases!(Hurts { 0 => Cut {}, 1 => Pierce {}, 2 => Blunt {} });
 cases!(Sort {
     0 => Prop {}, 1 => Entry {}, 2 => Item {}, 3 => Baggage {}, 4 => Plant {}, 5 => Passage {}, 6 => SpawnedItem {},
@@ -281,8 +282,9 @@ parts! {
     Factors { damage, ranged_damage, accuracy, speed, reload, use_speed, horse_speed }
     Blow {
         by, to, weapon, missile, horse, way, hurts, raw, damage, at, from, bone, beyond, met,
-        blocked, pierces,
+        blocked, pierces, how,
     }
+    How { charges, kick, crushed, stops, off_balance, heavy }
     Position { place, axes }
     Frame { at, axes }
     Moving { from, to, begins, lasts, rolls, rolled }

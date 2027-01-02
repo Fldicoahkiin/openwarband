@@ -3,19 +3,22 @@
 use crate::{
     Actions, Attack, Blow, Defence, Hurts, Mission, Start, Way,
     agents::{AgentId, Kind},
-    shape,
+    damage,
+    fight::How,
+    melee,
     shoot::GRAVITY,
-    soaked,
     step::{Ground, Squares},
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
 
 /// Metres a second from which on somebody lands hard.
 const HARD: f32 = 7.0;
+/// The bone that a kick meets.
+const CHEST: usize = 8;
 /// The part of a kick in which the foot meets somebody, from its beginning to its end.
-const MEETS: [f32; 2] = [0.05, 0.6];
-/// Metres from the middle of somebody to the end of his leg, and a little more.
-const LEG: f32 = 1.6;
+const MEETS: [f32; 2] = [0.5, 0.7];
+/// Metres around whoever kicks in which it is looked for somebody.
+const NEAR: f32 = 1.6;
 
 /// What the legs do for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -125,55 +128,57 @@ impl Mission {
         };
         (body.at, body.lifts, body.speed.z) = (to.with_z(floor.at.z), None, 0.0);
         let lands = self.rules.leaps.lands[usize::from(-lifts > HARD)];
-        let start = Start { forced: true, ..self.leap_start(id) };
+        let start = self.leap_start(id);
         if let Some(lands) = lands.filter(|_| alive) {
             self.agents.doing[id].channels[0].start(&self.rules.actions, lands, &start);
         }
     }
 
-    /// Goes on from getting ready to the kick, and finds whom the foot meets. He stumbles, whatever it costs him.
-    pub(crate) fn find_kicks(&mut self) {
-        let rules = self.rules.clone();
-        let (Some(figure), Some(kick)) = (&rules.figure, rules.leaps.kick) else { return };
-        let Some(foot) = figure.foot else { return };
-        let kicks: Vec<AgentId> = self.agents.iter().filter(|id| self.is_kicking(*id)).collect();
+    /// Finds whom the feet of those meet who kick. Each kick meets one person.
+    pub(crate) fn find_kicks(&mut self, ground: &dyn Ground) {
+        let Some(kick) = self.rules.leaps.kick else { return };
+        let is_there = |by: &AgentId| {
+            let doing = &self.agents.doing[*by];
+            doing.channels[0].action() == Some(kick)
+                && (MEETS[0]..=MEETS[1]).contains(&doing.channels[0].progress)
+                && !doing.has_kicked
+        };
+        let kicks: Vec<AgentId> = self.agents.iter().filter(is_there).collect();
         if kicks.is_empty() {
             return;
         }
-        let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
-        let squares = Squares::new(alive.map(|id| (id, self.agents.frame(id).at)), LEG);
+        let stands = |id: &AgentId| {
+            self.agents.is_alive(*id)
+                && self.agents.kinds[*id] == Kind::Human
+                && self.agents.riding[*id].horse.is_none()
+                && self.agents.bodies[*id].lifts.is_none()
+        };
+        let people = self.agents.iter().filter(stands);
+        let squares = Squares::new(people.map(|id| (id, self.agents.frame(id).at)), NEAR);
         for by in kicks {
-            let legs = &self.agents.doing[by].channels[0];
-            let is_there = legs.action() == Some(kick)
-                && (MEETS[0]..=MEETS[1]).contains(&legs.progress)
-                && !self.agents.doing[by].has_kicked;
-            if !is_there {
-                continue;
-            }
             let frame = self.agents.frame(by);
-            let bones = self.bones(figure, by);
-            let Some(end) = bones.get(foot).map(|foot| Vec3::from(foot.translation)) else {
-                continue;
-            };
-            let hip = frame.at + Vec3::Z * end.z.max(0.5);
-            let good = |to: &AgentId| {
+            let below = ground.touches(frame.at + Vec3::Z * 0.5, frame.at - Vec3::Z * 0.5);
+            let steep = below.map_or(1.0, |floor| floor.normal.z);
+            let meets = |to: &AgentId| {
+                let at = self.seen(by, *to).at;
+                let feet = frame.axes.transpose() * (at - frame.at);
+                let range = self.fighting.kick_range;
+                // Whether anything is between both is only looked for if it can matter.
+                let chest = Vec3::Z * 1.2;
                 *to != by
                     && self.relation(by, *to) < 0
-                    && self.seen(by, *to).at.distance(frame.at) < LEG
+                    && melee::kick_meets(feet, steep, false, range)
+                    && (melee::kick_meets(feet, steep, true, range)
+                        || ground.touches(frame.at + chest, at + chest).is_none())
             };
-            let touched = squares.near(frame.at).filter(good).find_map(|to| {
-                let own = rules.body(self.agents.kinds[to])?;
-                let bones = self.bones_seen(own, by, to);
-                let thick = self.fighting.kick_range;
-                let (capsule, at) = shape::touches([hip, end], thick, &own.capsules, &bones)?;
-                Some((to, own.capsules[capsule].bone, at))
-            });
-            let Some((to, bone, at)) = touched else { continue };
+            let Some(to) = squares.near(frame.at).filter(meets).min() else { continue };
             self.agents.doing[by].has_kicked = true;
-            let from = (frame.at - self.agents.frame(to).at).with_z(0.0).normalize_or(Vec3::Y);
-            let (raw, hurts) = (self.fighting.kick, Hurts::Blunt);
-            let damage = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
-            let blow = Blow {
+            let (strength, factor) =
+                (self.agents.able[by].strength, self.agents.factors[by].damage);
+            let (raw, hurts) = (damage::kick(&self.fighting, strength, factor), Hurts::Blunt);
+            // It counts against the armor of the body.
+            let damage = self.hurts(to, CHEST, (raw, hurts), None);
+            self.blows.push(Blow {
                 by,
                 to,
                 weapon: None,
@@ -183,16 +188,15 @@ impl Mission {
                 hurts,
                 raw,
                 damage,
-                at,
-                from,
-                bone,
+                at: self.seen(by, to).at + Vec3::Z,
+                from: self.from(by, to),
+                bone: CHEST,
                 blocked: false,
                 beyond: damage,
                 met: Defence::None,
                 pierces: false,
-            };
-            self.stagger(&blow);
-            self.blows.push(blow);
+                how: How { kick: true, ..How::default() },
+            });
         }
     }
 }

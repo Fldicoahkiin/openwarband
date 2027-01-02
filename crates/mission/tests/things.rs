@@ -1,9 +1,10 @@
 //! What stands in a scene and moves.
 
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Mat3, Vec2, Vec3, Vec3Swizzles};
+use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, Arrival, Frame, Gear, Ground, Kind, Mission, Occurs, Origin, PropKind, Rulebook,
-    STEP, Side, Sort, Touch,
+    Able, Actions, Arrival, Clips, Figure, Frame, Gear, Ground, Item, ItemKind, Kind, Mission,
+    Occurs, Origin, PropKind, Rulebook, STEP, Side, Skeleton, Sort, Touch, Way,
 };
 use std::{cell::Cell, sync::Arc};
 
@@ -125,4 +126,74 @@ fn somebody_uses_the_door_that_he_looks_at_for_as_long_as_it_takes() {
     mission.agents.controls[id].look.x = std::f32::consts::PI;
     hold(&mut mission, false, 1.0);
     assert_eq!(hold(&mut mission, true, 0.5), []);
+}
+
+#[test]
+fn a_door_feels_blows_that_come_soon_after_each_other_less() {
+    const ITEMS: &str = "itemsfile version 3\n2\n itm_sword Sword Swords 1 sword 0 2 4 100 0 1.5 100 0 0 0 0 0 100 0 100 0 0 28 \n 0\n0\n itm_ram Ram Rams 1 ram 0 67108866 4 100 0 1.5 100 0 0 0 0 0 100 0 100 0 0 28 \n 0\n0\n";
+    const ACTIONS: &str = "2\n ready_slashright_onehanded 0 69206026  1\n  0.35 clip 0 30 0 0 0.0 0.0 0.0 0.0 \n release_slashright_onehanded 0 35651594  1\n  0.6 clip 0 30 0 0 0.0 0.0 0.0 0.0 \n";
+    let table = |file: &str, text: &str| openwarband_module::read(file, text.into()).unwrap();
+    let blows = |kind: u32, team: i32| {
+        let actions = Actions::new(&table("actions.txt", ACTIONS)).unwrap();
+        let items = ItemKind::all(&table("item_kinds1.txt", ITEMS));
+        let mut rules = Rulebook::new(actions, items);
+        rules.props = vec![PropKind { notices: true, ..PropKind::default() }];
+        // His hand is two metres up, and a little before the door.
+        let bone = |n: usize| assets::Bone {
+            name: format!("bone {n}"),
+            parent: (n > 0).then_some(0),
+            axes: Mat3::IDENTITY.to_cols_array(),
+            position: if n == 0 { [0.0, 0.5, 2.0] } else { [0.0; 3] },
+        };
+        let bones = assets::Skeleton::new("skel".into(), (0..20).map(bone).collect()).unwrap();
+        rules.figure = Some(Figure {
+            skeleton: Skeleton::new(&bones),
+            clips: Arc::new(Clips::default()),
+            capsules: vec![],
+            items: [14, 19],
+            foot: None,
+            head: None,
+        });
+        let mut mission = Mission::new(Arc::new(rules), 0, 0);
+        let door = mission.put_thing(Sort::Prop, 0, Frame::upright(Vec3::Y, 0.0)).unwrap();
+        mission.things.change(door, |own| own.team = team);
+        let mut gear = Gear::default();
+        gear.items[0] = Some(Item::new(&mission.rules.items, kind, 0));
+        for _ in 0..2 {
+            let who = Arrival {
+                kind: Kind::Human,
+                origin: Origin { troop: 0, party: -1, entry: 0, dna: 0 },
+                able: Able { proficiencies: [100; 7], ..Able::default() },
+                at: Frame::default(),
+                health: 50.0,
+                side: Side::default(),
+                gear,
+                scale: 1.0,
+            };
+            let id = mission.arrive(who).unwrap();
+            mission.agents.minds[id].steered = true;
+            mission.hold(id, Some(0));
+        }
+        let mut felt = vec![];
+        for (attack, seconds) in [(Some(Way::Right), 0.4), (None, 0.5)] {
+            mission.agents.controls.iter_mut().for_each(|own| own.attack = attack);
+            (0..(seconds / STEP) as usize).for_each(|_| mission.step(&Doorway));
+        }
+        for (_, what) in mission.take_occurs() {
+            let Occurs::Struck(struck) = what else { panic!("{what:?}") };
+            felt.push(struck.damage);
+        }
+        felt
+    };
+    // Two strike at the same time with 28 points and a little more for the time that they have held them. The first blow
+    // takes 28.7 eightieths off the second one.
+    let near = |own: &[f32], wanted: [f32; 2]| {
+        let all = own.iter().zip(wanted).all(|(own, wanted)| (own - wanted).abs() < 0.2);
+        assert!(own.len() == 2 && all, "{own:?}, not {wanted:?}");
+    };
+    near(&blows(0, 1), [28.7, 18.4]);
+    // Something that is good against shields does a tenth more.
+    near(&blows(1, 1), [31.6, 20.2]);
+    // A door of his own team feels nothing.
+    near(&blows(0, 0), [0.0, 0.0]);
 }

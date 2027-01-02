@@ -6,7 +6,7 @@ use crate::{
     teams::look_at_all,
     triggers::Place,
 };
-use openwarband_mission::{Act, AgentId, Blow, Defence, Hurts, Item, MOST_BLOWS, Swing, Way};
+use openwarband_mission::{Act, AgentId, Blow, Defence, How, Hurts, Item, MOST_BLOWS, Swing, Way};
 use openwarband_words::say;
 
 /// Offers that may be open at once.
@@ -20,7 +20,7 @@ impl Machine {
     /// Lets somebody hurt another one as a script says. Without points they are those of the weapon, which is
     /// the one that he holds if none is named. Gives how much health it has cost.
     fn deliver(&mut self, by: AgentId, to: AgentId, points: i64, item: i64) -> i64 {
-        let Some(mission) = &self.mission else { return 0 };
+        let Some(mission) = &mut self.mission else { return 0 };
         let kinds = &mission.rules.items;
         let named = u32::try_from(item).ok().filter(|kind| (*kind as usize) < kinds.len());
         let weapon = named.map(|kind| Item::new(kinds, kind, 0)).or(mission.held(by));
@@ -32,15 +32,12 @@ impl Machine {
                 let edge = if kind.swing.points > 0 { kind.swing } else { kind.thrust };
                 (edge.points as f32, edge.hurts)
             }
-            (false, None) => law(mission, &Swing { by, to, way: Way::Over, pace: 1.0 }),
+            (false, None) => law(mission, &Swing::plain(by, to, Way::Over)),
         };
         // Points that a script gives are what it takes. Those of a weapon have to get through the armor.
         let damage = match points > 0 {
             true => raw,
-            false => {
-                let armor = mission.armor(to, CHEST);
-                openwarband_mission::soaked(&mission.fighting, raw, hurts, armor)
-            }
+            false => mission.hurts(to, CHEST, (raw, hurts), weapon),
         };
         let (own, other) = (mission.agents.frame(by).at, mission.agents.frame(to).at);
         let blow = Blow {
@@ -60,6 +57,7 @@ impl Machine {
             beyond: damage,
             met: Defence::None,
             pierces: false,
+            how: How::default(),
         };
         let (template, before) = (mission.template, mission.agents.lives[to].health);
         // What the trigger of a blow does to the same one counts at once, and no trigger hears of it.

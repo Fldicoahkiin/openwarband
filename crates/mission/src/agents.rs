@@ -6,7 +6,7 @@
 
 use crate::{
     Carry, Channel, Control, Extras, Happens, Item, ItemKind, Paces, PutsAway, Thought, Using, Way,
-    rules::Told,
+    damage::Falls, melee::Guard, rules::Told,
 };
 use glam::{Mat3, Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -91,6 +91,8 @@ pub struct Life {
     pub until: Option<f64>,
     /// He falls down instead of dying, and gets up again.
     pub cannot_die: bool,
+    /// Whether he dies, if he falls.
+    pub falls: Falls,
     pub kills: u32,
     pub wounds: u32,
     /// The same, for those of his own side.
@@ -184,23 +186,37 @@ pub struct Doing {
     pub goes: bool,
     /// The strike that he readies or releases, and how he holds the weapon for it.
     pub strikes: Option<(Way, u8)>,
-    /// Whether that has touched somebody.
+    /// When he has chosen from where it comes, and the seconds for which he has held it since it was ready.
+    pub chosen_at: f64,
+    pub held: f32,
+    /// What is left of it: 1 at first, and less once it has gone through something.
+    pub left: f32,
+    /// Whether it meets nothing else any more, and whether it has gone through a horse.
     pub has_hit: bool,
+    pub through_horse: bool,
+    /// He begins no strike before then: one of his was stopped, or he has held one off.
+    pub recovers: f64,
     /// How many strikes he has begun so far.
     pub begun: u32,
     /// The thing that he uses.
     pub uses: Option<Using>,
     /// How far a rider has turned his upper body to the left.
     pub twist: f32,
-    /// When this horse last ran into somebody.
+    /// When this horse last ran into somebody, or the lance under his arm last hit somebody.
     pub charged_at: f64,
     /// From when on he can jump or kick again, and use his weapon in another way.
     pub leaps_again: f64,
     pub switches_again: f64,
-    /// Where the weapon was in the step before, or the hand, seen from himself.
+    /// Where the weapon was in the step before, or the hand, in the scene.
     pub blade: Option<[Vec3; 2]>,
-    /// Seconds that he has been parrying.
-    pub parries_for: f32,
+    /// What he holds up, and the movements that belong to it.
+    pub guard: Option<(Guard, u8)>,
+    /// Seconds for which he has held it up, for which he has wanted to, and since he has not wanted to any more.
+    pub guards_for: f32,
+    pub wants_guard: f32,
+    pub lets_go: f32,
+    /// He cannot control himself before then, because something has pushed him.
+    pub balance: f64,
     /// What he is putting away, and what he wants to do with his things as soon as he can, until when.
     pub puts_away: Option<PutsAway>,
     pub wants: Option<(Carry, f64)>,
@@ -208,6 +224,16 @@ pub struct Doing {
     pub has_kicked: bool,
     /// It is known that he loads his weapon.
     pub loads: bool,
+}
+
+impl Doing {
+    /// He does not hold anything up any more.
+    pub(crate) fn end_guard(&mut self) {
+        if self.guard.take().is_some() {
+            (self.defence, self.direction) = (Defence::None, -1);
+        }
+        (self.guards_for, self.lets_go) = (0.0, 0.0);
+    }
 }
 
 /// What a script makes somebody do with his hands, whatever he wants himself.
@@ -441,6 +467,7 @@ impl Agents {
             begun: health,
             until: None,
             cannot_die: false,
+            falls: Falls::default(),
             kills: 0,
             wounds: 0,
             own_kills: 0,
@@ -450,7 +477,8 @@ impl Agents {
         self.origins.push(who.origin);
         self.riding.push(Riding::default());
         self.gear.push(who.gear);
-        self.doing.push(Doing { direction: -1, ..Doing::default() });
+        let charged_at = f64::NEG_INFINITY;
+        self.doing.push(Doing { direction: -1, charged_at, ..Doing::default() });
         self.minds.push(Mind::default());
         self.able.push(who.able);
         self.thoughts.push(Thought::default());

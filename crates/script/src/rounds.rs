@@ -28,7 +28,7 @@ const DEAD: f64 = 0.65;
 const FALLS_BY: i64 = 15;
 
 /// `tf_allways_fall_dead` in `header_troops.py`.
-const ALWAYS_DIES: i64 = 0x80;
+pub(crate) const ALWAYS_DIES: i64 = 0x80;
 
 /// Somebody who can still fall.
 struct Able {

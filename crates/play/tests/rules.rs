@@ -188,6 +188,7 @@ end";
         beyond: 0.0,
         met: Defence::None,
         pierces: false,
+        how: Default::default(),
     };
     play.plugins
         .world_mut()
@@ -202,7 +203,9 @@ end";
     steps(&mut play, 1);
     assert_eq!(log(&mut play), ["1\t0\t0\t3\t12\t0"]);
     let world = play.plugins.world();
-    assert_eq!(world.mission().unwrap().agents.lives[0].health, 26.0);
+    // Of the 24 points, one without armor feels nine tenths or more.
+    let left = world.mission().unwrap().agents.lives[0].health;
+    assert!((26.0..28.4).contains(&left), "{left}");
 }
 
 #[test]

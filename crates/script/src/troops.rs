@@ -6,11 +6,12 @@ use crate::{
     dealing::IS_MERCHANT,
     machine::{Does, Given, Machine},
     parameters::Rules,
+    rounds::ALWAYS_DIES,
     shown::or,
     state::Kind,
 };
 use openwarband_assets::{Chooser, Offer};
-use openwarband_mission::Able;
+use openwarband_mission::{Able, damage::Falls};
 
 /// `imod_large_bag` in `header_item_modifiers.py`, and how much more is in it.
 const LARGE_BAG: i64 = 42;
@@ -85,6 +86,15 @@ impl Troop {
             power_throw: skill(34),
             power_strike: skill(35),
             proficiencies: std::array::from_fn(|n| proficiency(n).clamp(0, 10_000) as i32),
+        }
+    }
+
+    /// Whether somebody of it dies when he falls.
+    pub(crate) fn falls(&self) -> Falls {
+        match () {
+            () if self.flags & ALWAYS_DIES != 0 => Falls::Dead,
+            () if self.is_hero() => Falls::Hero,
+            () => Falls::Soldier,
         }
     }
 

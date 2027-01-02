@@ -4,9 +4,13 @@
 use crate::{
     Actions, Attack, Blow, Defence, Handled, Hurts, Mission, Start, Way,
     agents::{AgentId, Kind},
-    fight::soaked,
+    contact::first_bone,
+    damage,
+    fight::How,
     hands::MOST_SEEN,
-    itp, ride, shape,
+    itp,
+    melee::Comes,
+    ride,
     step::{Ground, Squares},
     things::EYES,
 };
@@ -15,7 +19,7 @@ use glam::{Quat, Vec3, Vec3Swizzles};
 /// Metres a second below which somebody can get off his horse.
 const SLOW: f32 = 2.5;
 /// Seconds until a lance hits somebody again.
-const AGAIN: f64 = 0.5;
+const AGAIN: f64 = 2.0;
 /// Metres to the side at which somebody stands who has got off, if his movement does not say it.
 const BESIDE: f32 = 0.5;
 /// Metres from the feet of a horse to its back.
@@ -211,7 +215,6 @@ impl Mission {
         let squares = Squares::new(alive.map(|id| (id, self.agents.frame(id).at)), FAR);
         for by in lances {
             let Some(weapon) = self.held(by) else { continue };
-            let Some(kind) = weapon.of(&rules.items) else { continue };
             let frame = self.agents.frame(by);
             let Some(blade) = self.lance(by) else { continue };
             let own_horse = self.agents.riding[by].horse;
@@ -223,28 +226,27 @@ impl Mission {
             };
             let touched = squares.near(frame.at).filter(good).find_map(|to| {
                 let own = rules.body(self.agents.kinds[to])?;
-                let bones = self.bones_seen(own, by, to);
+                let (bones, size) = (self.bones_seen(own, by, to), self.size(to));
                 let thick = self.fighting.thick;
-                let (capsule, at) = shape::touches(blade, thick, &own.capsules, &bones)?;
-                Some((to, own.capsules[capsule].bone, at))
+                let (bone, at, _) = first_bone(blade, thick, &own.capsules, &bones, size)?;
+                Some((to, bone, at))
             });
             let Some((to, bone, at)) = touched else { continue };
             self.agents.doing[by].charged_at = self.time;
             let points = (blade[1] - blade[0]).normalize_or(frame.axes.y_axis);
-            let meets = (self.over_ground(by) - self.over_ground(to)).dot(points).max(0.0);
-            let (raw, hurts) =
-                (kind.thrust.points as f32 * meets * self.horses.couched, kind.thrust.hurts);
-            let from = (frame.at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
+            let meets = self.over_ground(by) - self.over_ground(to);
+            let edge = weapon.damage(&rules.items, true);
+            let own = (edge.points as f32, &self.skill(by));
+            let factors = (self.horses.couched, self.agents.factors[by].damage);
+            let raw = damage::couched(&self.fighting, own, points, meets, factors);
+            let hurts = if edge.hurts == Hurts::Cut { Hurts::Pierce } else { edge.hurts };
             // Only a shield helps against it.
-            let blocks = self.agents.doing[to].defence == Defence::Blocking;
-            let blocked = blocks && self.holds_off(to, Way::Thrust, from, Some(weapon));
-            let armor = self.armor(to, bone);
-            let beyond = soaked(&self.fighting, raw, hurts, armor);
+            let comes = Comes { couched: true, ..self.comes(by, Way::Thrust) };
+            let blocked = self.holds(by, to, &comes).is_some();
+            let beyond = self.hurts(to, bone, (raw, hurts), Some(weapon));
             let damage = if blocked { 0.0 } else { beyond };
-            if blocked && let Some(parried) = rules.mounts.held_off {
-                let start = Start { blend: self.walking.blend, ..Start::default() };
-                self.agents.doing[by].channels[0].start(&rules.actions, parried, &start);
-            }
+            // Once it has hit somebody, he takes it out from under his arm.
+            self.begin(by, 1, rules.mounts.held_off);
             self.blows.push(Blow {
                 by,
                 to,
@@ -252,16 +254,17 @@ impl Mission {
                 missile: None,
                 horse: None,
                 way: Way::Thrust,
-                hurts: if hurts == Hurts::Cut { Hurts::Pierce } else { hurts },
+                hurts,
                 raw,
                 damage,
                 at,
-                from,
+                from: self.from(by, to),
                 bone,
                 blocked,
                 beyond,
                 met: if blocked { Defence::Blocking } else { Defence::None },
                 pierces: false,
+                how: How { charges: true, off_balance: 1.0, ..How::default() },
             });
         }
     }

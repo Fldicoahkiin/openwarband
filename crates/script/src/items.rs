@@ -6,6 +6,7 @@ use crate::{
     machine::{Does, Given, Machine},
     state::Kind,
 };
+use openwarband_mission::{CHANGES, HORSE_CHANGES};
 use serde::{Deserialize, Serialize};
 
 /// Kinds of items that shoot or are thrown.
@@ -45,34 +46,6 @@ impl Item {
     }
 }
 
-/// What a modifier adds to the numbers of a thing, by `imod_`: damage, speed, armour, and what a shield takes. The
-/// program has these, and no module can change them.
-const CHANGES: [(i64, [i64; 4]); 20] = [
-    (1, [-5, 0, -4, -56]),
-    (2, [-3, 0, -3, 0]),
-    (3, [-3, -3, 0, 0]),
-    (4, [-1, 0, 0, 0]),
-    (5, [0, 0, -2, -26]),
-    (7, [-2, 0, -1, 0]),
-    (10, [1, 0, 0, 0]),
-    (13, [3, 3, 0, 0]),
-    (14, [4, 0, 0, 0]),
-    (17, [5, 1, 0, 0]),
-    (18, [2, -2, 3, 10]),
-    (19, [3, -3, 0, 0]),
-    (21, [0, 0, -3, 0]),
-    (22, [0, 0, -2, 0]),
-    (24, [0, 0, 1, 0]),
-    (25, [0, 0, 2, 47]),
-    (26, [0, 0, 3, 0]),
-    (27, [0, 0, 4, 83]),
-    (29, [0, 0, 6, 155]),
-    (32, [0, 0, 0, 5]),
-];
-
-/// The same for a horse: its speed, how well it turns, and how hard it charges.
-const HORSE_CHANGES: [(i64, [i64; 3]); 5] =
-    [(30, [-10, -5, 0]), (31, [-4, -2, 0]), (35, [2, 1, 1]), (36, [4, 2, 2]), (18, [0, 0, 4])];
 /// Two modifiers of horses whose speed a module says in `module.ini`.
 const SPEED_BY_MODULE: [(i64, &str); 2] =
     [(33, "timid_modifier_speed_bonus"), (34, "meek_modifier_speed_bonus")];
@@ -108,9 +81,9 @@ impl Machine {
     pub fn numbers(&self, thing: Thing) -> Numbers {
         let Some(item) = self.item(thing.item) else { return Numbers::default() };
         let now = |part: ItemPart| self.item_part(thing.item, part);
-        let of = |changes: &[(i64, [i64; 4])]| {
-            let own = changes.iter().find(|(modifier, _)| *modifier == thing.modifier);
-            own.map_or([0; 4], |(_, change)| *change)
+        let of = |changes: &[(i32, [i32; 4])]| {
+            let own = changes.iter().find(|(modifier, _)| i64::from(*modifier) == thing.modifier);
+            own.map_or([0; 4], |(_, change)| change.map(i64::from))
         };
         // What is not there does not get better.
         let more =
@@ -133,8 +106,9 @@ impl Machine {
             whole: self.whole(thing),
         };
         if item.kind() == HORSE {
-            let change = HORSE_CHANGES.iter().find(|(modifier, _)| *modifier == thing.modifier);
-            let [speed, turns, charges] = change.map_or([0; 3], |(_, change)| *change);
+            let change = HORSE_CHANGES.iter().find(|(own, _)| i64::from(*own) == thing.modifier);
+            let [speed, turns, charges] =
+                change.map_or([0; 3], |(_, change)| change.map(i64::from));
             let by_module = SPEED_BY_MODULE.iter().find(|(own, _)| *own == thing.modifier);
             let by_module = by_module.and_then(|(_, name)| self.data().settings.get(*name));
             let by_module = by_module.and_then(|text| text.trim().parse::<f64>().ok());

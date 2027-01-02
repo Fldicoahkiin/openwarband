@@ -1,7 +1,7 @@
 //! What scripts have changed about single people, and what most people do not have.
 
 use crate::{
-    Actions, Attack, Channel, Deform, Mission, Way,
+    Actions, Attack, Channel, Deform, Mission,
     agents::{AgentId, Agents},
     skeleton::Skeleton,
 };
@@ -24,7 +24,7 @@ pub struct Extras {
     /// How many people one of his strikes meets, and through how many a missile of his goes on.
     pub strikes: u32,
     pub pierces: u32,
-    /// His strikes go through parries: 1 for those from above, 2 for all.
+    /// His strikes can go through what others hold up: with 1 those that `itp_crush_through` lets do that, and with 2 all.
     pub crushes: u8,
     /// Seconds for which what he drops and what he has shot lie there.
     pub dropped: Option<f32>,
@@ -180,15 +180,6 @@ impl Mission {
         if matches!(doing.attack, Attack::Readying | Attack::Reloading) {
             doing.channels[1].stop();
             doing.attack = Attack::None;
-        }
-    }
-
-    /// Whether a strike goes through a parry because a script says so.
-    pub(crate) fn crushes(&self, by: AgentId, way: Way) -> bool {
-        match self.agents.extras(by).map_or(0, |own| own.crushes) {
-            0 => false,
-            1 => way == Way::Over,
-            _ => true,
         }
     }
 

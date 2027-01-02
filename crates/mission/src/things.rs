@@ -4,6 +4,7 @@
 use crate::{
     Item, Mission,
     agents::{AgentId, Frame, Kind},
+    itp,
     step::{Ground, Touch},
 };
 use glam::{Mat3, Quat, Vec3};
@@ -250,6 +251,8 @@ pub struct Thing {
     pub tumbles: Option<Tumbles>,
     /// When it is taken away.
     pub prunes_at: Option<f64>,
+    /// Until when blows do less to it, because it has just got some.
+    pub used_to_blows: f64,
     /// Another number each time that its place, its size, its kind or whether it stops anybody has changed. It
     /// is 0 as long as it is as in the file of the scene.
     pub changes: u32,
@@ -282,6 +285,7 @@ impl Thing {
             paints: Paints::default(),
             tumbles: None,
             prunes_at: None,
+            used_to_blows: 0.0,
             changes: 0,
         }
     }
@@ -941,22 +945,35 @@ impl Mission {
         std::mem::take(&mut self.things.occurs)
     }
 
-    /// Whether a strike from here may meet something that notices it.
-    pub(crate) fn may_strike(&self, at: Vec3) -> bool {
-        let near = |id: &ThingId| {
-            let thing = &self.things.all[*id];
-            thing.solid && thing.at.at.distance(at) < LARGEST
-        };
-        self.things.noticing.iter().any(near)
-    }
-
     /// Notes a blow at a prop, if it notices blows. The answer is whether it does.
     pub(crate) fn meet_prop(&mut self, thing: Option<ThingId>, struck: Struck) -> bool {
         let Some(thing) = thing.filter(|id| self.things.noticing.contains(id)) else {
             return false;
         };
-        self.things.note(thing, Occurs::Struck(struck));
+        let damage = self.felt_by(thing, &struck);
+        self.things.note(thing, Occurs::Struck(Struck { damage, ..struck }));
         true
+    }
+
+    /// How much of a blow a prop feels. One of its own team does nothing to it, and it gets used to blows that come soon
+    /// one after the other.
+    fn felt_by(&mut self, thing: ThingId, struck: &Struck) -> f32 {
+        let has_bonus = |item: Item| {
+            let kind = item.of(&self.rules.items);
+            kind.is_some_and(|kind| kind.has(itp::BONUS_AGAINST_SHIELD))
+        };
+        let flies = struck.missile.is_some();
+        let bonus = struck.weapon.is_some_and(has_bonus) || struck.missile.is_some_and(has_bonus);
+        let [by_missile, by_bonus] = self.fighting.to_props;
+        let factor = if flies { by_missile } else { 1.0 } * if bonus { by_bonus } else { 1.0 };
+        let (team, now) = (self.agents.sides[struck.by].team, self.time);
+        let Some(own) = self.things.all.get_mut(thing) else { return 0.0 };
+        if own.team == team && team >= 0 {
+            return 0.0;
+        }
+        let used = (own.used_to_blows - now).max(0.0) as f32;
+        own.used_to_blows = now + f64::from((used + struck.damage / 80.0).min(1.2));
+        struck.damage * factor * (1.0 - used).max(0.4)
     }
 
     /// Takes points from a prop. One that has none left does not stop anybody any more. The answer is whether

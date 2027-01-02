@@ -10,6 +10,8 @@ mod actions;
 mod agents;
 mod book;
 mod channel;
+mod contact;
+pub mod damage;
 mod dress;
 mod extras;
 mod fight;
@@ -17,12 +19,14 @@ mod hands;
 mod items;
 mod law;
 mod leaps;
+pub mod melee;
 mod mind;
 mod mission;
 mod mount;
 mod moves;
 mod past;
 mod paths;
+mod react;
 mod ride;
 mod rules;
 mod shape;
@@ -38,14 +42,14 @@ pub use agents::{
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use extras::{Extras, MESHES, MOST_CHANGED, MOST_CHANGED_OF_ALL, Meshed, TURNS, Turn};
-pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soaked};
+pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, How, Swing, Way};
 pub use hands::{Carry, Draws, Handled, PutsAway};
-pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
+pub use items::{CHANGES, Damage, HORSE_CHANGES, Hurts, Item, ItemKind, ItemType, itp};
 pub use law::Law;
 pub use leaps::Leaps;
 pub use mind::{THINKING, Thinking, Thought, behavior};
 pub use mission::{
-    DIVISIONS, Entry, MOST_AGENTS, MOST_BLOWS, Mission, Orders, Rulebook, TEAMS, Team,
+    DIVISIONS, Eases, Entry, MOST_AGENTS, MOST_BLOWS, Mission, Orders, Rulebook, TEAMS, Team,
 };
 pub use mount::Mounts;
 pub use moves::{Going, Moves};
@@ -54,7 +58,7 @@ pub use ride::TWIST;
 pub use ride::{Horses, RIDING};
 pub use rules::{About, Question, RULES, Rule, Value};
 pub use shape::{Capsule, capsules};
-pub use shoot::{Missile, SHOOTING, Shooting};
+pub use shoot::{Flight, Missile, SHOOTING, Shooting};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
 pub use step::{
     ChargeLaw, Control, DamageLaw, Ground, Laws, Level, STEP, ShotLaw, SpeedLaw, Touch, WALKING,

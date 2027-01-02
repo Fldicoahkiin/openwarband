@@ -6,7 +6,7 @@ use crate::{
     campaign::{Troop, open},
     dealing::{GoodsKind, IS_MERCHANT, PeopleKind},
     decide::rule_scripts,
-    dressing::gear_of,
+    dressing::{ARENA_FIGHT, gear_of},
     machine::{Machine, Source},
     online::{Role, Setting},
     scenes::SceneState,
@@ -17,8 +17,8 @@ use crate::{
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Arrival, Blow, Defence, Frame, Gear, Ground, Handled, Item, ItemType, Kind, Mission,
-    Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
+    AgentId, Arrival, Blow, Defence, Eases, Frame, Gear, Ground, Handled, Item, ItemType, Kind,
+    Mission, Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
@@ -66,6 +66,9 @@ pub enum Pressed {
 
 /// `mtf_battle_mode`.
 pub(crate) const BATTLE_MODE: i64 = 2;
+
+/// `skl_surgery` in `header_skills.py`.
+const SURGERY: i64 = 10;
 
 /// `aif_start_alarmed` in `header_mission_templates.py`.
 const START_ALARMED: i64 = 0x10;
@@ -244,7 +247,10 @@ impl Machine {
             ));
         };
         self.keys.disabled.clear();
+        let heals = self.party_skill(self.state.campaign.main_party, SURGERY);
         let mut mission = Mission::new(rules, next.mission as u32, next.scene);
+        mission.surgery =
+            heals.filter(|_| self.online.role == Role::Alone).map(|level| level as i32);
         mission.advantage = self.state.campaign.advantage;
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
         mission.bounds = stage.bounds;
@@ -252,6 +258,8 @@ impl Machine {
             self.scene_water(next.scene).map_or(f32::NEG_INFINITY, |level| level as f32);
         mission.paths = stage.paths.clone();
         mission.meets_props = self.touching.of_props();
+        mission.online = self.online.role != Role::Alone;
+        mission.arena = template.flags & ARENA_FIGHT != 0;
         self.mission = Some(Box::new(mission));
         self.missions += 1;
         self.keep_things();
@@ -307,7 +315,17 @@ impl Machine {
     pub fn step_mission(&mut self, ground: &dyn Ground) -> bool {
         self.say_who_decides();
         let Some(mission) = &mut self.mission else { return false };
+        let share = |hundredths: i64| hundredths as f32 / 100.0;
+        mission.eases = Eases {
+            player: share(self.options.damage_to_player),
+            party: share(self.options.damage_to_friends),
+        };
         mission.ease = self.options.combat_ai as i32;
+        mission.tempo = match self.online.role {
+            Role::Alone => self.options.combat_speed as i32,
+            _ => self.online.hosting.setting(Setting::CombatSpeed) as i32,
+        };
+        mission.rains = self.sight.weather.falls[0] > 0;
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
             self.come_home();
             self.mission = None;
@@ -626,9 +644,9 @@ impl Machine {
         // Friends do nothing to it, unless the server has said that they do.
         let is_friend = mission.is_some_and(|own| own.relation(blow.by, blow.to) >= 0)
             && self.online.hosting.setting(Setting::MeleeFriendlyFire) == 0;
-        let mut takes = blow.raw;
+        let mut takes = mission.map_or(blow.raw, |own| own.against_shield(blow));
         if let Some(shield) = shield {
-            let values = vec![to, by, raw, item, missile, modifier, own];
+            let values = vec![to, by, takes.round() as i64, item, missile, modifier, own];
             let told = Happened { kind: ON_SHIELD_HIT, values, ..Happened::default() };
             let other = match is_friend {
                 true => None,
@@ -749,6 +767,7 @@ impl Machine {
         };
         let (able, flags, division) = (troop.able(), troop.flags, troop.class as i32);
         let level = i32::try_from(troop.level).unwrap_or(0);
+        let falls = troop.falls();
         let most = troop.most_health(&self.rules) as f32;
         let left = 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0;
         let mut gear = gear_of(&troop.things, &rules.items);
@@ -790,6 +809,7 @@ impl Machine {
         let came = self.let_come(arrival, horse, who, |mission, id| {
             let mind = &mut mission.agents.minds[id];
             (mind.alarmed, mind.level) = (alarmed, level);
+            mission.agents.lives[id].falls = falls;
             // Whoever comes hurt can get healthy again.
             let life = &mut mission.agents.lives[id];
             (life.most, life.begun) = (most.max(1.0), most.max(1.0));

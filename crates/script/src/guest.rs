@@ -3,6 +3,7 @@
 
 use crate::{
     battle::{ON_AGENT_KILLED_OR_WOUNDED, ON_AGENT_SPAWN},
+    campaign::Troop,
     machine::Machine,
     online::{MISSION_ENDS, Newcomer, Player, Role, Seat},
     state::Kind as Kinds,
@@ -81,7 +82,9 @@ impl Machine {
                 continue;
             }
             let id = mission.arrive(one.who)?;
-            mission.agents.lives[id] = one.life;
+            let troop = self.state.campaign.troop(mission.agents.origins[id].troop);
+            let falls = troop.map(Troop::falls).unwrap_or_default();
+            mission.agents.lives[id] = Life { falls, ..one.life };
             // What he wants is told, and not thought of here.
             mission.agents.minds[id].steered = true;
             new.push((id, one.horse, one.player));

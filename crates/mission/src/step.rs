@@ -5,7 +5,7 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, CONFIG, Carry, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start,
+    AgentId, CONFIG, Carry, Flags, Flight, Hurts, Kind, Mission, Paces, Rule, Rulebook, Start,
     Status, Swing, ThingId, Way, extras, fight,
     law::Law,
     moves::{self, Going},
@@ -63,6 +63,11 @@ pub trait Ground {
 
     /// The first surface between two places.
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch>;
+
+    /// The same for many at once, which may take less time.
+    fn touch_all(&self, lines: &[[Vec3; 2]]) -> Vec<Option<Touch>> {
+        lines.iter().map(|[from, to]| self.touches(*from, *to)).collect()
+    }
 
     /// The height of the bare ground, whatever stands on it. Rooms have none.
     fn terrain(&self, at: Vec2) -> Option<f32>;
@@ -305,6 +310,9 @@ impl Default for Walking {
     }
 }
 
+/// The share of his speed that somebody loses in a second who slides because something has pushed him.
+const SLIDES: f32 = 0.75;
+
 /// Seconds on his way for which somebody has only the first share of his speed, and in which he gets the
 /// rest.
 const FIRST: f32 = 2.0;
@@ -443,11 +451,12 @@ impl Mission {
         let all: Vec<AgentId> = (0..self.agents.len()).collect();
         self.move_people(&all, ground, seconds);
         self.find_blows(ground);
-        self.find_kicks();
+        self.find_kicks(ground);
         self.find_lances();
         self.use_things(ground);
         self.ride_down();
         self.fly(ground, seconds);
+        self.keep_hardest();
         self.carry_things();
         self.move_things(ground);
         self.let_go();
@@ -542,12 +551,15 @@ impl Mission {
             };
             let walking = self.walking;
             let own = self.agents.extras(id);
-            let slides = own.is_some_and(|own| self.time < own.slides);
+            let pushed = self.time < self.agents.doing[id].balance;
+            let slides = pushed || own.is_some_and(|own| self.time < own.slides);
             let own = own.and_then(|own| own.turns);
             let body = &mut self.agents.bodies[id];
             let most = own.unwrap_or(walking.turns) * seconds;
             let turned = match reins {
                 Some((_, turned, _)) => turned,
+                // Whoever has lost his balance cannot turn.
+                None if pushed => 0.0,
                 None => wrap(control.look.x - body.yaw).clamp(-most, most),
             };
             body.yaw = wrap(body.yaw + turned);
@@ -555,6 +567,10 @@ impl Mission {
             let now = body.speed.xy();
             // Whoever has been pushed goes on as he does.
             let wanted = if slides { now } else { wanted };
+            let (now, wanted) = match pushed {
+                true => (now * (1.0 - SLIDES * seconds), now * (1.0 - SLIDES * seconds)),
+                false => (now, wanted),
+            };
             let gains = wanted.length_squared() > now.length_squared();
             let change = if gains { walking.gains } else { walking.loses } * seconds;
             let change = reins.map_or(change, |(.., change)| change);
@@ -728,9 +744,8 @@ pub type SpeedLaw = dyn Fn(&Mission, AgentId) -> f32 + Send + Sync;
 /// Tells what a strike of somebody does without armor, and how it hurts.
 pub type DamageLaw = dyn Fn(&Mission, &Swing) -> (f32, Hurts) + Send + Sync;
 
-/// Tells what a shot of somebody does at its full speed without armor, and how it hurts: with this weapon, and
-/// this arrow or whatever else flies.
-pub type ShotLaw = dyn Fn(&Mission, AgentId, Item, Item) -> (f32, Hurts) + Send + Sync;
+/// Tells what a shot of somebody does without armor, and how it hurts.
+pub type ShotLaw = dyn Fn(&Mission, &Flight) -> (f32, Hurts) + Send + Sync;
 
 /// Tells what a horse does to somebody without armor whom it runs into.
 pub type ChargeLaw = dyn Fn(&Mission, AgentId, AgentId) -> f32 + Send + Sync;
@@ -749,8 +764,8 @@ impl Default for Laws {
         let usual = "native";
         Self {
             speed: Law::new(usual, std::sync::Arc::new(speed)),
-            damage: Law::new(usual, std::sync::Arc::new(fight::damage)),
-            shot: Law::new(usual, std::sync::Arc::new(shoot::damage)),
+            damage: Law::new(usual, std::sync::Arc::new(fight::hardness)),
+            shot: Law::new(usual, std::sync::Arc::new(shoot::hardness)),
             charge: Law::new(usual, std::sync::Arc::new(ride::charge)),
         }
     }

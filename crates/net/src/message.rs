@@ -9,7 +9,7 @@ use glam::Vec3;
 use openwarband_mission::{
     Able, AgentId, Arrival, Deform, Extras, Factors, Fade, Frame, Gear, Item, Kind, Life,
     MOST_AGENTS, MOST_CHANGED, MOST_CHANGED_OF_ALL, MOST_THINGS, Mission, Moving, Origin, Rulebook,
-    Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles,
+    Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles, damage::Falls,
 };
 use openwarband_script::{
     Face, MOST_NAME, MOST_PLAYERS, Mail, MailPart, Newcomer, Received, Struck, Tally, To,
@@ -97,6 +97,8 @@ impl Whole {
             begun: points(self.begun),
             until: None,
             cannot_die: false,
+            // That is known by his troop.
+            falls: Falls::default(),
             kills: 0,
             wounds: 0,
             own_kills: 0,
@@ -347,6 +349,7 @@ impl Object {
             tumbles: self.tumbles,
             // The server takes it away.
             prunes_at: None,
+            used_to_blows: 0.0,
             changes: 0,
         }
     }

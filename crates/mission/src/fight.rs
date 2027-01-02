@@ -1,27 +1,21 @@
-//! Striking, parrying, being hit and falling.
+//! What somebody does with a weapon or a shield in his hands.
 //!
-//! Somebody readies a strike for as long as he wants to, releases it, and hits the first one whom his weapon
-//! touches on its way. Whoever is hit does what `actions.txt` has for the place and the side.
+//! He readies a strike for as long as he wants to and lets it go, or he holds up what he has. Whom a weapon meets is in
+//! `contact.rs`, and what comes of it in `react.rs`.
 
 use crate::{
-    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Defence, Frame, Ground, Handled,
-    Hurts, Item, ItemKind, ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch,
-    itp, ride, shape,
+    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Defence, Frame, Hurts, Item,
+    ItemKind, ItemType, Kind, Mission, Pose, Skeleton,
+    damage::{self, Cover, Skill, Stroke},
+    itp,
+    melee::{self, Guard, Handling, Readies, Stops},
+    react::Reactions,
+    ride,
     shoot::{self, Shot},
-    step::{STEP, Squares, each},
 };
-use glam::{Affine3A, Vec3, Vec3Swizzles};
+use glam::{Affine3A, Vec3};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 use std::sync::Arc;
-
-/// Metres that the arm of one and the body of the other one add to the length of a weapon, at most.
-const ARMS: f32 = 2.5;
-
-/// However fast two meet, the damage does not go by more than so many times the speed of the strike.
-const FASTEST: f32 = 2.0;
-
-/// Metres a second that a thrust has at least.
-const THRUSTS: f32 = 5.0;
 
 /// The ways to strike and to parry, by the numbers of `agent_get_action_dir`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,13 +37,19 @@ impl Way {
 
 const INI: &str = "module.ini";
 
+/// Seconds for which somebody still holds up what he has let go of, and in which he can still say against what it is.
+const LETS_GO: f32 = 0.5;
+const TURNS: f32 = 0.1;
+/// Movements that are at least so important end before somebody holds anything up.
+const BUSY: u32 = 16;
+
 macro_rules! from_ini {
     ($name:literal, $start:literal, $ini:literal, $en:literal, $zh:literal) => {
         Parameter::number($name, $start, [0.0, 1000.0], Origin::File(INI, $ini), || say!($en, $zh))
     };
 }
 
-pub static FIGHTING: [Parameter; 23] = [
+pub static FIGHTING: [Parameter; 32] = [
     from_ini!(
         "fight.soak_cut",
         0.8,
@@ -93,27 +93,90 @@ pub static FIGHTING: [Parameter; 23] = [
         "钝伤减去百分之几。"
     ),
     from_ini!(
+        "fight.extra_soak",
+        1.0,
+        "extra_penetration_factor_soak",
+        "What the first share is multiplied by for a weapon with `itp_extra_penetration`.",
+        "武器带 `itp_extra_penetration` 时，第一项再乘多少。"
+    ),
+    from_ini!(
+        "fight.extra_reduces",
+        1.0,
+        "extra_penetration_factor_reduction",
+        "The same for the hundredths.",
+        "同样的武器，第二项再乘多少。"
+    ),
+    from_ini!(
         "fight.interrupts",
         3.0,
         "damage_interrupt_attack_threshold",
-        "Damage from which on somebody stops his own strike when he is hit.",
-        "受到多少伤害起，正在出的手会停。"
+        "Damage from which on somebody stops his own strike when he is hit. A strike that does less bounces off.",
+        "受到多少伤害起，正在出的手会停。打出的伤害不到这么多时，武器会弹开。"
     ),
-    Parameter::number("fight.thick", 0.03, [0.0, 1.0], Origin::Unknown, || {
+    from_ini!(
+        "fight.interrupts_online",
+        1.0,
+        "damage_interrupt_attack_threshold_mp",
+        "The same where several people play.",
+        "联机时是多少。"
+    ),
+    Parameter::number("fight.thick", 0.1, [0.0, 1.0], Origin::Program, || {
         say!("Metres around the line of a weapon that hit.", "武器中线往外多少米也算碰到。")
     }),
-    Parameter::number("fight.from", 0.2, [0.0, 1.0], Origin::Unknown, || {
-        say!("The share of a strike after which it can hit.", "一次挥击过了多少以后才能打中。")
+    Parameter::number("fight.from", 0.2, [0.0, 1.0], Origin::Program, || {
+        say!(
+            "The share of a strike from a side or from above after which it can hit. A thrust always can.",
+            "侧面和从上的挥击过了多少以后才能打中。直刺从一开始就能。"
+        )
     }),
-    Parameter::number("fight.until", 0.8, [0.0, 1.0], Origin::Unknown, || {
-        say!("The share after which it cannot hit any more.", "过了多少以后不再打中。")
+    Parameter::number("fight.until", 0.9, [0.0, 1.0], Origin::Program, || {
+        say!(
+            "The share after which no strike can hit any more.",
+            "任何一次出手过了多少以后不再打中。"
+        )
     }),
     Parameter::number(
-        "fight.parries",
-        0.75,
-        [0.0, 60.0],
-        Origin::File("actions.txt", "defend"),
-        || say!("Seconds that a parry without a shield holds.", "不用盾时，一次格挡能保持多少秒。"),
+        "fight.friend_from",
+        0.45,
+        [0.0, 1.0],
+        Origin::File(CONFIG, "fMinActionProgressForAllyCollision"),
+        || {
+            say!(
+                "The share of a strike after which a friend stops it. It does nothing to him.",
+                "一次出手过了多少以后会被自己人挡住。自己人不受伤。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.friend_until",
+        0.6,
+        [0.0, 1.0],
+        Origin::File(CONFIG, "fMaxActionProgressForAllyCollision"),
+        || say!("The share after which it goes past friends.", "过了多少以后不再被自己人挡住。"),
+    ),
+    Parameter::number(
+        "fight.crush_through",
+        2.4,
+        [0.0, 1000.0],
+        Origin::File(INI, "crush_through_treshold"),
+        || {
+            say!(
+                "How many times as heavy as what somebody holds up a strike has to be to go through it, if its weapon has `itp_crush_through`.",
+                "带 `itp_crush_through` 的武器，要比对方的格挡重多少倍才能打穿。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.not_in_the_air",
+        0.0,
+        [0.0, 1.0],
+        Origin::File(INI, "disable_attack_while_jumping"),
+        || {
+            say!(
+                "With 1, nobody readies a strike while he is in the air.",
+                "写 1 时，脚离地不能举起武器。"
+            )
+        },
     ),
     Parameter::number(
         "fight.power_strike",
@@ -127,27 +190,35 @@ pub static FIGHTING: [Parameter; 23] = [
             )
         },
     ),
-    from_ini!(
+    Parameter::number(
         "fight.speed_power",
         2.0,
-        "melee_damage_speed_power",
-        "The power by which the damage of a strike goes with the speed at which both meet.",
-        "近战伤害按两边相遇速度的几次方变。"
+        [1.0, 2.0],
+        Origin::File(INI, "melee_damage_speed_power"),
+        || {
+            say!(
+                "The power by which the damage of a strike goes with the speed at which both meet.",
+                "近战伤害按两边相遇速度的几次方变。"
+            )
+        },
     ),
-    Parameter::number("fight.strength", 0.2, [0.0, 100.0], Origin::Unknown, || {
+    Parameter::number("fight.strength", 0.2, [0.0, 100.0], Origin::Program, || {
         say!("Points of damage that each point of strength adds.", "每点力量加多少点伤害。")
     }),
-    Parameter::number("fight.unskilled", 0.85, [0.0, 100.0], Origin::Unknown, || {
+    Parameter::number("fight.unskilled", 0.85, [0.0, 100.0], Origin::Program, || {
         say!(
             "The share of the damage for somebody whose proficiency is 0.",
             "熟练度是 0 时，伤害还剩几成。"
         )
     }),
-    Parameter::number("fight.proficiency", 0.0015, [0.0, 100.0], Origin::Unknown, || {
+    Parameter::number("fight.proficiency", 0.0015, [0.0, 100.0], Origin::Program, || {
         say!("What each point of proficiency adds to that share.", "熟练度每一点再加几成。")
     }),
-    Parameter::number("fight.kick", 5.0, [0.0, 1000.0], Origin::Unknown, || {
-        say!("What a kick does without armor.", "踢一脚打多少，不算护甲。")
+    Parameter::number("fight.kick", 0.35, [0.0, 1000.0], Origin::Program, || {
+        say!(
+            "What a kick does without armor, for each point of strength and for 10 more.",
+            "踢一脚打多少，不算护甲：力量加 10 以后，每一点是多少。"
+        )
     }),
     Parameter::number(
         "fight.kick_range",
@@ -156,8 +227,8 @@ pub static FIGHTING: [Parameter; 23] = [
         Origin::File(CONFIG, "fKickRange"),
         || {
             say!(
-                "Metres around the foot of whoever kicks that meet somebody.",
-                "踢出去的脚往外多少米也算碰到。"
+                "How near to the place 0.6 metres before whoever kicks somebody has to stand to be hit: the square of the metres.",
+                "离踢的人身前 0.6 米处多近会被踢中：距离的平方。"
             )
         },
     ),
@@ -204,8 +275,35 @@ pub static FIGHTING: [Parameter; 23] = [
         Origin::File(CONFIG, "fMaxActionProgressForPropCollisionOverswing"),
         || say!("The same for a strike from above.", "从上往下劈时，过了多少以后不再打中物件。"),
     ),
-    Parameter::number("fight.fist", 5.0, [0.0, 1000.0], Origin::Unknown, || {
+    Parameter::number(
+        "fight.prop_by_missile",
+        0.1,
+        [0.0, 1000.0],
+        Origin::File(CONFIG, "fRangedDamageToPropsFactor"),
+        || {
+            say!(
+                "What is left of the damage of something that was shot or thrown at a prop, as a factor.",
+                "射出和投出的东西打在场景物件上，伤害乘多少。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.prop_by_bonus",
+        1.1,
+        [0.0, 1000.0],
+        Origin::File(CONFIG, "fBonusDamageToPropsFactor"),
+        || {
+            say!(
+                "The same for a weapon with `itp_bonus_against_shield`.",
+                "带 `itp_bonus_against_shield` 的武器打场景物件，伤害乘多少。"
+            )
+        },
+    ),
+    Parameter::number("fight.fist", 2.0, [0.0, 1000.0], Origin::Program, || {
         say!("Points of damage of a fist.", "拳头的伤害是多少点。")
+    }),
+    Parameter::number("fight.fist_by_strength", 0.3, [0.0, 1000.0], Origin::Program, || {
+        say!("What each point of strength adds to that.", "力量每一点给拳头再加多少点。")
     }),
 ];
 
@@ -215,22 +313,31 @@ pub struct Fighting {
     /// For cuts, thrusts and what is blunt.
     pub soak: [f32; 3],
     pub reduces: [f32; 3],
+    /// What both are multiplied by for a weapon that gets through armor better.
+    pub extra: [f32; 2],
     pub interrupts: f32,
+    pub interrupts_online: f32,
     pub thick: f32,
     pub from: f32,
     pub until: f32,
-    pub parries: f32,
+    /// Between which shares of a strike friends stop it.
+    pub friend: [f32; 2],
+    pub crush_through: f32,
+    pub not_in_the_air: bool,
     pub power_strike: f32,
     pub speed_power: f32,
     pub by_strength: f32,
     pub unskilled: f32,
     pub by_proficiency: f32,
     pub fist: f32,
+    pub fist_by_strength: f32,
     pub kick: f32,
     pub kick_range: f32,
     pub kick_again: f32,
     pub prop: [f32; 2],
     pub prop_until_over: f32,
+    /// What is left for a prop of the damage of a missile, and of something that is good against shields.
+    pub to_props: [f32; 2],
 }
 
 impl Fighting {
@@ -240,22 +347,28 @@ impl Fighting {
             soak: ["fight.soak_cut", "fight.soak_pierce", "fight.soak_blunt"].map(number),
             reduces: ["fight.reduces_cut", "fight.reduces_pierce", "fight.reduces_blunt"]
                 .map(number),
+            extra: ["fight.extra_soak", "fight.extra_reduces"].map(number),
             interrupts: number("fight.interrupts"),
+            interrupts_online: number("fight.interrupts_online"),
             thick: number("fight.thick"),
             from: number("fight.from"),
             until: number("fight.until"),
-            parries: number("fight.parries"),
+            friend: ["fight.friend_from", "fight.friend_until"].map(number),
+            crush_through: number("fight.crush_through"),
+            not_in_the_air: parameters.is_on("fight.not_in_the_air"),
             power_strike: number("fight.power_strike"),
             speed_power: number("fight.speed_power"),
             by_strength: number("fight.strength"),
             unskilled: number("fight.unskilled"),
             by_proficiency: number("fight.proficiency"),
             fist: number("fight.fist"),
+            fist_by_strength: number("fight.fist_by_strength"),
             kick: number("fight.kick"),
             kick_range: number("fight.kick_range"),
             kick_again: number("fight.kick_again"),
             prop: [number("fight.prop_from"), number("fight.prop_until")],
             prop_until_over: number("fight.prop_until_over"),
+            to_props: ["fight.prop_by_missile", "fight.prop_by_bonus"].map(number),
         }
     }
 }
@@ -272,6 +385,8 @@ enum Grip {
     Fist,
     OneHanded,
     Lance,
+    Spear,
+    Musket,
     TwoHanded,
     Polearm,
     /// From a horse, with one hand and with something long.
@@ -279,30 +394,40 @@ enum Grip {
     MountedLong,
 }
 
-const GRIPS: [Grip; 7] = [
+const GRIPS: [Grip; 9] = [
     Grip::Fist,
     Grip::OneHanded,
     Grip::Lance,
+    Grip::Spear,
+    Grip::Musket,
     Grip::TwoHanded,
     Grip::Polearm,
     Grip::Mounted,
     Grip::MountedLong,
 ];
 
-/// The numbers of the movements of a strike or a parry.
+/// The numbers of the movements of a strike.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Strike {
-    ready: Option<u16>,
-    release: Option<u16>,
-    blocked: Option<u16>,
-    parried: Option<u16>,
+pub(crate) struct Strike {
+    pub ready: Option<u16>,
+    pub release: Option<u16>,
+    pub blocked: Option<u16>,
+    pub parried: Option<u16>,
 }
 
+/// Those of something that is held up: how it is raised, how it stays there, and what it does when it holds something off.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Parry {
+pub(crate) struct Parry {
     begins: Option<u16>,
     keeps: Option<u16>,
-    parries: [Option<u16>; 3],
+    pub parries: [Option<u16>; 3],
+}
+
+impl Parry {
+    fn has(&self, action: Option<u16>) -> bool {
+        let [usual, second, heavy] = self.parries;
+        action.is_some() && [self.begins, self.keeps, usual, second, heavy].contains(&action)
+    }
 }
 
 /// Metres that somebody may have gone since the one saw him who strikes.
@@ -312,20 +437,12 @@ pub(crate) const LATE: f32 = 4.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Blows {
     strikes: [[Strike; 4]; GRIPS.len()],
+    /// By the way that somebody strikes whom they are against.
     parries: [[Parry; 4]; GRIPS.len()],
     shield: Parry,
     pub(crate) shots: [Shot; 9],
-    /// By place, from the head to the legs, and by side: from the left, the right, the front and behind.
-    struck: [[Option<u16>; 4]; 4],
-    falls: [Option<u16>; 6],
-    /// How riders fall, how horses do, and what somebody does whom a horse runs into: he falls, or stumbles.
-    from_horse: [Option<u16>; 2],
-    horse_falls: [Option<u16>; 2],
-    run_down: [Option<u16>; 2],
+    pub(crate) reactions: Reactions,
 }
-
-const PLACES: [&str; 4] = ["head", "chest", "abdomen", "legs"];
-const SIDES: [&str; 4] = ["left", "right", "front", "back"];
 
 impl Blows {
     pub fn new(actions: &Actions) -> Self {
@@ -336,6 +453,7 @@ impl Blows {
                 (Grip::Fist, Way::Left) => "swingleft_fist".into(),
                 (Grip::Fist, Way::Over) => "uppercut_fist".into(),
                 (Grip::Lance, _) => "thrust_onehanded_lance".into(),
+                (Grip::Spear, _) => "overswing_spear".into(),
                 (Grip::Mounted | Grip::MountedLong, Way::Thrust) => {
                     "thrust_onehanded_horseback".into()
                 }
@@ -348,6 +466,7 @@ impl Blows {
                     let grip = match grip {
                         Grip::TwoHanded => "twohanded",
                         Grip::Polearm => "staff",
+                        Grip::Musket => "musket",
                         _ => "onehanded",
                     };
                     format!("{way}_{grip}")
@@ -370,7 +489,8 @@ impl Blows {
             }
         };
         let parry_with = |grip: Grip, way: Way| {
-            let way = ["forward", "right", "left", "up"][way as usize];
+            // What comes from the right of the one is on the left of the other.
+            let way = ["forward", "left", "right", "up"][way as usize];
             parry(match (grip, way) {
                 (Grip::Fist, _) => "defend_fist".into(),
                 (Grip::TwoHanded, "forward") => "defend_forward_greatsword".into(),
@@ -379,34 +499,71 @@ impl Blows {
                 (_, way) => format!("defend_{way}_onehanded"),
             })
         };
-        let falls = [
-            "fall_head_front",
-            "fall_face_hold",
-            "fall_chest_front",
-            "fall_abdomen_hold_front",
-            "fall_right_front",
-            "fall_body_back",
-        ];
         Self {
             strikes: GRIPS.map(|grip| Way::ALL.map(|way| strike(grip, way))),
             parries: GRIPS.map(|grip| Way::ALL.map(|way| parry_with(grip, way))),
             shield: parry("defend_shield".into()),
             shots: shoot::shots(actions),
-            struck: PLACES
-                .map(|place| SIDES.map(|side| actions.find(&format!("strike2_{place}_{side}")))),
-            falls: falls.map(|name| actions.find(name)),
-            from_horse: ["fall_rider_right", "fall_rider_left"].map(|name| actions.find(name)),
-            horse_falls: ["horse_fall_right", "horse_fall_roll"].map(|name| actions.find(name)),
-            run_down: ["strike_fall_back_rise", "jump_end"].map(|name| actions.find(name)),
+            reactions: Reactions::new(actions),
+        }
+    }
+
+    /// The movements of a strike, as [`crate::Doing`] has it.
+    pub(crate) fn strike(&self, grip: u8, way: Way) -> Strike {
+        self.strikes.get(usize::from(grip)).map_or_else(Strike::default, |own| own[way as usize])
+    }
+
+    /// The movements of what somebody holds up, as [`crate::Doing`] has it.
+    pub(crate) fn guard(&self, guard: Option<(Guard, u8)>) -> Parry {
+        match guard {
+            None => Parry::default(),
+            Some((Guard::Shield, _)) => self.shield,
+            Some((Guard::Hands, _)) => self.parries[Grip::Fist as usize][0],
+            Some((Guard::Against(way), grip)) => self.parries[usize::from(grip)][way as usize],
         }
     }
 }
 
-impl Blows {
-    /// Whether this is what somebody does who holds his shield or his weapon up.
-    fn holds(&self, action: Option<u16>) -> bool {
-        let all = self.parries.iter().flatten().chain([&self.shield]);
-        action.is_some() && all.into_iter().any(|p| p.begins == action || p.keeps == action)
+/// How a weapon strikes this way, by the bits `itcf_` that let it. What needs both hands does not go with something in the
+/// left one. Nothing if it cannot do that.
+fn grip(kind: Option<&ItemKind>, way: Way, left_hand: bool, rides: bool) -> Option<Grip> {
+    let Some(kind) = kind else { return Some(Grip::Fist) };
+    let can = |bits: u64| kind.capabilities & bits != 0;
+    if rides {
+        let long = can(0x10_0000_0000_0000);
+        let aside = if long { Grip::MountedLong } else { Grip::Mounted };
+        return match way {
+            Way::Right => can(0x80_0000).then_some(aside),
+            Way::Left => can(0x100_0000).then_some(aside),
+            Way::Thrust if can(0x1) => Some(Grip::Mounted),
+            Way::Thrust => can(0x400_0000).then_some(Grip::Lance),
+            Way::Over => can(0x2).then_some(Grip::OneHanded),
+        };
+    }
+    let bit = [0x1, 0x4, 0x8, 0x2][way as usize];
+    let (spear, musket) = match way {
+        Way::Thrust => (can(0x400_0000).then_some(Grip::Lance), can(0x80_0000_0000_0000)),
+        Way::Over => {
+            let free = !left_hand && kind.stabs_down();
+            (free.then_some(Grip::Spear), can(0x40_0000_0000_0000))
+        }
+        _ => (None, false),
+    };
+    let both = |bits: u64, grip: Grip| (!left_hand && can(bits)).then_some(grip);
+    both(bit << 4, Grip::TwoHanded)
+        .or(both(bit << 8, Grip::Polearm))
+        .or(can(bit).then_some(Grip::OneHanded))
+        .or(spear)
+        .or(musket.then_some(Grip::Musket))
+}
+
+/// How a weapon is held up against others. One that can do so against strikes from the front can do so against all.
+fn guard_grip(kind: &ItemKind) -> Option<Grip> {
+    let can = |bits: u64| kind.capabilities & bits != 0;
+    match () {
+        () if can(0x100_0000_0000) => Some(Grip::OneHanded),
+        () if can(0x1000_0000_0000) => Some(Grip::TwoHanded),
+        () => can(0x1_0000_0000_0000).then_some(Grip::Polearm),
     }
 }
 
@@ -458,6 +615,22 @@ pub struct Blow {
     pub blocked: bool,
     /// It is a missile that can go through a shield.
     pub pierces: bool,
+    pub how: How,
+}
+
+/// What a blow is besides, as far as it decides what comes of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct How {
+    /// It comes from a lance under an arm, or from a horse that runs into somebody.
+    pub charges: bool,
+    pub kick: bool,
+    /// It has gone through what he held up.
+    pub crushed: bool,
+    /// What stops it, how much more of the time of whoever struck that costs, and whether it throws back whoever holds it
+    /// off.
+    pub stops: Stops,
+    pub off_balance: f32,
+    pub heavy: bool,
 }
 
 impl Blow {
@@ -477,101 +650,70 @@ pub struct Effect {
     pub down: bool,
 }
 
-/// How a weapon strikes this way: the bits `itcf_` that let it, those for one hand in front if the other
-/// one has a shield.
-fn grip(kind: Option<&ItemKind>, way: Way, shield: bool, rides: bool) -> Option<Grip> {
-    let Some(kind) = kind else { return Some(Grip::Fist) };
-    if rides {
-        let can = |bits: u64| kind.capabilities & bits != 0;
-        let long = can(0x10_0000_0000_0000).then_some(Grip::MountedLong);
-        return match way {
-            Way::Right => long.or(can(0x80_0000).then_some(Grip::Mounted)),
-            Way::Left => long.or(can(0x100_0000).then_some(Grip::Mounted)),
-            Way::Thrust if can(0x800_0000) => Some(Grip::Lance),
-            Way::Thrust => can(0x10_0000).then_some(Grip::Mounted),
-            Way::Over => None,
-        };
-    }
-    let (over, cut) = (0x2, [0x4, 0x8]);
-    let bit = match way {
-        Way::Thrust => 0x1,
-        Way::Over => over,
-        Way::Right => cut[0],
-        Way::Left => cut[1],
-    };
-    let can = |bits: u64| kind.capabilities & bits != 0;
-    let one = can(bit).then_some(Grip::OneHanded);
-    let lance = (way == Way::Thrust && can(0x400_0000)).then_some(Grip::Lance);
-    let two = can(bit << 4).then_some(Grip::TwoHanded);
-    let long = can(bit << 8).then_some(Grip::Polearm);
-    let single = one.or(lance);
-    if shield { single.or(two).or(long) } else { two.or(long).or(single) }
-}
-
-fn ways(mission: &Mission, id: AgentId) -> Vec<Way> {
-    let kind = mission.held(id).and_then(|item| item.of(&mission.rules.items));
-    let shield = mission.shield(id).is_some();
-    let blows = &mission.rules.blows;
-    let can = |way: &Way| {
-        let grip = grip(kind, *way, shield, mission.agents.riding[id].horse.is_some());
-        grip.is_some_and(|grip| blows.strikes[grip as usize][*way as usize].ready.is_some())
-    };
-    Way::ALL.into_iter().filter(can).collect()
-}
-
-/// Damage behind armor: a share of it is taken off, and what is left gets less by hundredths. The comments in
-/// `module.ini` say so. That the original draws a part of it by chance is known, and how is not.
-pub fn soaked(rules: &Fighting, raw: f32, hurts: Hurts, armor: f32) -> f32 {
-    let which = hurts as usize;
-    let left = (raw - armor * rules.soak[which]).max(0.0);
-    left * (1.0 - armor * rules.reduces[which] / 100.0).clamp(0.0, 1.0)
-}
-
-/// A strike at the moment that it touches somebody.
+/// A strike at the moment that it meets somebody.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Swing {
     pub by: AgentId,
     pub to: AgentId,
     pub way: Way,
-    /// How fast the weapon and the other one meet, as a share of how fast the strike is by itself. It is 1 if
-    /// both of them stand still.
+    /// How fast the weapon and the other one meet, as a share of how fast the strike is by itself: [`damage::pace`]. It is
+    /// 1 if both of them stand still.
     pub pace: f32,
+    /// What is left of it: 1 at first, and less once it has gone through something.
+    pub left: f32,
+    /// Seconds for which it was held after it was ready.
+    pub held: f32,
 }
 
-/// What a strike does to somebody without armor: the usual rule for [`crate::Laws`].
-///
-/// `module.ini` has the power of the speed, and the description of the skill what power strike adds. What
-/// strength and proficiency do is what modders tell each other, and has not been checked.
-pub(crate) fn damage(mission: &Mission, swing: &Swing) -> (f32, Hurts) {
-    let (rules, able) = (&mission.fighting, &mission.agents.able[swing.by]);
-    let kind = mission.held(swing.by).and_then(|item| item.of(&mission.rules.items));
-    let (points, hurts) = match kind {
-        Some(kind) if swing.way == Way::Thrust => (kind.thrust.points as f32, kind.thrust.hurts),
-        Some(kind) => (kind.swing.points as f32, kind.swing.hurts),
-        None => (rules.fist, Hurts::Blunt),
-    };
-    let which = kind.and_then(|kind| match kind.what {
-        ItemType::OneHanded => Some(0),
-        ItemType::TwoHanded => Some(1),
-        ItemType::Polearm => Some(2),
-        _ => None,
-    });
-    let practised = which.map_or(1.0, |which| {
-        rules.unskilled + able.proficiencies[which].max(0) as f32 * rules.by_proficiency
-    });
-    let points = points + able.strength.max(0) as f32 * rules.by_strength;
-    let power = 1.0 + able.power_strike.max(0) as f32 * rules.power_strike;
-    let speed = swing.pace.max(0.0).powf(rules.speed_power);
-    let factor = mission.agents.factors[swing.by].damage;
-    (points * practised * power * speed * factor, hurts)
+impl Swing {
+    /// A strike in its full course, by somebody who stands still.
+    pub fn plain(by: AgentId, to: AgentId, way: Way) -> Self {
+        Self { by, to, way, pace: 1.0, left: 1.0, held: 0.0 }
+    }
+}
+
+/// Which of the proficiencies counts for a weapon, by `wpt_`. One that is made for two hands is held with one if there is
+/// something in the other.
+pub(crate) fn proficiency(what: ItemType, left_hand: bool) -> Option<usize> {
+    Some(match what {
+        ItemType::OneHanded => 0,
+        ItemType::TwoHanded => usize::from(!left_hand),
+        ItemType::Polearm => 2,
+        ItemType::Bow => 3,
+        ItemType::Crossbow => 4,
+        ItemType::Thrown => 5,
+        ItemType::Pistol | ItemType::Musket => 6,
+        _ => return None,
+    })
 }
 
 impl Mission {
-    /// The ways in which somebody can strike with what he holds.
-    pub fn ways(&self, id: AgentId) -> Vec<Way> {
-        ways(self, id)
+    /// Which of the proficiencies of somebody counts for a weapon, by `wpt_`.
+    pub fn proficiency_for(&self, id: AgentId, weapon: Item) -> Option<usize> {
+        proficiency(weapon.of(&self.rules.items)?.what, self.has_left(id))
     }
+}
 
+/// What a strike does to somebody without armor: the usual rule for [`crate::Laws`].
+pub(crate) fn hardness(mission: &Mission, swing: &Swing) -> (f32, Hurts) {
+    let weapon = mission.held(swing.by);
+    let kind = weapon.and_then(|item| item.of(&mission.rules.items));
+    let spear = kind.is_some_and(ItemKind::stabs_down);
+    let edge = weapon.map(|own| own.damage(&mission.rules.items, damage::stabs(swing.way, spear)));
+    let stroke = Stroke {
+        weapon: edge.map(|edge| (edge.points as f32, mission.skill(swing.by))),
+        strength: mission.agents.able[swing.by].strength,
+        way: swing.way,
+        spear,
+        left: swing.left,
+        held: swing.held,
+        pace: swing.pace,
+        factor: mission.agents.factors[swing.by].damage,
+    };
+    (damage::strike(&mission.fighting, &stroke), edge.map_or(Hurts::Blunt, |edge| edge.hurts))
+}
+
+impl Mission {
     /// What somebody has in his right hand.
     pub fn held(&self, id: AgentId) -> Option<Item> {
         let gear = &self.agents.gear[id];
@@ -585,25 +727,149 @@ impl Mission {
         is_shield.then_some(item)
     }
 
+    /// What somebody can do with the weapon in his hand.
+    pub(crate) fn skill(&self, id: AgentId) -> Skill {
+        let (able, kinds) = (&self.agents.able[id], &self.rules.items);
+        let kind = self.held(id).and_then(|item| item.of(kinds));
+        let (what, both) =
+            kind.map_or_else(Default::default, |kind| (kind.what, kind.has(itp::TWO_HANDED)));
+        let (left, rides) = (self.has_left(id), self.agents.riding[id].horse.is_some());
+        let practised = proficiency(what, left).map_or(0, |which| able.proficiencies[which]);
+        Skill {
+            strength: able.strength,
+            proficiency: practised.max(0),
+            power_strike: able.power_strike.max(0),
+            grip: damage::one_handed(what, both, left || rides),
+        }
+    }
+
+    /// What somebody has in his left hand.
+    fn left_hand(&self, id: AgentId) -> Option<Item> {
+        let gear = &self.agents.gear[id];
+        gear.held[1].and_then(|place| *gear.items.get(usize::from(place))?)
+    }
+
+    /// Whether somebody has anything in his left hand.
+    pub(crate) fn has_left(&self, id: AgentId) -> bool {
+        self.left_hand(id).is_some()
+    }
+
     /// The armor at a bone: that of the head, of the legs, or of the rest of the body.
     pub fn armor(&self, id: AgentId, bone: usize) -> f32 {
-        if self.agents.kinds[id] == Kind::Horse {
-            let horse = self.agents.gear[id].items[8].and_then(|item| item.of(&self.rules.items));
-            return horse.map_or(0.0, |kind| kind.body_armor.max(0) as f32);
-        }
-        let items = self.agents.gear[id].items[4..].iter().flatten();
-        let kinds = items.filter_map(|item| item.of(&self.rules.items));
-        let part = |kind: &ItemKind| match bone {
-            9 => kind.head_armor,
-            1..=6 => kind.leg_armor,
-            _ => kind.body_armor,
+        let (gear, kinds) = (&self.agents.gear[id], &self.rules.items);
+        let (worn, cover) = match self.agents.kinds[id] {
+            Kind::Horse => (&gear.items[8..9], Cover::Body),
+            Kind::Human => (&gear.items[4..8], Cover::of(bone)),
         };
-        kinds.map(|kind| part(kind).max(0) as f32).sum()
+        worn.iter().flatten().map(|item| item.armor(kinds, cover) as f32).sum()
+    }
+
+    /// What a hit costs somebody at a bone, by the numbers that he gets next by chance. `with` is what he is hit with, if
+    /// it is a thing.
+    pub fn hurts(
+        &mut self,
+        to: AgentId,
+        bone: usize,
+        hit: (f32, Hurts),
+        with: Option<Item>,
+    ) -> f32 {
+        self.hurts_more(to, bone, hit, with, 0.0)
+    }
+
+    /// The same with something before him that is as good as so much more armor.
+    pub(crate) fn hurts_more(
+        &mut self,
+        to: AgentId,
+        bone: usize,
+        (hit, hurts): (f32, Hurts),
+        with: Option<Item>,
+        more: f32,
+    ) -> f32 {
+        let (rules, kind) = (&self.fighting, with.and_then(|item| item.of(&self.rules.items)));
+        let deep = kind.is_some_and(|kind| kind.has(itp::EXTRA_PENETRATION));
+        let [soaks, reduces] = if deep { rules.extra } else { [1.0; 2] };
+        let which = hurts as usize;
+        let factors = [rules.soak[which] * soaks, rules.reduces[which] * reduces];
+        let (armor, mut chance) = (self.armor(to, bone) + more, self.chance(to));
+        let left = damage::behind_armor(hit, armor, factors, &mut || chance.draw());
+        let is_horse = self.agents.kinds[to] == Kind::Horse;
+        let flies = kind.is_some_and(|kind| kind.what.is_ranged());
+        self.keep_chance(to, chance);
+        damage::at_bone(left, bone, is_horse, flies) * self.eased(to)
+    }
+
+    /// The share of what it costs somebody that is left, as the player has chosen it for himself and for his party. What
+    /// happens to a horse happens to its rider.
+    pub fn eased(&self, id: AgentId) -> f32 {
+        let who = self.agents.riding[id].rider.unwrap_or(id);
+        let party = self.player.map(|player| self.agents.origins[player].party);
+        match party {
+            _ if self.online => 1.0,
+            _ if self.player == Some(who) => self.eases.player,
+            Some(party) if self.agents.origins[who].party == party => self.eases.party,
+            _ => 1.0,
+        }
+    }
+
+    /// The ways in which somebody can strike with what he holds.
+    pub fn ways(&self, id: AgentId) -> Vec<Way> {
+        Way::ALL.into_iter().filter(|way| self.grip(id, *way).is_some()).collect()
+    }
+
+    /// How somebody strikes this way with what he holds, if there are movements for it.
+    fn grip(&self, id: AgentId, way: Way) -> Option<u8> {
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        let rides = self.agents.riding[id].horse.is_some();
+        let grip = grip(kind, way, self.has_left(id), rides)? as u8;
+        self.rules.blows.strike(grip, way).ready.map(|_| grip)
+    }
+
+    /// How fast somebody is with what he has in his right hand.
+    pub(crate) fn weapon_speed(&self, id: AgentId) -> f32 {
+        self.held(id).map_or(1.0, |item| self.handling(id, item))
+    }
+
+    /// How fast he is with what he holds up: his shield, or else his weapon.
+    pub(crate) fn guard_speed(&self, id: AgentId) -> f32 {
+        let item = self.left_hand(id).or(self.held(id));
+        item.map_or(1.0, |item| self.handling(id, item))
+    }
+
+    fn handling(&self, id: AgentId, item: Item) -> f32 {
+        let (able, kinds) = (&self.agents.able[id], &self.rules.items);
+        let Some(kind) = item.of(kinds) else { return 1.0 };
+        let left = self.has_left(id);
+        let practised = proficiency(kind.what, left).map_or(0, |which| able.proficiencies[which]);
+        // What makes others slower does not make the player slower.
+        let least = if self.player == Some(id) { 2 } else { 0 };
+        melee::speed(&Handling {
+            what: kind.what,
+            speed: item.speed(kinds),
+            two_handed: kind.has(itp::TWO_HANDED),
+            proficiency: practised.max(0),
+            shield: able.shield.max(0),
+            other_hand: left || self.agents.riding[id].horse.is_some(),
+            tempo: self.tempo.clamp(least, 4),
+        })
+    }
+
+    /// What somebody holds up that holds something off by now, and how far its movement is if he is still raising it.
+    pub(crate) fn guard(&self, id: AgentId) -> Option<(Guard, Option<f32>)> {
+        let doing = &self.agents.doing[id];
+        let (guard, _) = doing.guard?;
+        let item = self.left_hand(id).or(self.held(id)).filter(|_| guard != Guard::Hands);
+        let speed = item.map(|item| item.speed(&self.rules.items));
+        if doing.guards_for < melee::guards_after(speed) {
+            return None;
+        }
+        let upper = &doing.channels[1];
+        let begins = self.rules.blows.guard(doing.guard).begins;
+        let raises = upper.action().is_some() && upper.action() == begins;
+        Some((guard, raises.then_some(upper.progress)))
     }
 
     /// Lets everybody begin, hold, release and end strikes and parries as he wants to.
     pub(crate) fn fight(&mut self, who: &[AgentId], seconds: f32) {
-        let rules = self.rules.clone();
         for &id in who {
             let seconds = seconds * self.agents.pace(id);
             let alive = self.agents.there[id] && self.agents.is_alive(id);
@@ -614,279 +880,162 @@ impl Mission {
             if self.is_stunned(id) || self.is_mounting(id) {
                 self.stun(id);
             }
-            let control = self.agents.controls[id];
-            let shield = self.shield(id).is_some();
-            let weapon = self.held(id);
-            let kind = weapon.and_then(|item| item.of(&rules.items));
-            let choice = self.agents.origins[id].dna;
-            let quick = kind.map_or(1.0, |kind| (kind.speed.max(1) as f32 / 100.0).min(10.0));
-            let start =
-                |speed: f32| Start { choice, speed, blend: self.walking.blend, ..Start::default() };
-            let (slow, fast) = (start(1.0), start(quick));
-            let doing = &mut self.agents.doing[id];
-            let busy = !matches!(doing.attack, Attack::None | Attack::AfterRelease);
-            let blows = &rules.blows;
-            // Parrying ends whatever he was readying, but not a strike that is on its way.
-            let can_parry =
-                matches!(doing.attack, Attack::None | Attack::Readying | Attack::AfterRelease);
+            if self.hold_up(id, seconds) {
+                continue;
+            }
+            let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
             let rides = self.agents.riding[id].horse.is_some();
-            let shoots = kind.and_then(|kind| shoot::shot(kind, rides));
-            let parry = control.parry.filter(|_| can_parry && (shield || shoots.is_none()));
-            if let Some(way) = parry {
-                let own = grip(kind, way, shield, false).unwrap_or(Grip::Fist);
-                let parry =
-                    if shield { &blows.shield } else { &blows.parries[own as usize][way as usize] };
-                let direction = if shield { 5 } else { way as i32 };
-                // One that no longer holds goes on until he lets go of it.
-                if doing.parries_for == 0.0 || doing.direction != direction {
-                    doing.parries_for = 0.0;
-                    if let Some(begins) = parry.begins {
-                        doing.channels[1].start(&rules.actions, begins, &slow);
-                    }
-                }
-                doing.attack = Attack::None;
-                doing.direction = direction;
-                doing.parries_for += seconds;
-                let holds = shield || doing.parries_for <= self.fighting.parries;
-                doing.defence = match (holds, shield) {
-                    (false, _) => Defence::None,
-                    (true, true) => Defence::Blocking,
-                    (true, false) => Defence::Parrying,
-                };
-                if let Some(keeps) = parry.keeps.filter(|_| doing.channels[1].action().is_none()) {
-                    doing.channels[1].start(&rules.actions, keeps, &slow);
-                }
-                continue;
-            }
-            if doing.parries_for > 0.0 {
-                doing.parries_for = 0.0;
-                (doing.defence, doing.direction) = (Defence::None, -1);
-                // Whoever is hit or has parried goes on with that.
-                if blows.holds(doing.channels[1].action()) {
-                    doing.channels[1].stop();
-                }
-            }
-            if let Some(which) = shoots {
-                self.draw_and_shoot(id, which, quick);
-                continue;
-            }
-            match doing.attack {
-                Attack::None | Attack::AfterRelease if !busy => {
-                    let wanted =
-                        control.attack.and_then(|way| Some((way, grip(kind, way, shield, rides)?)));
-                    let begins = wanted.and_then(|(way, grip)| {
-                        Some((way, grip, blows.strikes[grip as usize][way as usize].ready?))
-                    });
-                    match begins {
-                        Some((way, grip, ready))
-                            if doing.channels[1].start(&rules.actions, ready, &fast) =>
-                        {
-                            (doing.attack, doing.direction) = (Attack::Readying, way as i32);
-                            (doing.strikes, doing.has_hit) = (Some((way, grip as u8)), false);
-                            doing.blade = None;
-                            doing.begun = doing.begun.wrapping_add(1);
-                        }
-                        _ if doing.channels[1].action().is_none() => {
-                            (doing.attack, doing.direction) = (Attack::None, -1);
-                        }
-                        _ => (),
-                    }
-                }
-                Attack::Readying => {
-                    let Some((way, grip)) = doing.strikes else { continue };
-                    let strike = &blows.strikes[usize::from(grip)][way as usize];
-                    // It is released once it is ready, however early he wanted that.
-                    if control.attack.is_none() && doing.channels[1].progress >= 1.0 {
-                        let released = strike.release.is_some_and(|release| {
-                            doing.channels[1].start(&rules.actions, release, &fast)
-                        });
-                        doing.attack = if released { Attack::Releasing } else { Attack::None };
-                    }
-                }
-                Attack::Releasing => {
-                    let strike = doing
-                        .strikes
-                        .map(|(way, grip)| blows.strikes[usize::from(grip)][way as usize].release);
-                    if doing.channels[1].action() != strike.flatten() {
-                        doing.attack = Attack::AfterRelease;
-                    }
-                }
-                _ if doing.channels[1].action().is_none() => {
-                    (doing.attack, doing.direction) = (Attack::None, -1);
-                }
-                _ => (),
+            match kind.and_then(|kind| shoot::shot(kind, rides)) {
+                Some(which) => self.draw_and_shoot(id, which),
+                None => self.go_on_with_strike(id, seconds),
             }
         }
     }
 
-    /// A weapon on its way that meets nobody may meet a prop that notices it.
-    fn strike_prop(&mut self, ground: &dyn Ground, by: AgentId, way: Way, end: Vec3) {
-        let at = self.agents.frame(by).at;
-        let progress = self.agents.doing[by].channels[1].progress;
-        let [from, until] = self.fighting.prop;
-        let until = if way == Way::Over { self.fighting.prop_until_over } else { until };
-        let [from, until] = self.meets_props[way as usize].unwrap_or([from, until]);
-        if !(from..=until).contains(&progress) || !self.may_strike(at) {
+    /// Lets somebody hold up his shield or his weapon for as long as he wants to, and half a second longer. False if he
+    /// does not.
+    fn hold_up(&mut self, id: AgentId, seconds: f32) -> bool {
+        let control = self.agents.controls[id];
+        let doing = &mut self.agents.doing[id];
+        doing.wants_guard = if control.parry.is_some() { doing.wants_guard + seconds } else { 0.0 };
+        match (control.parry, doing.guard) {
+            (None, None) => return false,
+            (None, Some(_)) => {
+                doing.lets_go += seconds;
+                let strikes = control.attack.is_some() && self.time >= doing.recovers;
+                if doing.lets_go >= LETS_GO || strikes {
+                    let own = self.rules.blows.guard(doing.guard);
+                    if own.has(doing.channels[1].action()) {
+                        doing.channels[1].stop();
+                    }
+                    doing.end_guard();
+                    return false;
+                }
+            }
+            (Some(way), None) => {
+                let Some(guard) = self.can_guard(id, way) else { return false };
+                self.raise(id, guard);
+            }
+            (Some(way), Some((guard, grip))) => {
+                // Where it is against is soon as it is, until he lets go of it. Once he wants it anew, it is another one.
+                let again = std::mem::take(&mut doing.lets_go) > 0.0;
+                let turns = matches!(guard, Guard::Against(own) if own != way);
+                if again || turns && doing.guards_for < TURNS {
+                    let guard = if turns { Guard::Against(way) } else { guard };
+                    self.raise(id, (guard, grip));
+                }
+            }
+        }
+        let doing = &mut self.agents.doing[id];
+        doing.guards_for += seconds;
+        // Whatever it has done to hold something off is over.
+        if doing.channels[1].action().is_none() {
+            self.begin(id, 1, self.rules.blows.guard(self.agents.doing[id].guard).keeps);
+        }
+        true
+    }
+
+    /// What somebody would hold up against a strike that comes this way, if he can do so now.
+    fn can_guard(&self, id: AgentId, way: Way) -> Option<(Guard, u8)> {
+        let doing = &self.agents.doing[id];
+        let (shield, weapon) = (self.shield(id), self.held(id));
+        let kind = |item: Option<Item>| item.and_then(|own| own.of(&self.rules.items));
+        if doing.attack == Attack::Releasing {
+            // A strike on its way turns into a guard only early on, and more slowly with something unbalanced.
+            let item = self.left_hand(id).or(weapon);
+            let is_slow = kind(item).is_some_and(|kind| kind.has(itp::UNBALANCED));
+            let speed = item.map_or(100, |own| own.speed(&self.rules.items)).max(1) as f32;
+            let waits = is_slow && doing.wants_guard < 8.0 / speed;
+            if self.online || waits || doing.has_hit || doing.channels[1].progress >= 0.5 {
+                return None;
+            }
+        }
+        // Whoever has been hit, or takes something into his hands, does that first.
+        let running = doing.channels[1].action().and_then(|own| self.rules.actions.get(own));
+        if running.is_some_and(|own| own.master.priority() >= BUSY) {
+            return None;
+        }
+        if shield.is_some() {
+            return Some((Guard::Shield, 0));
+        }
+        match kind(weapon) {
+            None => Some((Guard::Hands, 0)),
+            Some(kind) if shoot::shot(kind, false).is_some() => None,
+            Some(kind) => guard_grip(kind).map(|grip| (Guard::Against(way), grip as u8)),
+        }
+    }
+
+    /// Holds something up from now on, whatever he was about to do with it.
+    fn raise(&mut self, id: AgentId, guard: (Guard, u8)) {
+        let own = self.rules.blows.guard(Some(guard));
+        let Some(action) = own.keeps.or(own.begins) else { return };
+        let start = crate::Start { forced: true, ..self.start(id, action) };
+        let doing = &mut self.agents.doing[id];
+        doing.channels[1].start(&self.rules.actions, action, &start);
+        (doing.attack, doing.strikes, doing.guard) = (Attack::None, None, Some(guard));
+        (doing.guards_for, doing.lets_go) = (0.0, 0.0);
+        (doing.defence, doing.direction) = match guard.0 {
+            Guard::Shield => (Defence::Blocking, 5),
+            Guard::Hands => (Defence::Parrying, 5),
+            Guard::Against(way) => (Defence::Parrying, way as i32),
+        };
+    }
+
+    /// Lets somebody go on with his strike, or begin one.
+    fn go_on_with_strike(&mut self, id: AgentId, seconds: f32) {
+        let wants = self.agents.controls[id].attack;
+        let doing = &mut self.agents.doing[id];
+        let (action, progress) = (doing.channels[1].action(), doing.channels[1].progress);
+        match (doing.attack, doing.strikes) {
+            (Attack::Readying, Some((way, grip))) => {
+                let since = (self.time - doing.chosen_at) as f32;
+                let release = self.rules.blows.strike(grip, way).release;
+                match melee::readies(way, wants, progress, since) {
+                    Readies::GoesOn => (),
+                    Readies::Holds => doing.held += seconds,
+                    Readies::Turns(way) => _ = self.ready(id, way),
+                    Readies::LetsGo => {
+                        let goes = self.begin(id, 1, release);
+                        self.agents.doing[id].attack =
+                            if goes { Attack::Releasing } else { Attack::None };
+                    }
+                }
+                return;
+            }
+            (Attack::Releasing, Some((way, grip))) => {
+                // Behind it comes its end, which another strike does not have to wait for.
+                if action == self.rules.blows.strike(grip, way).release && progress <= melee::READY
+                {
+                    return;
+                }
+                doing.attack = Attack::AfterRelease;
+            }
+            _ => (),
+        }
+        let in_the_air = self.fighting.not_in_the_air && self.agents.bodies[id].lifts.is_some();
+        let can = self.time >= self.agents.doing[id].recovers && !in_the_air;
+        if wants.filter(|_| can).is_some_and(|way| self.ready(id, way)) {
             return;
         }
-        let chest = at + Vec3::Z * 1.2;
-        let Some(Touch { at, thing, .. }) = ground.touches(chest, end) else { return };
-        let law = self.rules.laws.damage.run.clone();
-        let (damage, _) = law(self, &Swing { by, to: by, way, pace: 1.0 });
-        let struck = Struck { by, weapon: self.held(by), missile: None, damage, at };
-        if self.meet_prop(thing, struck) {
-            self.agents.doing[by].has_hit = true;
+        let doing = &mut self.agents.doing[id];
+        if doing.channels[1].action().is_none() {
+            (doing.attack, doing.direction) = (Attack::None, -1);
         }
     }
 
-    /// Finds whom the weapons touch that are on their way. Nobody is touched twice by one strike, and a
-    /// strike touches only one. The blows have no effect before [`Self::strike`].
-    pub fn find_blows(&mut self, ground: &dyn Ground) {
-        let rules = self.rules.clone();
-        let Some(figure) = &rules.figure else { return };
-        let strikes = |id: &AgentId| {
-            let doing = &self.agents.doing[*id];
-            let progress = doing.channels[1].progress;
-            doing.attack == Attack::Releasing
-                && !doing.has_hit
-                && (self.fighting.from..=self.fighting.until).contains(&progress)
-        };
-        let length = |by: AgentId| {
-            let kind = self.held(by).and_then(|item| item.of(&rules.items));
-            // As long as a hand.
-            kind.map_or(0.15, |kind| kind.length.clamp(0, 1000) as f32 / 100.0)
-        };
-        let all = self.agents.iter().filter(strikes).map(|by| (by, length(by)));
-        let all: Vec<_> = all.collect();
-        let lengths = all.iter().map(|(_, length)| *length);
-        let Some(longest) = lengths.reduce(f32::max) else { return };
-        let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
-        let places = alive.map(|id| (id, self.agents.frame(id).at));
-        // Whoever is seen late may have gone some metres since.
-        let late = if self.has_late() { LATE } else { 0.0 };
-        let squares = Squares::new(places, longest + ARMS + late);
-        // Where the weapon of each one is, and whom it meets there.
-        let met = each(&all, |&(by, length)| {
-            let is_left = self.agents.extras(by).is_some_and(|own| own.left_hits);
-            let bones = self.bones(figure, by);
-            let hand = bones.get(figure.items[usize::from(!is_left)])?;
-            let blade = [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end));
-            let frame = self.agents.frame(by);
-            let (at, reach) = (frame.at, length + ARMS);
-            // How the weapon moves by itself, seen from the one who strikes.
-            let back = frame.axes.transpose();
-            let now = blade.map(|end| back * (end - frame.at));
-            let good = |to: &AgentId| {
-                *to != by
-                    && self.relation(by, *to) < 0
-                    && self.seen(by, *to).at.distance(at) < reach
-                    && !self.met(by).contains(to)
-            };
-            // Of several, the one who is nearest.
-            let mut near: Vec<AgentId> = squares.near(at).filter(good).collect();
-            near.sort_by(|a, b| {
-                let far = |id: &AgentId| self.seen(by, *id).at.distance_squared(at);
-                far(a).total_cmp(&far(b)).then(a.cmp(b))
-            });
-            let touched = near.into_iter().find_map(|to| {
-                let figure = rules.body(self.agents.kinds[to])?;
-                let bones = self.bones_seen(figure, by, to);
-                if !self.meets_hull(to, blade) {
-                    return None;
-                }
-                let thick = self.fighting.thick;
-                Some((to, shape::touches(blade, thick, &figure.capsules, &bones)?))
-            });
-            Some((blade, now, touched))
-        });
-        for ((by, _), met) in all.into_iter().zip(met) {
-            let Some((blade, now, touched)) = met else { continue };
-            let Some((way, _)) = self.agents.doing[by].strikes else { continue };
-            let (weapon, frame) = (self.held(by), self.agents.frame(by));
-            let at = frame.at;
-            let was = self.agents.doing[by].blade.replace(now);
-            let Some((to, (capsule, place))) = touched else {
-                self.strike_prop(ground, by, way, blade[1]);
-                continue;
-            };
-            self.meets_one(by, to);
-            let from = (at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
-            let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);
-            let bone = own.capsules[capsule].bone;
-            let [grip, point] = blade;
-            let along = (place - grip).length() / (point - grip).length().max(1e-3);
-            let ends = was.map(|was| [now[0] - was[0], now[1] - was[1]]);
-            let own = ends.map(|[from, to]| frame.axes * from.lerp(to, along.min(1.0)) / STEP);
-            let meets = self.over_ground(by) - self.over_ground(to);
-            // A thrust goes where the weapon points, even while the arm comes back already.
-            let own = match way {
-                Way::Thrust => {
-                    let points = (point - grip).normalize_or_zero();
-                    own.map(|own| points * own.length().max(THRUSTS))
-                }
-                _ => own,
-            };
-            let pace = own.filter(|own| own.length() > 0.5).map_or(1.0, |own| {
-                (1.0 + meets.dot(own) / own.length_squared()).clamp(0.0, FASTEST)
-            });
-            let (raw, hurts) = (rules.laws.damage.run)(self, &Swing { by, to, way, pace });
-            let beyond = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
-            let defence = self.agents.doing[to].defence;
-            let crushed = defence == Defence::Parrying && self.crushes(by, way);
-            let holds_off = self.holds_off(to, way, from, weapon);
-            let blocked = holds_off && !crushed;
-            let damage = if blocked { 0.0 } else { beyond };
-            let blow = Blow {
-                by,
-                to,
-                weapon,
-                missile: None,
-                horse: None,
-                way,
-                hurts,
-                raw,
-                damage,
-                at: place,
-                from,
-                bone,
-                beyond,
-                met: if holds_off { defence } else { Defence::None },
-                blocked,
-                pierces: false,
-            };
-            self.blows.push(blow);
+    /// Readies a strike. False if he cannot do that with what he holds, or if he does something more important.
+    fn ready(&mut self, id: AgentId, way: Way) -> bool {
+        let Some(grip) = self.grip(id, way) else { return false };
+        if !self.begin(id, 1, self.rules.blows.strike(grip, way).ready) {
+            return false;
         }
-    }
-
-    /// Metres a second in the scene.
-    pub(crate) fn over_ground(&self, id: AgentId) -> Vec3 {
-        let carrier = self.agents.carrier(id);
-        self.agents.frame(carrier).axes * self.agents.bodies[carrier].speed
-    }
-
-    /// Whether somebody holds a blow off. A shield does it for all that come from the front, and a weapon for
-    /// the way that he parries: what comes from the right of the one is on the left of the other.
-    pub(crate) fn holds_off(
-        &self,
-        id: AgentId,
-        way: Way,
-        from: Vec3,
-        weapon: Option<Item>,
-    ) -> bool {
-        let doing = &self.agents.doing[id];
-        let yaw = self.agents.frame(id).yaw();
-        let ahead = Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
-        let front = from.dot(ahead) > 0.0;
-        match doing.defence {
-            Defence::None => false,
-            Defence::Blocking => front,
-            Defence::Parrying => {
-                let kind = weapon.and_then(|item| item.of(&self.rules.items));
-                let cannot =
-                    kind.is_some_and(|kind| kind.has(itp::CRUSH_THROUGH) && way == Way::Over);
-                front && !cannot && doing.direction == way as i32
-            }
-        }
+        let doing = &mut self.agents.doing[id];
+        (doing.attack, doing.direction) = (Attack::Readying, way as i32);
+        (doing.strikes, doing.chosen_at) = (Some((way, grip)), self.time);
+        (doing.held, doing.left) = (0.0, 1.0);
+        (doing.has_hit, doing.through_horse, doing.blade) = (false, false, None);
+        doing.begun = doing.begun.wrapping_add(1);
+        true
     }
 
     /// Where the bones of somebody are in the scene.
@@ -922,160 +1071,5 @@ impl Mission {
         figure.skeleton.pose(actions, &figure.clips, &channels, ride::look(twist, up), &mut pose);
         let place = Affine3A::from_mat3_translation(frame.axes, frame.at);
         figure.skeleton.places(&pose).into_iter().map(|bone| place * bone).collect()
-    }
-
-    /// Lets a blow have its effect, with the damage that is left when everybody has been asked.
-    pub fn strike(&mut self, blow: &Blow, damage: f32) -> Effect {
-        let rules = self.rules.clone();
-        let blows = &rules.blows;
-        let choice = self.agents.origins[blow.to].dna;
-        let start = Start { choice, blend: self.walking.blend, ..Start::default() };
-        if blow.blocked {
-            self.held_off(blow, &start);
-            if blow.met == Defence::Blocking {
-                self.wear_shield(blow.to, damage);
-            }
-            return Effect::default();
-        }
-        // A horse makes somebody stumble even if it does not hurt him.
-        if damage <= 0.0 && blow.horse.is_none() || !self.agents.is_alive(blow.to) {
-            return Effect::default();
-        }
-        let wounded = blow.hurts == Hurts::Blunt;
-        let is_horse = self.agents.kinds[blow.to] == Kind::Horse;
-        let (rides, fast) = (self.agents.riding[blow.to], self.agents.bodies[blow.to].speed.y);
-        if self.hurt(blow.to, damage, wounded && !is_horse) {
-            let life = self.agents.lives[blow.to].status;
-            let which = match (blow.bone, blow.from) {
-                (9, _) => (choice % 2) as usize,
-                (0..=6, _) => 3,
-                _ => 2 + (choice % 3) as usize,
-            };
-            let which = if self.side(blow) == 3 { 5 } else { which };
-            let doing = &mut self.agents.doing[blow.to];
-            (doing.attack, doing.defence, doing.direction) = (Attack::None, Defence::None, -1);
-            doing.channels[1].stop();
-            let fall = match rides.horse {
-                _ if is_horse => blows.horse_falls[usize::from(fast > 4.0)],
-                Some(_) => blows.from_horse[(choice % 2) as usize],
-                None => blows.falls[which],
-            };
-            // Whoever sat on it lies on the ground, and gets up again.
-            if let Some((rider, down)) = rides.rider.filter(|_| is_horse).zip(blows.run_down[0]) {
-                self.agents.doing[rider].channels[1].stop();
-                self.agents.doing[rider].attack = Attack::None;
-                self.agents.doing[rider].channels[0].start(&rules.actions, down, &start);
-            }
-            let doing = &mut self.agents.doing[blow.to];
-            if let Some(fall) = fall {
-                doing.channels[0].start(&rules.actions, fall, &start);
-            }
-            let own = self.agents.sides[blow.by].team == self.agents.sides[blow.to].team;
-            let by = &mut self.agents.lives[blow.by];
-            let dies = life == Status::Dead;
-            let count = match (own, dies) {
-                (false, true) => &mut by.kills,
-                (false, false) => &mut by.wounds,
-                (true, true) => &mut by.own_kills,
-                (true, false) => &mut by.own_wounds,
-            };
-            *count += 1;
-            return Effect { falls: true, dies, down: false };
-        }
-        if blow.horse.is_some() {
-            let falls = damage >= self.horses.knocks_down;
-            let doing = &mut self.agents.doing[blow.to];
-            if let Some(does) = blows.run_down[usize::from(!falls)] {
-                doing.channels[0].start(&rules.actions, does, &start);
-            }
-            if falls {
-                (doing.attack, doing.defence, doing.direction) = (Attack::None, Defence::None, -1);
-                doing.channels[1].stop();
-            }
-            return Effect { down: falls, ..Effect::default() };
-        }
-        if is_horse {
-            self.stop_by_pike(blow, fast);
-            return Effect::default();
-        }
-        if damage >= self.fighting.interrupts {
-            self.stagger(blow);
-        }
-        Effect::default()
-    }
-
-    /// Whoever is hit stumbles, and whatever he was doing with his hands ends.
-    pub(crate) fn stagger(&mut self, blow: &Blow) {
-        let rules = self.rules.clone();
-        let choice = self.agents.origins[blow.to].dna;
-        let start = Start { choice, blend: self.walking.blend, ..Start::default() };
-        if self.agents.is_alive(blow.to) && self.agents.kinds[blow.to] == Kind::Human {
-            let place = match blow.bone {
-                9 => 0,
-                0 => 2,
-                1..=6 => 3,
-                _ => 1,
-            };
-            let side = self.side(blow);
-            let doing = &mut self.agents.doing[blow.to];
-            (doing.attack, doing.defence, doing.direction) = (Attack::None, Defence::None, -1);
-            if let Some(struck) = rules.blows.struck[place][side] {
-                doing.channels[1].start(&rules.actions, struck, &start);
-            }
-        }
-    }
-
-    /// The one who parries does what belongs to it, and the strike of the other one ends.
-    fn held_off(&mut self, blow: &Blow, start: &Start) {
-        let rules = self.rules.clone();
-        let doing = &mut self.agents.doing[blow.by];
-        if let Some((way, grip)) = doing.strikes {
-            let strike = &rules.blows.strikes[usize::from(grip)][way as usize];
-            if let Some(blocked) = strike.blocked.or(strike.parried) {
-                doing.channels[1].start(&rules.actions, blocked, start);
-            }
-            doing.attack = Attack::Parried;
-        }
-        let kind = self.held(blow.to).and_then(|item| item.of(&rules.items));
-        let shield = self.shield(blow.to).is_some();
-        let own = grip(kind, blow.way, shield, false).unwrap_or(Grip::Fist);
-        let parry = match shield {
-            true => &rules.blows.shield,
-            false => &rules.blows.parries[own as usize][blow.way as usize],
-        };
-        let which = (start.choice % 3) as usize;
-        if let Some(parries) = parry.parries[which].or(parry.parries[0]) {
-            self.agents.doing[blow.to].channels[1].start(&rules.actions, parries, start);
-        }
-    }
-
-    /// Takes points from the shield that somebody holds, unless a script has made it hold. It is gone if none are left.
-    pub fn wear_shield(&mut self, id: AgentId, damage: f32) {
-        let has_shield = self.shield(id).is_some();
-        let gear = &mut self.agents.gear[id];
-        let place = gear.held[1].map(usize::from).filter(|_| has_shield && !gear.shield_holds);
-        if let Some(item) = place.and_then(|place| gear.items[place].as_mut()) {
-            item.hit_points = item.hit_points.saturating_sub(damage.round() as i32);
-            let shield = *item;
-            if shield.hit_points <= 0 {
-                gear.items[place.unwrap_or_default()] = None;
-                gear.held[1] = None;
-                self.note(id, Handled::Broken(shield));
-            }
-        }
-    }
-
-    /// From where somebody is hit, by the numbers of [`SIDES`].
-    fn side(&self, blow: &Blow) -> usize {
-        let yaw = self.agents.frame(blow.to).yaw();
-        let (ahead, right) =
-            (Vec3::new(-yaw.sin(), yaw.cos(), 0.0), Vec3::new(yaw.cos(), yaw.sin(), 0.0));
-        let (front, side) = (blow.from.xy().dot(ahead.xy()), blow.from.xy().dot(right.xy()));
-        match front.abs() >= side.abs() {
-            true if front >= 0.0 => 2,
-            true => 3,
-            false if side >= 0.0 => 1,
-            false => 0,
-        }
     }
 }

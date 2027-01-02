@@ -55,6 +55,8 @@ pub struct Moves {
     /// By stance: standing, turning right and left, then walking and running each of the eight ways.
     people: [Set; STANCES.len()],
     horses: Horses,
+    /// Those of people, in order.
+    upright: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -152,8 +154,15 @@ impl Moves {
         };
         let find = |name: &str| actions.find(name);
         let people = STANCES.map(set);
+        let all = people.iter().flat_map(|set| {
+            [set.stands].into_iter().chain(set.turns).chain(set.goes.into_iter().flatten())
+        });
+        let mut upright: Vec<u16> = all.flatten().collect();
+        upright.sort_unstable();
+        upright.dedup();
         Self {
             people,
+            upright,
             horses: Horses {
                 stands: find("horse_stand"),
                 paces: ["horse_pace_1", "horse_pace_2", "horse_pace_3", "horse_pace_4"].map(find),
@@ -162,6 +171,11 @@ impl Moves {
                 rider: ["ride_0", "ride_1", "ride_2", "ride_3", "ride_4"].map(find),
             },
         }
+    }
+
+    /// Whether somebody who does this with his legs stands or walks.
+    pub(crate) fn is_upright(&self, action: u16) -> bool {
+        self.upright.binary_search(&action).is_ok()
     }
 
     /// What the legs of somebody do. For a horse and its rider, `pace` is 0 for standing and up to 4.

@@ -62,7 +62,7 @@ pub fn capsules(text: &str, skeleton: &str) -> Vec<Capsule> {
 }
 
 /// The places on two lines from one end to the other that are nearest to each other, as shares of them.
-fn nearest(a: [Vec3; 2], b: [Vec3; 2]) -> (f32, f32) {
+pub(crate) fn nearest(a: [Vec3; 2], b: [Vec3; 2]) -> (f32, f32) {
     let (along_a, along_b, between) = (a[1] - a[0], b[1] - b[0], a[0] - b[0]);
     let (aa, bb, ab) = (along_a.dot(along_a), along_b.dot(along_b), along_a.dot(along_b));
     let (ac, bc) = (along_a.dot(between), along_b.dot(between));

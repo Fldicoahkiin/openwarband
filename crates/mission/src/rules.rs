@@ -4,7 +4,7 @@
 //! A mission does not run scripts while it goes on. It writes down what is to be decided, together with the
 //! usual answer, and [`Mission::answer`] takes in what has come of it before the next step.
 
-use crate::{Blow, Hurts, Mission, TEAMS, Way, agents::AgentId, mission::DIVISIONS, soaked};
+use crate::{Blow, Hurts, Mission, TEAMS, Way, agents::AgentId, mission::DIVISIONS};
 use openwarband_table::{Words, say};
 
 /// The rules, in the order of [`RULES`].
@@ -240,13 +240,12 @@ impl Mission {
     }
 
     /// Lets a blow do something else, before armor, and hurt in another way if there is one.
-    pub fn weigh(&self, blow: &mut Blow, points: f64, hurts: Option<f64>) {
+    pub fn weigh(&mut self, blow: &mut Blow, points: f64, hurts: Option<f64>) {
         if points.is_finite() {
             blow.raw = points.clamp(0.0, 1e6) as f32;
         }
         blow.hurts = hurts.map_or(blow.hurts, |hurts| Hurts::of(hurts as i64));
-        let armor = self.armor(blow.to, blow.bone);
-        blow.beyond = soaked(&self.fighting, blow.raw, blow.hurts, armor);
+        blow.beyond = self.hurts(blow.to, blow.bone, (blow.raw, blow.hurts), blow.weapon);
         blow.hold(blow.blocked);
     }
 

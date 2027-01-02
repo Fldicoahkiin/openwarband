@@ -15,3 +15,6 @@ openwarband-table = { path = "../table" }
 rayon = "1"
 rustc-hash = "2"
 smallvec = "1"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }

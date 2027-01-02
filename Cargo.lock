@@ -2939,6 +2939,7 @@ dependencies = [
  "openwarband-table",
  "rayon",
  "rustc-hash 2.1.5",
+ "serde_json",
  "smallvec",
 ]
 

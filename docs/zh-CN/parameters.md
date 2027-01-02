@@ -110,15 +110,24 @@
 
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
-| `fight.fist` | 5 | 0, 1000 | 还没有照原版核对 | 拳头的伤害是多少点。 |
-| `fight.from` | 0.2 | 0, 1 | 还没有照原版核对 | 一次挥击过了多少以后才能打中。 |
-| `fight.interrupts` | 3 | 0, 1000 | 原版 `module.ini` 里的 `damage_interrupt_attack_threshold` | 受到多少伤害起，正在出的手会停。 |
-| `fight.kick` | 5 | 0, 1000 | 还没有照原版核对 | 踢一脚打多少，不算护甲。 |
+| `fight.crush_through` | 2.4 | 0, 1000 | 原版 `module.ini` 里的 `crush_through_treshold` | 带 `itp_crush_through` 的武器，要比对方的格挡重多少倍才能打穿。 |
+| `fight.extra_reduces` | 1 | 0, 1000 | 原版 `module.ini` 里的 `extra_penetration_factor_reduction` | 同样的武器，第二项再乘多少。 |
+| `fight.extra_soak` | 1 | 0, 1000 | 原版 `module.ini` 里的 `extra_penetration_factor_soak` | 武器带 `itp_extra_penetration` 时，第一项再乘多少。 |
+| `fight.fist` | 2 | 0, 1000 | 原版程序里写死的 | 拳头的伤害是多少点。 |
+| `fight.fist_by_strength` | 0.3 | 0, 1000 | 原版程序里写死的 | 力量每一点给拳头再加多少点。 |
+| `fight.friend_from` | 0.45 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMinActionProgressForAllyCollision` | 一次出手过了多少以后会被自己人挡住。自己人不受伤。 |
+| `fight.friend_until` | 0.6 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMaxActionProgressForAllyCollision` | 过了多少以后不再被自己人挡住。 |
+| `fight.from` | 0.2 | 0, 1 | 原版程序里写死的 | 侧面和从上的挥击过了多少以后才能打中。直刺从一开始就能。 |
+| `fight.interrupts` | 3 | 0, 1000 | 原版 `module.ini` 里的 `damage_interrupt_attack_threshold` | 受到多少伤害起，正在出的手会停。打出的伤害不到这么多时，武器会弹开。 |
+| `fight.interrupts_online` | 1 | 0, 1000 | 原版 `module.ini` 里的 `damage_interrupt_attack_threshold_mp` | 联机时是多少。 |
+| `fight.kick` | 0.35 | 0, 1000 | 原版程序里写死的 | 踢一脚打多少，不算护甲：力量加 10 以后，每一点是多少。 |
 | `fight.kick_again` | 1.8 | 0, 60 | 原版 `rgl_config.ini` 里的 `fKickCooldown` | 从踢出一脚开始，隔多少秒才能再踢或再跳。 |
-| `fight.kick_range` | 0.16 | 0, 10 | 原版 `rgl_config.ini` 里的 `fKickRange` | 踢出去的脚往外多少米也算碰到。 |
-| `fight.parries` | 0.75 | 0, 60 | 原版 `actions.txt` 里的 `defend` | 不用盾时，一次格挡能保持多少秒。 |
+| `fight.kick_range` | 0.16 | 0, 10 | 原版 `rgl_config.ini` 里的 `fKickRange` | 离踢的人身前 0.6 米处多近会被踢中：距离的平方。 |
+| `fight.not_in_the_air` | 0 | 0, 1 | 原版 `module.ini` 里的 `disable_attack_while_jumping` | 写 1 时，脚离地不能举起武器。 |
 | `fight.power_strike` | 0.08 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_strike` | 强击每一级让近战伤害多几成。 |
-| `fight.proficiency` | 0.0015 | 0, 100 | 还没有照原版核对 | 熟练度每一点再加几成。 |
+| `fight.proficiency` | 0.0015 | 0, 100 | 原版程序里写死的 | 熟练度每一点再加几成。 |
+| `fight.prop_by_bonus` | 1.1 | 0, 1000 | 原版 `rgl_config.ini` 里的 `fBonusDamageToPropsFactor` | 带 `itp_bonus_against_shield` 的武器打场景物件，伤害乘多少。 |
+| `fight.prop_by_missile` | 0.1 | 0, 1000 | 原版 `rgl_config.ini` 里的 `fRangedDamageToPropsFactor` | 射出和投出的东西打在场景物件上，伤害乘多少。 |
 | `fight.prop_from` | 0.4 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMinActionProgressForPropCollisionSwingLeft` | 一次挥击过了多少以后才能打中物件。 |
 | `fight.prop_until` | 0.8 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMaxActionProgressForPropCollisionSwingLeft` | 过了多少以后不再打中物件。 |
 | `fight.prop_until_over` | 0.75 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMaxActionProgressForPropCollisionOverswing` | 从上往下劈时，过了多少以后不再打中物件。 |
@@ -128,11 +137,11 @@
 | `fight.soak_blunt` | 0.5 | 0, 1000 | 原版 `module.ini` 里的 `armor_soak_factor_against_blunt` | 钝伤扣掉护甲的多少。 |
 | `fight.soak_cut` | 0.8 | 0, 1000 | 原版 `module.ini` 里的 `armor_soak_factor_against_cut` | 护甲的多少直接从砍伤里扣掉。 |
 | `fight.soak_pierce` | 0.65 | 0, 1000 | 原版 `module.ini` 里的 `armor_soak_factor_against_pierce` | 刺伤扣掉护甲的多少。 |
-| `fight.speed_power` | 2 | 0, 1000 | 原版 `module.ini` 里的 `melee_damage_speed_power` | 近战伤害按两边相遇速度的几次方变。 |
-| `fight.strength` | 0.2 | 0, 100 | 还没有照原版核对 | 每点力量加多少点伤害。 |
-| `fight.thick` | 0.03 | 0, 1 | 还没有照原版核对 | 武器中线往外多少米也算碰到。 |
-| `fight.unskilled` | 0.85 | 0, 100 | 还没有照原版核对 | 熟练度是 0 时，伤害还剩几成。 |
-| `fight.until` | 0.8 | 0, 1 | 还没有照原版核对 | 过了多少以后不再打中。 |
+| `fight.speed_power` | 2 | 1, 2 | 原版 `module.ini` 里的 `melee_damage_speed_power` | 近战伤害按两边相遇速度的几次方变。 |
+| `fight.strength` | 0.2 | 0, 100 | 原版程序里写死的 | 每点力量加多少点伤害。 |
+| `fight.thick` | 0.1 | 0, 1 | 原版程序里写死的 | 武器中线往外多少米也算碰到。 |
+| `fight.unskilled` | 0.85 | 0, 100 | 原版程序里写死的 | 熟练度是 0 时，伤害还剩几成。 |
+| `fight.until` | 0.9 | 0, 1 | 原版程序里写死的 | 任何一次出手过了多少以后不再打中。 |
 
 <a id="horse"></a>
 ## `horse`
@@ -140,9 +149,8 @@
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
 | `horse.charge` | 1 | 0, 1000 | 原版 `module.ini` 里的 `horse_charge_damage_multiplier` | 马撞人的伤害乘多少。 |
-| `horse.couched` | 0.65 | 0, 1000 | 原版 `module.ini` 里的 `couched_lance_damage_multiplier` | 夹枪冲刺的伤害：枪刺的伤害，乘每秒多少米，再乘这个数。 |
+| `horse.couched` | 0.65 | 0, 1000 | 原版 `module.ini` 里的 `couched_lance_damage_multiplier` | 夹枪冲刺的伤害乘多少。 |
 | `horse.gains` | 4 | 0.1, 1000 | 还没有照原版核对 | 马每秒快多少米每秒。 |
-| `horse.knocks_down` | 5 | 0, 1000 | 还没有照原版核对 | 被马撞到，伤害多少点起会倒下。不到的只是绊一下。 |
 | `horse.loses` | 7 | 0.1, 1000 | 还没有照原版核对 | 马每秒慢多少米每秒。 |
 | `horse.radius` | 0.6 | 0, 10 | 还没有照原版核对 | 马身中间往外多少米是它占的地方。 |
 | `horse.runs_down` | 3.5 | 0, 1000 | 原版 `rgl_config.ini` 里的 `fHorseBumpMinSpeed` | 马跑到每秒多少米起会撞人，不再把人挤开。 |
@@ -368,7 +376,7 @@
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_factor` | 盾的抗性每一点再加多少。 |
 | `shot.power_draw` | 0.14 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_draw` | 强弓每一级让弓的伤害多几成。 |
 | `shot.power_throw` | 0.1 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_throw` | 强掷每一级让投掷的伤害多几成。 |
-| `shot.speed_power` | 1.9 | 0, 10 | 原版 `module.ini` 里的 `missile_damage_speed_power` | 箭矢的伤害按剩下的速度的几次方变。 |
+| `shot.speed_power` | 1.9 | 1, 2 | 原版 `module.ini` 里的 `missile_damage_speed_power` | 箭矢的伤害按剩下的速度的几次方变。 |
 | `shot.spread` | 0.03 | 0, 1 | 还没有照原版核对 | 熟练度是 0 的人，射出去最多偏多少弧度。 |
 | `shot.spread_by_proficiency` | 0.01 | 0, 1 | 还没有照原版核对 | 熟练度每一点把它除小多少：0.01 是到 100 点时减半。 |
 

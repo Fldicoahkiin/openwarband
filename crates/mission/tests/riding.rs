@@ -12,7 +12,7 @@ use std::{f32::consts::FRAC_PI_2, sync::Arc};
 const KEEPS: u32 = 0x0420_000a;
 const ONCE: u32 = 0x0220_000a;
 /// The name, `acf_`, `amf_` and the seconds of each movement.
-const LIST: [(&str, u32, u32, f32); 29] = [
+const LIST: [(&str, u32, u32, f32); 33] = [
     ("stand_unarmed", 0, 0, 1.0),
     ("stand_single", 0, 0, 1.0),
     ("run_forward", 0, 0, 1.0),
@@ -34,6 +34,10 @@ const LIST: [(&str, u32, u32, f32); 29] = [
     ("ready_slash_horseback_left", 0, KEEPS | 0x8000, 0.35),
     ("release_slash_horseback_left", 0, ONCE | 0x8000, 0.7),
     ("strike_fall_back_rise", 0, 0x0a00_0050, 1.7),
+    ("ready_slashright_onehanded", 0, KEEPS, 0.35),
+    ("release_slashright_onehanded", 0, ONCE, 0.7),
+    ("rider_fall_right", 0, 0x0380_0051, 2.5),
+    ("lancer_charge_parried", 0, 0x0220_000f, 1.0),
     ("jump_end", 0, 0x0a00_0040, 0.3),
     ("fall_rider_right", 0, 0x0400_005f, 2.2),
     ("fall_chest_front", 0, 0x0400_005f, 1.0),
@@ -210,26 +214,29 @@ fn a_horse_runs_people_down_who_fall_or_stumble() {
         while all.is_empty() {
             all = field.step(STEP);
         }
-        let (blow, effect) = all[0];
+        let (blow, _) = all[0];
         assert_eq!((blow.by, blow.to, blow.horse), (man, enemy, Some(1)));
         field.step(STEP);
-        let place = field.0.agents.bodies[enemy].at;
+        // He goes up, and comes down again.
+        let lifts = field.0.agents.bodies[enemy].lifts.is_some();
+        let falls = field.does(enemy, 0) == "strike_fall_back_rise";
         field.step(1.0);
-        // He is not pushed away.
-        assert!(field.0.agents.bodies[enemy].at.distance(place) < 0.1);
-        (blow.damage, effect, field.0.agents.lives[enemy].health)
+        assert!(field.0.agents.bodies[enemy].lifts.is_none());
+        (blow.damage, falls, lifts, field.0.agents.lives[enemy].health)
     };
-    let (damage, effect, health) = hit(20.0);
-    assert!((damage - 20.0).abs() < 1e-3 && effect.down && health == 80.0);
-    let (_, effect, health) = hit(2.0);
-    assert!(!effect.down && health == 98.0);
-    // The usual rule: all of its charge at full speed, and a quarter of it at half.
+    // More than 10 points throw him over, and with less he only stumbles.
+    let (damage, falls, lifts, health) = hit(20.0);
+    assert!((18.0..=20.0).contains(&damage) && falls && lifts && health == 100.0 - damage);
+    let (damage, falls, lifts, health) = hit(9.0);
+    assert!(!falls && lifts && health == 100.0 - damage);
+    // The usual rule: 12 of charge and five more, by how fast it is and how fast both come together.
     let mut field = Field::new();
     let (_, horse) = field.rider(0, Vec3::ZERO);
+    let enemy = field.man(1, Vec3::Y * 2.0);
     let law = field.0.rules.laws.charge.run.clone();
-    for (speed, wanted) in [(12.5, 12.0), (6.25, 3.0), (0.0, 0.0)] {
+    for (speed, wanted) in [(10.0, 12.02), (5.0, 3.034), (0.0, 0.0)] {
         field.0.agents.bodies[horse].speed.y = speed;
-        assert!((law(&field.0, horse, 0) - wanted).abs() < 1e-3);
+        assert!((law(&field.0, horse, enemy) - wanted).abs() < 1e-2);
     }
 }
 
@@ -267,19 +274,48 @@ fn when_a_horse_dies_its_rider_falls_and_gets_up_on_foot() {
         beyond: 0.0,
         met: Defence::None,
         pierces: false,
+        how: Default::default(),
     };
     let effect = field.0.strike(&blow, 25.0);
     assert!(effect.falls && effect.dies);
     assert_eq!(field.0.agents.lives[horse].status, Status::Dead);
     assert_eq!(
         (field.does(horse, 0), field.does(man, 0)),
-        ("horse_fall_right", "strike_fall_back_rise")
+        ("horse_fall_right", "rider_fall_right")
     );
     assert!(field.0.agents.is_alive(man) && field.0.agents.riding[man].horse.is_none());
     field.0.agents.controls[man].go = Vec2::Y;
     field.0.agents.put(enemy, Frame::upright(Vec3::X * 50.0, 0.0));
     field.step(4.0);
     assert!(field.0.agents.bodies[man].at.y > 4.0, "{}", field.0.agents.bodies[man].at);
+}
+
+#[test]
+fn a_strike_that_is_hard_enough_goes_through_a_horse_and_hits_who_is_behind_it() {
+    let met = |factor: f32| {
+        let mut field = Field::new();
+        let man = field.man(0, Vec3::ZERO);
+        field.0.agents.factors[man].damage = factor;
+        // Nobody rides this horse, and its armor is 12.
+        let horse = field.add(Kind::Horse, -1, Vec3::Y * 20.0, Some((8, HORSE)));
+        let enemy = field.man(1, Vec3::Y * 20.0);
+        field.0.agents.controls[man].attack = Some(Way::Right);
+        field.step(0.4);
+        field.0.agents.controls[man].attack = None;
+        // They get in its way when it has all of its force.
+        field.step(0.38);
+        field.0.agents.put(horse, Frame::upright(Vec3::Y * 0.6, 0.0));
+        field.0.agents.put(enemy, Frame::upright(Vec3::Y, 0.0));
+        [man, horse, enemy].into_iter().for_each(|id| field.0.agents.bodies[id].fixed = true);
+        let blows = field.step(0.3);
+        (horse, enemy, blows.iter().map(|(blow, _)| (blow.to, blow.raw)).collect::<Vec<_>>())
+    };
+    let (horse, enemy, blows) = met(2.0);
+    let [(first, hard), (second, rest)] = blows[..] else { panic!("{blows:?}") };
+    assert_eq!((first, second), (horse, enemy));
+    assert!(hard > 50.0 && (0.4..0.6).contains(&(rest / hard)), "{hard}, then {rest}");
+    let (horse, _, blows) = met(0.5);
+    assert!(matches!(blows[..], [(to, hard)] if to == horse && hard < 22.0), "{blows:?}");
 }
 
 #[test]
@@ -381,17 +417,19 @@ fn a_lance_under_the_arm_hits_by_how_fast_both_come_together() {
         field.0.agents.bodies[horse].speed.y = fast;
         field.0.agents.controls[man].go = Vec2::Y * (fast / 12.5);
         field.man(1, Vec3::Y * 9.0);
+        let before = field.does(man, 0).to_owned();
         let blows = field.step(0.7);
-        (field.does(man, 0).to_owned(), blows.into_iter().map(|(blow, _)| blow).collect::<Vec<_>>())
+        let does = [before, field.does(man, 1).to_owned()];
+        (does, blows.into_iter().map(|(blow, _)| blow).collect::<Vec<_>>())
     };
     let (does, met) = blows(12.5, LANCE);
     let [blow] = met[..] else { panic!("{met:?}") };
-    assert_eq!(
-        (does.as_str(), blow.hurts, blow.horse),
-        ("lancer_ride_4_no_shield", Hurts::Pierce, None)
-    );
-    // 26 points at 12.5 metres a second, times 0.65.
-    assert!((blow.raw - 211.25).abs() < 1.0, "{}", blow.raw);
+    assert_eq!((blow.hurts, blow.horse, blow.how.charges), (Hurts::Pierce, None, true));
+    // 26 points and five more at 12.5 metres a second to the power of 1.8, 0.24 of that for a lance that points straight
+    // ahead, 0.65, and less because he holds a long weapon with one hand.
+    assert!((blow.raw - 329.4).abs() < 3.0, "{}", blow.raw);
+    // He takes it from under his arm then.
+    assert_eq!(does[1], "lancer_charge_parried");
     // Neither at a trot nor with a sword.
     assert!(blows(6.0, LANCE).1.iter().all(|blow| blow.horse.is_some()));
     assert!(blows(12.5, SWORD).1.iter().all(|blow| blow.weapon.is_none()));
@@ -442,6 +480,7 @@ fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
             beyond: 0.0,
             met: Defence::None,
             pierces: false,
+            how: Default::default(),
         };
         field.0.strike(&blow, 10.0);
         field.step(0.5);

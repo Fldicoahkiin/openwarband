@@ -1,5 +1,6 @@
 //! What people carry: the kinds of `item_kinds1.txt`, and single pieces of them.
 
+use crate::damage::Cover;
 use openwarband_module::{Row, Table, Value};
 
 /// `itp_type_` in `header_items.py`.
@@ -83,6 +84,9 @@ pub mod itp {
     pub const EXTRA_PENETRATION: u64 = 0x1000_0000_0000;
     pub const CANT_RELOAD_WHILE_MOVING: u64 = 0x4000_0000_0000;
     pub const IS_PIKE: u64 = 0x2_0000_0000_0000;
+    pub const HAS_UPPER_STAB: u64 = 0x20_0000_0000_0000;
+    /// Only WSE2 has it, by `header_items_addon.py`.
+    pub const CRUSH_THROUGH_ANY_DIRECTION: u64 = 0x2000_0000_0000_0000;
 }
 
 /// How a blow hurts. The numbers are those of the module system.
@@ -185,18 +189,48 @@ impl ItemKind {
     pub fn has(&self, property: u64) -> bool {
         self.properties & property == property
     }
+
+    /// Whether it strikes with its point from above: `itcf_overswing_spear`.
+    pub fn stabs_down(&self) -> bool {
+        self.capabilities & 1 << 53 != 0
+    }
 }
 
-/// `imod_` in `header_items.py`, as far as it changes how much a piece holds or how many shots it has.
-mod imod {
-    pub const CRACKED: i32 = 1;
-    pub const BATTERED: i32 = 5;
-    pub const HEAVY: i32 = 18;
-    pub const THICK: i32 = 25;
-    pub const REINFORCED: i32 = 27;
-    pub const LORDLY: i32 = 29;
-    pub const STUBBORN: i32 = 32;
-    pub const LARGE_BAG: i32 = 42;
+/// `imod_large_bag` in `header_item_modifiers.py`.
+const LARGE_BAG: i32 = 42;
+
+/// What a modifier adds to the numbers of an item, by `imod_`: damage, speed, armor, and what a shield or a horse takes. The
+/// program has these, and no module can change them.
+pub const CHANGES: [(i32, [i32; 4]); 20] = [
+    (1, [-5, 0, -4, -56]),
+    (2, [-3, 0, -3, 0]),
+    (3, [-3, -3, 0, 0]),
+    (4, [-1, 0, 0, 0]),
+    (5, [0, 0, -2, -26]),
+    (7, [-2, 0, -1, 0]),
+    (10, [1, 0, 0, 0]),
+    (13, [3, 3, 0, 0]),
+    (14, [4, 0, 0, 0]),
+    (17, [5, 1, 0, 0]),
+    (18, [2, -2, 3, 10]),
+    (19, [3, -3, 0, 0]),
+    (21, [0, 0, -3, 0]),
+    (22, [0, 0, -2, 0]),
+    (24, [0, 0, 1, 0]),
+    (25, [0, 0, 2, 47]),
+    (26, [0, 0, 3, 0]),
+    (27, [0, 0, 4, 83]),
+    (29, [0, 0, 6, 155]),
+    (32, [0, 0, 0, 5]),
+];
+
+/// The same for a horse: its speed, how well it turns, and how hard it charges.
+pub const HORSE_CHANGES: [(i32, [i32; 3]); 5] =
+    [(30, [-10, -5, 0]), (31, [-4, -2, 0]), (35, [2, 1, 1]), (36, [4, 2, 2]), (18, [0, 0, 4])];
+
+/// A number with what a modifier adds to it. What is not there does not get better, and nothing falls below 0.
+fn changed(value: i32, by: i32) -> i32 {
+    if value == 0 { 0 } else { value.saturating_add(by).max(0) }
 }
 
 /// One piece of a kind.
@@ -226,11 +260,51 @@ impl Item {
         kinds.get(self.kind as usize)
     }
 
+    fn changes(&self) -> [i32; 4] {
+        // Nearly all have none.
+        let find = || CHANGES.iter().find(|(modifier, _)| *modifier == self.modifier);
+        let own = if self.modifier == 0 { None } else { find() };
+        own.map_or([0; 4], |(_, change)| *change)
+    }
+
+    /// What it does with its point, or with its edge.
+    pub fn damage(&self, kinds: &[ItemKind], stabs: bool) -> Damage {
+        let Some(kind) = self.of(kinds) else { return Damage::default() };
+        let own = if stabs { kind.thrust } else { kind.swing };
+        let [harder, ..] = self.changes();
+        Damage { points: changed(own.points, harder), ..own }
+    }
+
+    /// How fast a weapon is, or a shield.
+    pub fn speed(&self, kinds: &[ItemKind]) -> i32 {
+        let [_, faster, ..] = self.changes();
+        self.of(kinds).map_or(0, |kind| changed(kind.speed, faster))
+    }
+
+    /// The armor that it is for a part of the body.
+    pub fn armor(&self, kinds: &[ItemKind], cover: Cover) -> i32 {
+        let Some(kind) = self.of(kinds) else { return 0 };
+        let own = match cover {
+            Cover::Head => kind.head_armor,
+            Cover::Body => kind.body_armor,
+            Cover::Legs => kind.leg_armor,
+        };
+        let [_, _, thicker, _] = self.changes();
+        changed(own.max(0), if kind.what == ItemType::Horse { 0 } else { thicker })
+    }
+
+    /// How hard a horse is that runs into somebody.
+    pub fn charge(&self, kinds: &[ItemKind]) -> i32 {
+        let change = HORSE_CHANGES.iter().find(|(modifier, _)| *modifier == self.modifier);
+        let harder = change.map_or(0, |(_, [.., harder])| *harder);
+        self.of(kinds).map_or(0, |kind| changed(kind.thrust.points, harder))
+    }
+
     pub fn most_ammo(&self, kinds: &[ItemKind]) -> i32 {
         // A module may say anything.
         let most = self.of(kinds).map_or(0, |kind| kind.ammo.max(0));
         match self.modifier {
-            imod::LARGE_BAG if most > 0 => {
+            LARGE_BAG if most > 0 => {
                 most.saturating_add(((most as f32 * 0.13).round() as i32).max(1))
             }
             _ => most,
@@ -244,16 +318,7 @@ impl Item {
             (_, 0) => return 0,
             (_, points) => points,
         };
-        let more = match self.modifier {
-            imod::CRACKED => -56,
-            imod::BATTERED => -26,
-            imod::THICK => 47,
-            imod::REINFORCED => 83,
-            imod::LORDLY => 155,
-            imod::HEAVY => 10,
-            imod::STUBBORN => 5,
-            _ => 0,
-        };
+        let [.., more] = self.changes();
         points.saturating_add(more).max(1)
     }
 
