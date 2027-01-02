@@ -75,7 +75,7 @@ fn poses_are_those_of_the_original() {
     for (stance, runs) in (0..6).flat_map(|stance| [(stance, false), (stance, true)]) {
         for way in 0..8 {
             let (right, ahead) = (way as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
-            let going = Going { right, ahead, runs, turns: 0.0 };
+            let going = Going { right, ahead, runs, goes: true, turns: 0.0 };
             assert!(moves.legs(stance, &going).is_some(), "{stance} {going:?}");
         }
     }

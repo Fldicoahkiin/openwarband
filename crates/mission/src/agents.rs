@@ -180,6 +180,8 @@ pub struct Doing {
     /// Seconds that he has been on his way, and radians a second that he turns to the left.
     pub goes_for: f32,
     pub turns: f32,
+    /// Whether his legs go, instead of standing.
+    pub goes: bool,
     /// The strike that he readies or releases, and how he holds the weapon for it.
     pub strikes: Option<(Way, u8)>,
     /// Whether that has touched somebody.

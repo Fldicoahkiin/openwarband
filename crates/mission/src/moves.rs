@@ -81,13 +81,42 @@ pub struct Going {
     pub right: f32,
     pub ahead: f32,
     pub runs: bool,
+    /// Whether his legs go already.
+    pub goes: bool,
     /// Radians a second to the left.
     pub turns: f32,
 }
 
-/// Metres a second below which somebody stands, and radians a second from which on he turns on the spot.
-const STANDS: f32 = 0.1;
+/// Metres a second from which on the legs of somebody go, and below which they stand again.
+const GOES: f32 = 0.3;
+const STANDS: f32 = 0.27;
+
+/// Radians a second from which on he turns on the spot.
 const TURNS: f32 = 0.5;
+
+impl Going {
+    /// Whether his legs go.
+    pub fn is_on_way(&self) -> bool {
+        self.right.hypot(self.ahead) >= if self.goes { STANDS } else { GOES }
+    }
+
+    /// Which of [`WAYS`] he goes. It is a straight one if he goes less than half as fast to the other side.
+    fn way(&self) -> usize {
+        let (aside, along) = (self.right.abs(), self.ahead.abs());
+        let right = if aside * 2.0 < along { 0.0 } else { self.right.signum() };
+        let ahead = if along * 2.0 < aside { 0.0 } else { self.ahead.signum() };
+        match (right as i32, ahead as i32) {
+            (0, 1) => 0,
+            (1, 1) => 1,
+            (1, 0) => 2,
+            (1, _) => 3,
+            (0, _) => 4,
+            (_, -1) => 5,
+            (_, 0) => 6,
+            _ => 7,
+        }
+    }
+}
 
 impl Moves {
     pub fn new(actions: &Actions) -> Self {
@@ -122,8 +151,9 @@ impl Moves {
             }
         };
         let find = |name: &str| actions.find(name);
+        let people = STANCES.map(set);
         Self {
-            people: STANCES.map(set),
+            people,
             horses: Horses {
                 stands: find("horse_stand"),
                 paces: ["horse_pace_1", "horse_pace_2", "horse_pace_3", "horse_pace_4"].map(find),
@@ -137,18 +167,14 @@ impl Moves {
     /// What the legs of somebody do. For a horse and its rider, `pace` is 0 for standing and up to 4.
     pub fn legs(&self, stance: usize, going: &Going) -> Option<u16> {
         let set = &self.people[stance.min(STANCES.len() - 1)];
-        let fast = going.right.hypot(going.ahead);
-        if fast < STANDS {
+        if !going.is_on_way() {
             return match going.turns {
                 turns if turns < -TURNS => set.turns[0],
                 turns if turns > TURNS => set.turns[1],
                 _ => set.stands,
             };
         }
-        // An eighth of a round for each way, the first one straight ahead.
-        let angle = going.right.atan2(going.ahead) / std::f32::consts::FRAC_PI_4;
-        let way = (angle.round() as i32).rem_euclid(8) as usize;
-        set.goes[usize::from(going.runs)][way]
+        set.goes[usize::from(going.runs)][going.way()]
     }
 
     pub fn horse(&self, pace: i32) -> Option<u16> {
@@ -184,4 +210,29 @@ pub(crate) fn stance(kinds: &[ItemKind], gear: &Gear, doing: &Doing) -> usize {
         _ => Stance::Unarmed,
     };
     stance as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn he_goes_straight_on_until_he_goes_half_as_fast_aside() {
+        let way = |right: f32, ahead: f32| WAYS[Going { right, ahead, ..Going::default() }.way()];
+        assert_eq!(
+            [way(0.0, 3.0), way(1.4, 3.0), way(1.6, 3.0)],
+            ["forward", "forward", "forward_right"]
+        );
+        assert_eq!([way(-3.0, 1.0), way(-3.0, 2.0)], ["left", "forward_left"]);
+        assert_eq!([way(2.0, 0.0), way(2.0, -2.0)], ["right", "backward_right"]);
+        assert_eq!([way(0.5, -2.0), way(-2.0, -2.0)], ["backward", "backward_left"]);
+    }
+
+    #[test]
+    fn he_sets_off_a_little_faster_than_he_stops() {
+        let goes =
+            |fast: f32, goes: bool| Going { ahead: fast, goes, ..Going::default() }.is_on_way();
+        assert_eq!([goes(0.28, false), goes(0.31, false)], [false, true]);
+        assert_eq!([goes(0.28, true), goes(0.26, true)], [true, false]);
+    }
 }

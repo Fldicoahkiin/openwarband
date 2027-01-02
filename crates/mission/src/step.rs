@@ -665,10 +665,16 @@ impl Mission {
             }
             doing.paces.stand = (doing.paces.stand + seconds / 3.0).fract();
             if alive {
-                let going =
-                    Going { right: body.speed.x, ahead: body.speed.y, runs, turns: doing.turns };
+                let going = Going {
+                    right: body.speed.x,
+                    ahead: body.speed.y,
+                    runs,
+                    goes: doing.goes,
+                    turns: doing.turns,
+                };
+                doing.goes = going.is_on_way();
                 let own = match (kind, riding.horse) {
-                    (Kind::Human, None) if fast < 0.1 => {
+                    (Kind::Human, None) if !doing.goes => {
                         doing.stands.or_else(|| moves.legs(stance, &going))
                     }
                     (Kind::Human, None) => {
