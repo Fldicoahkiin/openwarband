@@ -18,6 +18,7 @@ use openwarband_play::{Due, Key, Ticks};
 use openwarband_version::VERSION;
 use openwarband_words::{Words, say};
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -28,7 +29,7 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::PhysicalPosition,
     event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
     raw_window_handle::{
@@ -172,16 +173,14 @@ impl App {
     }
 
     fn start(&mut self, events: &ActiveEventLoop) -> Result<()> {
-        let Some(setup) = self.setup.take() else { return Ok(()) };
-        let [width, height] = setup.size;
-        let attributes = Window::default_attributes()
-            .with_title(format!("OpenWarband {VERSION}"))
-            .with_inner_size(PhysicalSize::new(width, height));
-        let window = Arc::new(events.create_window(attributes)?);
+        let Some(mut setup) = self.setup.take() else { return Ok(()) };
+        let window = self.hanger.open(events, format!("OpenWarband {VERSION}"), setup.size)?;
+        let window = Arc::new(window);
         let way = Way::of_file(setup.settings.as_deref()).at_first();
         if way != Way::Window {
             self.hanger.hang(&window, way);
         }
+        setup.size = <[u32; 2]>::from(window.inner_size()).map(|pixels| pixels.max(1));
         let (sizes, wanted) = (display::sizes(&window), self.wanted.clone());
         let screen = Screen { way, sizes, wanted, changes: None };
         let (rate, seconds) = (self.rate, self.seconds);
@@ -210,6 +209,9 @@ impl App {
 
     fn end(&mut self, events: &ActiveEventLoop) {
         self.send(What::Quit);
+        if let Some(Err(error)) = self.window.as_ref().map(|window| self.hanger.keep(window)) {
+            eprintln!("where the window was is not kept: {error}");
+        }
         if let Some(player) = self.player.take() {
             self.result =
                 player.join().unwrap_or_else(|_| Err(anyhow!("the game ended by a panic")));
@@ -743,12 +745,14 @@ fn hurry() {
 }
 
 /// Opens the window and plays until it is closed or `seconds` are over. `listener` hears of all
-/// input, for tests.
+/// input, for tests. `place` is the file that keeps where the window was the last time. Without it, the window has the
+/// size of `setup`.
 pub fn run(
     setup: Setup,
     rate: Option<f64>,
     seconds: Option<f64>,
     listener: Option<Sender<Signal>>,
+    place: Option<PathBuf>,
 ) -> Result<()> {
     let (signals, receiver) = channel();
     let mut builder = EventLoop::builder();
@@ -774,7 +778,7 @@ pub fn run(
         ctrl: false,
         alt: false,
         wanted: Arc::default(),
-        hanger: Hanger::default(),
+        hanger: Hanger::new(place),
         pointer: PhysicalPosition::default(),
         player: None,
         over: events.create_proxy(),

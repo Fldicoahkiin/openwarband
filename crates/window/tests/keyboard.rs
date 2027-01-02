@@ -179,7 +179,7 @@ fn run(rate: f64) {
         }
         sent
     });
-    window::run(setup, Some(rate), None, Some(listener)).unwrap();
+    window::run(setup, Some(rate), None, Some(listener), None).unwrap();
     let sent = hand.join().unwrap();
 
     let heard: Vec<_> = heard
@@ -386,7 +386,7 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
     let (listener, heard) = channel();
     let hand = std::thread::spawn(move || change_by_hand(&key_file, &saved));
     // The window closes by itself if the hand gives up.
-    window::run(setup, Some(60.0), Some(90.0), Some(listener)).unwrap();
+    window::run(setup, Some(60.0), Some(90.0), Some(listener), None).unwrap();
     let saved = hand.join().unwrap();
     assert!(heard.iter().any(|(_, what)| what == What::TakeBack));
     // The barrel is where it was put first, and the cart of the agent comes after it.

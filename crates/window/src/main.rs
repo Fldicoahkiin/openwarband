@@ -94,9 +94,10 @@ struct Arguments {
     /// The language of plugins and of all messages. That of the system if left out.
     #[arg(long)]
     language: Option<Speech>,
-    /// The size of the picture in pixels, as WIDTHxHEIGHT.
-    #[arg(long, default_value = "1280x720", value_parser = size)]
-    size: [u32; 2],
+    /// The size of the picture in pixels, as WIDTHxHEIGHT. Without it, a window is where it was the last time, and as
+    /// large. A picture without a window is 1280x720 then.
+    #[arg(long, value_parser = size)]
+    size: Option<[u32; 2]>,
     /// What is written over the game about how fast it runs. Ctrl+F10 turns to the next one. What the player has
     /// chosen last if left out.
     #[arg(long, env = "OPENWARBAND_PERFORMANCE")]
@@ -282,7 +283,10 @@ const CHINESE: &[(&str, &str)] = &[
     ),
     ("preset", "用这个画面包的哪套预设，不写就用第一套"),
     ("language", "插件和全部消息用的语言，不写就跟随系统"),
-    ("size", "画面的宽和高，单位是像素，写成 宽x高"),
+    (
+        "size",
+        "画面的宽和高，单位是像素，写成 宽x高。不写时，窗口照上次的位置和大小打开；没有窗口的画面是 1280x720",
+    ),
     ("rate", "每秒多少张画面。不写时和屏幕一致，没有窗口时是 60"),
     (
         "performance",
@@ -527,7 +531,7 @@ fn main() -> Result<()> {
         device,
         remaster: arguments.remaster,
         visuals: arguments.visuals.map(|folder| Wanted { folder, preset: arguments.preset }),
-        size: arguments.size,
+        size: arguments.size.unwrap_or([1280, 720]),
         listening: match (arguments.tape, arguments.mute || arguments.picture.is_some()) {
             (Some(path), _) => Listening::File(path),
             (None, true) => Listening::Nobody,
@@ -543,7 +547,9 @@ fn main() -> Result<()> {
         return run.join().unwrap_or_else(|_| bail!("ended by a panic"));
     }
     let Some(seconds) = arguments.headless else {
-        return window::run(setup, arguments.rate, arguments.close_after, None);
+        let place = openwarband_mcp::key::own_folder()?.join("window.json");
+        let place = arguments.size.is_none().then_some(place);
+        return window::run(setup, arguments.rate, arguments.close_after, None, place);
     };
     let (rate, mut at, out) = (arguments.rate.unwrap_or(60.0), arguments.at, arguments.out);
     ensure!(rate >= 1.0 && rate.is_finite(), "--rate is {rate}");
