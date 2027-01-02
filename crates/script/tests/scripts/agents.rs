@@ -387,6 +387,28 @@ fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
 }
 
 #[test]
+fn a_script_gives_somebody_more_of_a_skill_in_a_battle() {
+    // Four levels more of power strike for troop 1.
+    let module = Module::default()
+        .script("game_get_skill_modifier_for_troop", "store_script_param :troop 1\nstore_script_param :skill 2\ntry_begin\neq :troop trp_1\neq :skill 35\nset_trigger_result 4\ntry_end")
+        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nspawn_agent trp_0");
+    let (mut machine, _) = open("skilled", battle(module, &[]));
+    machine.state.campaign.troops = troops();
+    for troop in &mut machine.state.campaign.troops {
+        troop.skills = vec![3; 42];
+    }
+    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    let go = machine.program().named("go").unwrap();
+    assert!(machine.run(go, &[]));
+    let agents = &machine.mission.as_ref().unwrap().agents;
+    let of = |troop: i64| {
+        let id = agents.origins.iter().position(|own| own.troop == troop).unwrap();
+        (agents.able[id].power_strike, agents.able[id].power_draw)
+    };
+    assert_eq!([of(1), of(0)], [(7, 3), (3, 3)]);
+}
+
+#[test]
 fn a_script_says_how_large_somebody_is() {
     let module = Module::default()
         .script("wse_get_agent_scale", "store_script_param :troop 1\nstore_script_param :horse 2\nset_fixed_point_multiplier 100\ntry_begin\neq :horse itm_6\nset_trigger_result 150\nelse_try\neq :troop trp_1\nset_trigger_result 80\ntry_end")

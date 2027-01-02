@@ -766,7 +766,7 @@ impl Machine {
             self.wrong(say!("there is no troop {number}", "没有编号是 {number} 的兵种"));
             return true;
         };
-        let (able, flags, division) = (troop.able(), troop.flags, troop.class as i32);
+        let (mut able, flags, division) = (troop.able(), troop.flags, troop.class as i32);
         let level = i32::try_from(troop.level).unwrap_or(0);
         let falls = troop.falls();
         let most = troop.most_health(&self.rules) as f32;
@@ -778,6 +778,7 @@ impl Machine {
         if let Some(own) = who.player.and_then(|player| self.dress_player(player, &rules.items)) {
             gear = own;
         }
+        self.add_to_skills(number, &mut able);
         let class = gear.class(&rules.items);
         // Hungry soldiers of the player are weaker, where his party has a place for food.
         let campaign = &self.state.campaign;
