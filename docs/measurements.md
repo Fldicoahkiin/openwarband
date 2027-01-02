@@ -4,9 +4,9 @@
 
 The files of Warband do not say everything about how fast people walk, how high they jump or what they do when they are hit. The numbers here were measured in the running game: Warband 1.174 with WSE2 1.1.5.9 (64-bit) and the original module.
 
-The engine already goes by them for walking, jumping and the speed of turning, except where there is a `[ ]`. What can be changed is in the [`walk`](parameters.md#walk) parameters.
+For [health](#health) and for [blows](#hits), the engine goes by the rules of the original, and the numbers here are a check of them: each section says what the rules give for the same case. For walking, jumping and turning it still goes by the numbers themselves, except where there is a `[ ]`. What can be changed there is in the [`walk`](parameters.md#walk) parameters.
 
-- [ ] Walking backwards and sideways, the effect of agility, athletics and weight on speed, a crowd against one man, and being hit and falling in [battles](roadmap.md#order) go by the numbers on this page too.
+- [ ] Walking backwards and sideways and a crowd against one man go by the numbers on this page too.
 
 Contents:
 
@@ -112,10 +112,19 @@ Swadian infantry with nothing but melee weapons are ordered to charge a player w
 - Of those within 3 m, only 1% to 3% are closer than 0.6 m to somebody else.
 - The player is pushed away without walking: 3 to 6 m when they come from the front, less than 1 m when they come from all sides.
 - Whoever has javelins or throwing axes stays 14 to 20 m away and throws them. With Nord footmen, that is 3 of 15.
+
 <a id="health"></a>
 ## Maximum health
 
-35 + strength + 2 × Ironflesh. A troop with a strength of 63 gets only 50 for strength.
+By the rule it is 35 + strength + 2 × Ironflesh, whatever the strength is.
+
+| Strength | Ironflesh | Original | By the rule |
+|---:|---:|---:|---:|
+| 7 | 5 | 52 | 52 |
+| 30 | 10 | 85 | 85 |
+| 63 | 10 | 105 | 118 |
+
+- [ ] The last one does not fit, and nothing in the rule explains it.
 
 <a id="hits"></a>
 ## Being hit, falling and dying
@@ -129,33 +138,36 @@ All 40 are moved by the AI and have weapons for one hand or both. The numbers ar
 
 | | First quarter | Median | Third quarter |
 |---|---|---|---|
-| From raising the weapon to the strike, for which the movement itself takes 0.35 | 0.40 | 0.44 | 0.47 |
+| From raising the weapon to the strike | 0.40 | 0.44 | 0.47 |
 | From the end of a strike to raising the weapon again | 0.40 | 0.68 | 1.12 |
 | From one strike to the next | 1.78 | 1.89 | 2.04 |
 
-- [ ] Of 497 times that a weapon was raised, 247 did not end in a strike. Mostly it was raised again in another direction.
+By the rule, raising a weapon takes the 0.35 seconds of `actions.txt`, divided by the speed of the weapon. With 100 and a proficiency of 100 that is 0.35. Whoever keeps it longer may do so, and hits harder for that.
+
+- [ ] How long the AI waits is not by the rules yet, and neither is that 247 of 497 times that a weapon was raised did not end in a strike. Mostly it was raised again in another direction.
 
 <a id="struck"></a>
 ### Being hit
 
-- From 3 points of damage on, the upper body changes to an action for being hit, and a strike that is being drawn or released stops. All 63 who were striking at that moment stopped.
-- With 2 points or less, or when the hit is blocked, nothing happens and the strike goes on. None of 13 stopped.
-- This limit is `damage_interrupt_attack_threshold = 3.0` in `module.ini`.
-- The action depends on where the hit lands, on the head, chest, abdomen or legs, and on whether it comes from the front, the back, the left or the right. The names are like `strike2_chest_front`. They last as long as `actions.txt` says, about 0.55 s.
-- The legs go on walking. Nobody staggers or slides.
+| Measured | By the rule |
+|---|---|
+| From 3 points of damage on, whoever is hit stops his own strike: 63 of 63. With 2 or less he does not: 0 of 13 | So it is, with the limit `damage_interrupt_attack_threshold`, which Native sets to 3. Where several people play it is `damage_interrupt_attack_threshold_mp` |
+| The upper body changes to an action such as `strike2_chest_front`, by the place and the side of the hit, for about 0.55 s | The same names, and from behind always the one for the back. They last as long as `actions.txt` says |
+| The legs go on walking. Nobody staggers or slides | That holds for swords, axes and maces. From 15 points on, 3 in 10 are pushed a little, half of those whom a spear hits stagger and stop, and so do those whom an arrow hits hard |
 
 <a id="dying"></a>
 ### Dying
 
 An action whose name begins with `fall_` comes first. After some time it stops, and physics takes over the body. That time is the last number of the action in `actions.txt`:
 
-| Action | Times | Handed over after | Number in `actions.txt` |
-|---|---|---|---|
-| `fall_chest_front` | 13 | 0.50 s | 0.5 |
-| `fall_right_front` | 11 | 1.00 s | 1.0 |
-| `fall_body_back` | 3 | 1.78 s | 1.8 |
-| `fall_face_hold` | 3 | 0.60 s | 0.6 |
-| `fall_abdomen_hold_front`, `fall_head_front` | 1 each | 0.5, 0.80 s | 0.5, 0.8 |
+| Action | Times | Handed over after | Number in `actions.txt` | When, by the rule |
+|---|---|---|---|---|
+| `fall_chest_front` | 13 | 0.50 s | 0.5 | Everything else |
+| `fall_right_front` | 11 | 1.00 s | 1.0 | A strike hits the right side |
+| `fall_body_back` | 3 | 1.78 s | 1.8 | From behind |
+| `fall_face_hold` | 3 | 0.60 s | 0.6 | The head from the front, 7 times in 10 |
+| `fall_head_front` | 1 | 0.80 s | 0.8 | The head from the front, 3 times in 10 |
+| `fall_abdomen_hold_front` | 1 | 0.5 s | 0.5 | The hips or the abdomen |
 
 The body lies still 1.2 to 2.5 s after death, less than 1.3 m from where the man died, with a median of 0.7 m.
 
@@ -164,18 +176,22 @@ The body lies still 1.2 to 2.5 s after death, less than 1.3 m from where the man
 
 This section and the next one come from two more fights: one in which a side had maces and hammers, with 113 hits, and one in which a side had horsemen, with 116 hits.
 
-Falling is `strike_fall_back_rise`. It takes 1.71 s until the man stands again, and `actions.txt` says 1.7. He stays where he is. No sword, axe or spear knocked anybody down. Weapons with `itp_can_knock_down` in the table of items do, though not every time:
+Falling is `strike_fall_back_rise`. It takes 1.71 s until the man stands again, and `actions.txt` says 1.7. By the rule, a blunt weapon with `itp_can_knock_down` throws somebody down if it hits harder than 20 points, and more often the harder it hits and the heavier it is. No other weapon does.
 
-| Weapon | Hits | Falls |
-|---|---:|---:|
-| `itm_maul` | 5 | 3 |
-| `itm_knockdown_mace` | 10 | 3 |
-| `itm_mace_4`, `itm_warhammer`, `itm_military_hammer`, together | 17 | 0 |
+| Weapon | Hits | Falls | By the rule, at most |
+|---|---:|---:|---:|
+| `itm_maul` | 5 | 3 | 30 in 100, from 40 points on |
+| `itm_knockdown_mace` | 10 | 3 | 17 in 100 |
+| `itm_mace_4`, `itm_warhammer`, `itm_military_hammer`, together | 17 | 0 | 30 in 100 for the heaviest of them |
+
+With so few hits, chance alone brings about a difference like this.
 
 <a id="ridden-down"></a>
 ### Being ridden down
 
 Horses ran into people 24 times. 6 of them fell, just as when they are knocked down. The other 18 stumbled, with the action `jump_end` and no damage. In the half second after it, people moved less than 0.1 m.
+
+By the rule, whoever is hit harder than 10 points falls. Everybody else is thrown straight up at 1 metre a second, which ends with `jump_end` when he comes down.
 
 <a id="others"></a>
 ## Water, camera and grass
