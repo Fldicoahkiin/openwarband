@@ -24,6 +24,7 @@ The engine is split into crates, all of them in `crates/`. A crate uses only its
 - A public function is declared once, with its name, its types, a description, and whether it changes the game. Lua functions are in `crates/play/src/plugin/registry.rs` and the tools for AI in `crates/agent/src/tools.rs`, and the reference pages are generated from there.
 - Public functions are added and never change their meaning. A new meaning gets a new name, and the old function keeps working.
 - The simulation advances in fixed steps, random numbers have a seed, and input is data. The same start and the same input must give the same result, because tests, replays and AI rely on it.
+- A number in the code has an origin: a file of the game, the program, published source, or a choice of this engine where the original has nothing like it. [`tools/origins.tsv`](tools/origins.tsv) lists them. Numbers that fit what somebody has measured are no origin.
 - Check the counts, names and sizes in a file before you spend memory or time on them.
 - Text that players and authors see, such as errors, settings and descriptions of tools, exists in English and Chinese. Rust writes it with `say!`, see [`crates/words`](crates/words/src/lib.rs), and `prelude.lua` with `say(en, zh, …)`. An error names the file and line, what is wrong, and how to fix it.
 

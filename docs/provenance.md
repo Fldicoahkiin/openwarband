@@ -36,6 +36,8 @@ For the operations that WSE2 adds, read the documentation and headers that [WSE2
 
 Understand the rule first, then write your own code for it. Do not copy whole passages. Say in the code which source the rule comes from, and add it to [THIRD_PARTY.md](../THIRD_PARTY.md).
 
+[`tools/origins.tsv`](../tools/origins.tsv) says for each number in the code where it comes from: a file of the game, a part of the descriptions of the program, published source, or a choice of this engine where the original has nothing like it. Those that begin with `open` have not been compared with the original yet, and their number only gets lower. `python3 tools/docs.py` stops at a number that is not there. The top of [`tools/origins.py`](../tools/origins.py) says how to add one.
+
 <a id="limits"></a>
 ## What cannot be used
 

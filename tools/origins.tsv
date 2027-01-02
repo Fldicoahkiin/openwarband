@@ -1,0 +1,1280 @@
+244 may be open
+mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
+mission/agents.rs	CARRIES	own limit	
+mission/agents.rs	ITEM_SLOTS	file header_items.py	10
+mission/agents.rs	WEAPON_SLOTS	file header_items.py	4
+mission/dress.rs	ARCHERS	file header_mission_templates.py	1
+mission/dress.rs	CAVALRY	file header_mission_templates.py	2
+mission/dress.rs	NO_FULL_HELMET	file header_mission_templates.py	0x200
+mission/dress.rs	PLACES	file header_mission_templates.py	4 5 6 7 8
+mission/extras.rs	LARGE	own search	
+mission/extras.rs	MESHES	file header_operations.py	28
+mission/extras.rs	TURNS	file header_animations.py	12
+mission/fight.rs	ARMS	own search	
+mission/fight.rs	FASTEST	open damage#melee	2.0
+mission/fight.rs	LATE	open synchronization#delay	4.0
+mission/fight.rs	THRUSTS	open damage#melee	5.0
+mission/fight.rs	armor	open damage#armor	9
+mission/fight.rs	fight	open melee#speed	100.0 10.0 5
+mission/fight.rs	find_blows	program melee#contact	0.15 1000 100.0 1e-3
+mission/fight.rs	stagger	open damage#armor	9
+mission/fight.rs	strike	open damage#death	9 5 4.0
+mission/fight.rs	strike_prop	open melee#contact	1.2
+mission/hands.rs	FALLS	open equipment#drop	0.6
+mission/hands.rs	WANTS	open missing	0.5
+mission/hands.rs	item_ahead	open equipment#pickup	0.2
+mission/items.rs	BATTERED	file header_item_modifiers.py	5
+mission/items.rs	BONUS_AGAINST_SHIELD	file header_items.py	0x400_0000
+mission/items.rs	CANT_RELOAD_ON_HORSEBACK	file header_items.py	0x10_0000
+mission/items.rs	CANT_RELOAD_WHILE_MOVING	file header_items.py	0x4000_0000_0000
+mission/items.rs	CANT_USE_ON_HORSEBACK	file header_items.py	0x1000_0000
+mission/items.rs	CAN_KNOCK_DOWN	file header_items.py	0x40_0000_0000
+mission/items.rs	CAN_PENETRATE_SHIELD	file header_items.py	0x100_0000
+mission/items.rs	CIVILIAN	file header_items.py	0x2000_0000
+mission/items.rs	COUCHABLE	file header_items.py	0x8000_0000
+mission/items.rs	COVERS_HEAD	file header_items.py	0x8000_0000
+mission/items.rs	CRACKED	file header_item_modifiers.py	1
+mission/items.rs	CRUSH_THROUGH	file header_items.py	0x1_0000_0000
+mission/items.rs	EXTRA_PENETRATION	file header_items.py	0x1000_0000_0000
+mission/items.rs	HEAVY	file header_item_modifiers.py	18
+mission/items.rs	IS_PIKE	file header_items.py	0x2_0000_0000_0000
+mission/items.rs	LARGE_BAG	file header_item_modifiers.py	42
+mission/items.rs	LORDLY	file header_item_modifiers.py	29
+mission/items.rs	NEXT_ITEM_AS_MELEE	file header_items.py	0x2000_0000
+mission/items.rs	NO_PARRY	file header_items.py	0x4000
+mission/items.rs	NO_PICK_UP	file header_items.py	0x20_0000_0000
+mission/items.rs	PENALTY_WITH_SHIELD	file header_items.py	0x800_0000
+mission/items.rs	PRIMARY	file header_items.py	0x40_0000
+mission/items.rs	REINFORCED	file header_item_modifiers.py	27
+mission/items.rs	REMOVE_ON_USE	file header_items.py	0x4_0000_0000
+mission/items.rs	STUBBORN	file header_item_modifiers.py	32
+mission/items.rs	THICK	file header_item_modifiers.py	25
+mission/items.rs	TWO_HANDED	file header_items.py	0x20_0000
+mission/items.rs	UNBALANCED	file header_items.py	0x8_0000_0000
+mission/items.rs	UNIQUE	file header_items.py	0x1000
+mission/items.rs	WOODEN_ATTACK	file header_items.py	0x2_0000
+mission/items.rs	WOODEN_PARRY	file header_items.py	0x4_0000
+mission/items.rs	most_ammo	program tables/item_modifiers	0.13
+mission/items.rs	most_hit_points	program tables/item_modifiers	100 56 26 47 83 155 10 5
+mission/leaps.rs	HARD	open walking#falls	7.0
+mission/leaps.rs	LEG	open walking#kick	1.6
+mission/leaps.rs	MEETS	open walking#kick	0.05 0.6
+mission/leaps.rs	float	open walking#falls	0.4 0.02 0.3 1000.0
+mission/mind.rs	ABOVE	program spawning#draw	0.2
+mission/mind.rs	ANEW	program targets#enemies	2.0
+mission/mind.rs	ARM	open ai_combat#reach	0.6
+mission/mind.rs	BEHIND	program spawning#draw	0.3
+mission/mind.rs	CHARGE	file header_mission_templates.py	2
+mission/mind.rs	CHARGE_HORSEBACK	file header_mission_templates.py	7
+mission/mind.rs	CHEST	open ai_combat#shooting	1.2
+mission/mind.rs	CHOOSES	program spawning#draw	10.0 20.0
+mission/mind.rs	CIRCLES	open targets#shooting-on-horseback-6	25.0
+mission/mind.rs	CLOSE	open targets#steps	0.8
+mission/mind.rs	CLOSE_RIDING	open targets#steps	3.0
+mission/mind.rs	DISMOUNT	file header_mission_templates.py	2
+mission/mind.rs	FEELS	program spawning#draw	2.0
+mission/mind.rs	FOLLOW	file header_mission_templates.py	1
+mission/mind.rs	GO_TO_POS	file header_mission_templates.py	1
+mission/mind.rs	HEARS	program spawning#draw	10.0
+mission/mind.rs	HOLD	file header_mission_templates.py	0 0
+mission/mind.rs	IDLE	program targets#behaviors	11
+mission/mind.rs	KNOWN	program targets#enemies	16
+mission/mind.rs	LOOKS	program targets#clocks	0.05 0.03 0.2 0.04
+mission/mind.rs	MELEE	file header_mission_templates.py	4
+mission/mind.rs	MIDDLE	own search	
+mission/mind.rs	MOUNT	file header_mission_templates.py	1
+mission/mind.rs	NO_ENEMIES	file header_mission_templates.py	12
+mission/mind.rs	RANGED	file header_mission_templates.py	5
+mission/mind.rs	RANGED_HORSEBACK	file header_mission_templates.py	6
+mission/mind.rs	REACHES	own search	
+mission/mind.rs	RETREAT	file header_mission_templates.py	14
+mission/mind.rs	RIDE_ON	program targets#behaviors	8
+mission/mind.rs	SADDLE	open horses#mounting	0.77
+mission/mind.rs	SEES	program spawning#draw	300.0
+mission/mind.rs	SPREADS	open orders#formations	6.0
+mission/mind.rs	SQUARES	own search	
+mission/mind.rs	WIDE	own search	
+mission/mind.rs	decide	program targets#clocks	0.75 100.0
+mission/mind.rs	look_around	program targets#clocks	10.0
+mission/mind.rs	move_on	open targets#melee-4	0.85 0.4
+mission/mind.rs	queue	open targets#obstacles	0.6
+mission/mind.rs	reach	open ai_combat#reach	0.1 1000 100.0
+mission/mind.rs	ride_on	open targets#charge-7-and-riding-on-8	15.0 0.6 1.2
+mission/mind.rs	use_hands	open ai_combat#melee	0.33 0.98 0.3 0.85 0.8 1.1
+mission/mind.rs	usual_rows	open orders#formations	0.25 20
+mission/mission.rs	DISMOUNT	file header_mission_templates.py	4
+mission/mission.rs	DIVISIONS	file header_mission_templates.py	9
+mission/mission.rs	FIRE_AT_MY_COMMAND	file header_mission_templates.py	17
+mission/mission.rs	FIRE_AT_WILL	file header_mission_templates.py	13
+mission/mission.rs	FORM_1_ROW	file header_mission_templates.py	22
+mission/mission.rs	FORM_5_ROW	file header_mission_templates.py	26
+mission/mission.rs	HOLD_FIRE	file header_mission_templates.py	12
+mission/mission.rs	MOUNT	file header_mission_templates.py	3
+mission/mission.rs	RIGHT_FIRE_NOW	file header_mission_templates.py	21
+mission/mission.rs	SPREAD_OUT	file header_mission_templates.py	8
+mission/mission.rs	STAND_CLOSER	file header_mission_templates.py	7
+mission/mission.rs	TEAMS	file header_mission_templates.py	8
+mission/mission.rs	USE_ANY_WEAPON	file header_mission_templates.py	10
+mission/mission.rs	USE_BLUNT_WEAPONS	file header_mission_templates.py	9
+mission/mission.rs	USE_MELEE_WEAPONS	file header_mission_templates.py	15
+mission/mission.rs	USE_RANGED_WEAPONS	file header_mission_templates.py	16
+mission/mission.rs	order	file header_mission_templates.py	14
+mission/mount.rs	AGAIN	open damage#couch	0.5
+mission/mount.rs	BACK	open horses#mounting	1.2
+mission/mount.rs	BESIDE	open horses#mounting	0.5
+mission/mount.rs	FAR	own search	
+mission/mount.rs	SLOW	open horses#mounting	2.5
+mission/mount.rs	get_down	open horses#mounting	0.9
+mission/moves.rs	STANDS	open walking#legs	0.1
+mission/moves.rs	TURNS	open walking#legs	0.5
+mission/past.rs	LONGEST	open synchronization#delay	1.0
+mission/paths.rs	ROOM	open targets#path	0.45
+mission/paths.rs	WIDE	own search	
+mission/paths.rs	beside	open targets#path	0.75
+mission/paths.rs	way	open targets#path	0.45
+mission/paths.rs	whole	own search	
+mission/ride.rs	AGAIN	open horses#charge	0.5
+mission/ride.rs	BACKWARDS	open horses#speed	1.5
+mission/ride.rs	BREAST	open horses#charge	0.8
+mission/ride.rs	CLOSE	open targets#charge-7-and-riding-on-8	3.0
+mission/ride.rs	ON	open targets#charge-7-and-riding-on-8	22.0
+mission/ride.rs	STRIDES	open horses#gaits	1.8 3.0 3.9 5.0
+mission/ride.rs	TWIST	program horses#rider	23 numbers, 82539560
+mission/ride.rs	TWISTS	open horses#rider	8.0
+mission/ride.rs	WIDE	open horses#charge	0.7
+mission/ride.rs	charge	open horses#charge	0.1 1.5
+mission/ride.rs	pace	open horses#gaits	0.1 0.1 2.5 5.0 8.0
+mission/ride.rs	past	open targets#charge-7-and-riding-on-8	5.0
+mission/ride.rs	rein	open horses#turning	40 1.2 0.6 0.25 0.1
+mission/rules.rs	answer	own limit	
+mission/shape.rs	capsules	own tolerance	
+mission/shoot.rs	AHEAD	open ranged#start	0.5
+mission/shoot.rs	FRESH	open synchronization#delay	0.4
+mission/shoot.rs	GRAVITY	program ranged#flight	9.8
+mission/shoot.rs	HIGH	open ranged#start	1.5
+mission/shoot.rs	LONGEST	open ranged#flight	20.0
+mission/shoot.rs	aims	open ai_combat#shooting	10.0 0.1 0.1 0.1 0.1 0.8
+mission/shoot.rs	damage	open ranged#shot	5 6
+mission/shoot.rs	fly	own search	
+mission/shoot.rs	launch	open ranged#shot	5 6 0.01
+mission/shoot.rs	path_point	own limit	
+mission/shoot.rs	shot_speed	open ranged#shot	2000
+mission/skeleton.rs	new	program tables/bones	20 7 8
+mission/skeleton.rs	of	program tables/bones	20 20 20
+mission/step.rs	FIRST	open walking#speed	2.0
+mission/step.rs	SHARE	own search	
+mission/step.rs	STEP	own clock	
+mission/step.rs	THEN	open walking#speed	1.0
+mission/step.rs	act	open walking#legs	0.1 0.1 0.1 3.0 0.1 0.1 0.1
+mission/step.rs	go	file header_operations.py	3.6 1e-6 0.1 1e-6
+mission/step.rs	make_room	open walking#body	1.8
+mission/step.rs	new	own search	
+mission/step.rs	run	open walking#speed	0.1
+mission/things.rs	CARRIES	own search	
+mission/things.rs	DESTRUCTIBLE	file header_scene_props.py	0x8000
+mission/things.rs	DONT_MOVE_AGENT_OVER	file header_scene_props.py	0x20_0000
+mission/things.rs	EYES	open equipment#use_key	1.6
+mission/things.rs	FASTEST	own limit	
+mission/things.rs	GRAVITY	open missing	9.81
+mission/things.rs	INVISIBLE	file header_scene_props.py	0x4000
+mission/things.rs	LARGEST	own search	
+mission/things.rs	LONGEST	own limit	
+mission/things.rs	ON_HIT	file header_triggers.py	42.0
+mission/things.rs	ON_USE	file header_triggers.py	44.0
+mission/things.rs	SCALES	own limit	
+mission/things.rs	WORLD	own limit	
+mission/things.rs	are_turned	own tolerance	
+mission/things.rs	is_still	own tolerance	
+mission/things.rs	person_ahead	open equipment#use_key	0.7
+mission/things.rs	tumble	open missing	0.015 0.01 5.0
+parameter	action.blend	open animations#blending	0.0333
+parameter	agent.aside	open walking#speed	0.83
+parameter	agent.aslant	open walking#speed	0.85
+parameter	agent.backwards	open walking#speed	0.75
+parameter	agent.first	open walking#acceleration	0.83
+parameter	agent.gains	open walking#acceleration	7.3
+parameter	agent.jumps	open walking#jump	4.44
+parameter	agent.loses	open walking#acceleration	7
+parameter	agent.radius	open walking#body	0.355
+parameter	agent.run_rounds	open walking#legs	0.5
+parameter	agent.run_rounds_by_speed	open walking#legs	0.25
+parameter	agent.speed	open walking#speed	2.62
+parameter	agent.speed_by_agility	open walking#speed	0.0204
+parameter	agent.speed_by_athletics	open walking#speed	0.0873
+parameter	agent.speed_light	open walking#speed	0.815
+parameter	agent.stride	open walking#legs	1.48
+parameter	agent.turns	open walking#turning	4.5
+parameter	agent.uses	open equipment#use_key	2.5
+parameter	agent.walks	open walking#speed	0.67
+parameter	agent.weight	open walking#speed	80
+parameter	ai.apart	open orders#formations	1
+parameter	ai.breaks	open orders#formations	15
+parameter	ai.close	open ai_combat#weapon	4
+parameter	ai.eyes	open missing	1.6
+parameter	ai.guards	open targets#decision	6
+parameter	ai.holds	open ai_combat#waiting	0.18
+parameter	ai.looks	own limit	
+parameter	ai.mounts	open orders#nearby	20
+parameter	ai.moves	open targets#clocks	0.2
+parameter	ai.parries	open ai_combat#melee	0.5
+parameter	ai.rests	open ai_combat#waiting	1.36
+parameter	ai.room	open targets#obstacles	0.85
+parameter	ai.row	open orders#formations	10
+parameter	ai.shares	open targets#enemies	1.5
+parameter	ai.shoots	open ai_combat#weapon	60
+parameter	ai.thinks	open targets#clocks	0.5
+parameter	fight.fist	open damage#melee	5
+parameter	fight.from	open melee#contact	0.2
+parameter	fight.kick	open melee#kick	5
+parameter	fight.proficiency	open damage#melee	0.0015
+parameter	fight.strength	open damage#melee	0.2
+parameter	fight.thick	open melee#contact	0.03
+parameter	fight.unskilled	open damage#melee	0.85
+parameter	fight.until	open melee#contact	0.8
+parameter	horse.gains	open horses#speed	4
+parameter	horse.knocks_down	open horses#charge	5
+parameter	horse.loses	open horses#speed	7
+parameter	horse.radius	open walking#body	0.6
+parameter	horse.speed	open horses#speed	0.25
+parameter	horse.speed_by_riding	open horses#speed	0.03
+parameter	horse.turns	open horses#turning	0.055
+parameter	horse.turns_by_speed	open horses#turning	0.12
+parameter	map.count	open map_camera#labels	13.2
+parameter	map.ground.mountain_forest	open map_time#speed	0
+parameter	map.name	open map_camera#labels	0.78
+parameter	map.name_large	open map_camera#labels	1.6
+parameter	map.name_medium	open map_camera#labels	1.17
+parameter	map.name_near	open map_camera#labels	16
+parameter	proficiency_costs.100	open experience#points	3
+parameter	proficiency_costs.125	open experience#points	4
+parameter	proficiency_costs.150	open experience#points	6
+parameter	proficiency_costs.20	open experience#points	1
+parameter	proficiency_costs.200	open experience#points	11
+parameter	proficiency_costs.250	open experience#points	20
+parameter	proficiency_costs.300	open experience#points	35
+parameter	proficiency_costs.40	open experience#points	1
+parameter	proficiency_costs.400	open experience#points	105
+parameter	proficiency_costs.60	open experience#points	2
+parameter	proficiency_costs.74	open experience#points	2
+parameter	proficiency_costs.75	open experience#points	2
+parameter	shot.spread	open ranged#accuracy	0.03
+parameter	shot.spread_by_proficiency	open ranged#accuracy	0.01
+parameter	troop.gold_teaches_least	open experience#sources	75
+parameter	troop.gold_teaches_most	open experience#sources	114
+parameter	troop.health_strength	open spawning#hitpoints	50
+parameter	walk.ahead	open walking#body	0.355
+parameter	walk.climbs	open walking#falls	0.7
+parameter	walk.first	open walking#acceleration	0.83
+parameter	walk.gains	open walking#acceleration	7.3
+parameter	walk.head	open walking#body	1.635
+parameter	walk.loses	open walking#acceleration	7
+parameter	walk.side	open walking#body	0.3025
+parameter	walk.steepest	open walking#body	62.5
+parameter	walk.step	open walking#body	0.565
+parameter	walk.turns	open walking#turning	4.5
+play/battle.rs	AHEAD	file header_triggers.py	0
+play/battle.rs	ATTACK	file header_triggers.py	6
+play/battle.rs	BACK	file header_triggers.py	1
+play/battle.rs	DEFEND	file header_triggers.py	7
+play/battle.rs	DROP	file header_triggers.py	16
+play/battle.rs	FALLS	open walking#falls	0.15
+play/battle.rs	FIRST_WEAPON	file header_triggers.py	10
+play/battle.rs	HIGH	own search	
+play/battle.rs	INVENTORY	file header_triggers.py	44
+play/battle.rs	JUMP	file header_triggers.py	5
+play/battle.rs	KICK	file header_triggers.py	8
+play/battle.rs	LEAVE	file header_triggers.py	18
+play/battle.rs	LEFT	file header_triggers.py	2
+play/battle.rs	NEXT_WEAPON	file header_triggers.py	14
+play/battle.rs	NO	file header_triggers.py	0x01
+play/battle.rs	ORDERS	file header_triggers.py	22
+play/battle.rs	POSE_LASTS	own picture	
+play/battle.rs	RIGHT	file header_triggers.py	3
+play/battle.rs	SHEATHE	file header_triggers.py	17
+play/battle.rs	SHIELD	file header_triggers.py	15
+play/battle.rs	STILL	open melee#direction	4.0
+play/battle.rs	TURN_WEAPON	file header_triggers.py	9
+play/battle.rs	USE	file header_triggers.py	4
+play/battle.rs	YES	file header_triggers.py	0x1c
+play/battle.rs	meets	own tolerance	
+play/battle.rs	soldier	file header_troops.py	15
+play/battle.rs	steer	open melee#direction	0.8
+play/body.rs	NUMBERS	own names	
+play/body.rs	read_bones	own names	
+play/camera.rs	FAR	own camera	
+play/camera.rs	FOV	own camera	
+play/camera.rs	TURN	own camera	
+play/camera.rs	default	own camera	
+play/camera.rs	step	own camera	
+play/camera.rs	view	own camera	
+play/clock.rs	PER_SECOND	own clock	
+play/clock.rs	STEP	own clock	
+play/clock.rs	from	own clock	
+play/drawing.rs	NUMBERS	own names	
+play/drawing.rs	option	own names	
+play/map.rs	AHEAD	program tables/fixed_keys	0x11 0xc8
+play/map.rs	BACK	program tables/fixed_keys	0x1f 0xd0
+play/map.rs	EDGE	program map_camera#input	10.0
+play/map.rs	FAR_AWAY	program map_camera#movement	1.0 45.0
+play/map.rs	FOLLOWS	program map_camera#movement	4.0
+play/map.rs	FOLLOWS_SLOWS	program map_camera#movement	2.0
+play/map.rs	GOES	program map_camera#movement	10.0
+play/map.rs	HURRY	program tables/fixed_keys	0x1d 0x9d
+play/map.rs	LEFT	program tables/fixed_keys	0x1e 0xcb
+play/map.rs	LETS_GO	program map_camera#movement	0.05
+play/map.rs	LONGEST	own search	
+play/map.rs	OTHERS_FIRST	program map_camera#pointing	0.4
+play/map.rs	OVER_GROUND	program map_camera#movement	0.5
+play/map.rs	OWN_LAST	program map_camera#pointing	0.35
+play/map.rs	RIGHT	program tables/fixed_keys	0x20 0xcd
+play/map.rs	SLOWS	program map_camera#movement	9.8
+play/map.rs	TURN_LEFT	program tables/fixed_keys	0x51
+play/map.rs	TURN_RIGHT	program tables/fixed_keys	0x4f
+play/map.rs	WAIT	program tables/fixed_keys	0x39
+play/map.rs	default	own unit	
+play/map.rs	hear	own unit	
+play/map.rs	meets	own search	
+play/map.rs	ray	own unit	
+play/module.rs	CREDITS	program tables/hardcoded_names	0
+play/module.rs	CUSTOM_BATTLE	program tables/hardcoded_names	2
+play/module.rs	NOBODY	own names	
+play/module.rs	SEEN	open missing	24
+play/module.rs	SEEN_FOR	open missing	60.0
+play/module.rs	WHEEL_DOWN	file header_triggers.py	0xef
+play/module.rs	WHEEL_UP	file header_triggers.py	0xee
+play/module.rs	show_bar	own unit	
+play/others.rs	before	own clock	
+play/people.rs	BLOW_BITS	own search	
+play/people.rs	take_bumps	own search	
+play/plugin/functions.rs	LONGEST_LINE	own limit	
+play/plugin/functions.rs	LONGEST_NAME	own limit	
+play/plugin/functions.rs	raw	own limit	
+play/plugin/game.rs	whole	own unit	
+play/plugin/manifest.rs	ALL_BYTES	own limit	
+play/plugin/manifest.rs	ALL_ENTRIES	own limit	
+play/plugin/mod.rs	SOON	own limit	
+play/plugin/mod.rs	STACK	own limit	
+play/plugin/mod.rs	STEPS	program spawning#when	12
+play/plugin/mod.rs	default	own limit	
+play/plugin/mod.rs	make_room	own limit	
+play/plugin/mod.rs	told	own limit	
+play/plugin/registry.rs	FUNCTIONS	own names	
+play/plugin/registry.rs	VIEW	own names	
+play/plugin/watchdog.rs	EVERY	own limit	
+play/saves.rs	LONGEST_LINE	own limit	
+play/scene/mod.rs	GROUND_PART	own names	
+play/scene/mod.rs	NO_PART	own names	
+play/scene/near.rs	ABOVE	own search	
+play/scene/near.rs	AROUND	own search	
+play/scene/near.rs	BELOW	own search	
+play/scene/near.rs	EDGE	own search	
+play/scene/near.rs	GENTLE	own search	
+play/scene/near.rs	PLACES	own search	
+play/scene/near.rs	SLACK	own search	
+play/scene/near.rs	WORTH	own search	
+play/scene/near.rs	find	own search	
+play/scene/route.rs	AROUND	own search	
+play/scene/route.rs	ASIDE	own search	
+play/scene/route.rs	CELL	own search	
+play/scene/route.rs	ISLAND	own search	
+play/scene/route.rs	JUMP	open walking#jump	1.0
+play/scene/route.rs	PIECE	own search	
+play/scene/route.rs	beside	own search	
+play/scene/route.rs	shorten	own search	
+play/scene/route.rs	straight	own search	
+play/scene/solid.rs	BINS	own search	
+play/scene/solid.rs	DEEPEST	own search	
+play/scene/solid.rs	ENOUGH	own search	
+play/scene/solid.rs	LEAF	own search	
+play/scene/solid.rs	UNEVEN	own search	
+play/scene/solid.rs	new	own search	
+play/scene/walk.rs	HALVES	own tolerance	
+play/scene/walk.rs	SIDE	open walking#body	0.3025 0.355
+play/scene/walk.rs	TOUCHING	own tolerance	
+play/scene/walk.rs	below	own tolerance	
+play/scene/walk.rs	default	open walking#body	0.355 1.635 0.565 62.5
+play/scene/walk.rs	stroll	own tolerance	
+play/scene/walk.rs	walk	own tolerance	
+play/sight.rs	AIMS	open melee#direction	0.15
+play/sight.rs	MINUS	file header_triggers.py	0x4a
+play/sight.rs	PLUS	file header_triggers.py	0x4e
+play/sight.rs	VIEW_HIMSELF	file header_triggers.py	20
+play/sound.rs	drop_owner	open missing	0.05
+play/status.rs	BEFORE_EYES	program equipment#use_key	0.05
+play/status.rs	EYES	program equipment#use_key	1.5
+play/status.rs	HINT_BREAKABLE	file ID_presentations.py	10
+play/status.rs	HINT_PROP	file ID_presentations.py	9
+play/status.rs	ON_HORSE	program equipment#use_key	0.9
+play/status.rs	STEPS	open screens#in_scene	5.0
+play/status.rs	TYPE	file header_items.py	0xff
+play/watch.rs	EDGE	program camera#third	0.075
+play/watch.rs	EYES	program camera#first	0.15 0.02
+play/watch.rs	HIGHEST	program camera#mouse	1.256637
+play/watch.rs	LOWEST	program camera#mouse	1.36591
+play/watch.rs	RAISES_UP_TO	program camera#third	1.5
+play/watch.rs	alone	own camera	
+play/watch.rs	step	program camera#third	0.8 1.1 5.0 1.25 0.25 0.4 0.1
+play/watch.rs	through_his_eyes	program camera#first	200.0
+play/watch.rs	turn	program camera#mouse	20.0 0.02 8.0 0.04 4.0 0.1 0.000_054
+play/windows/about.rs	ARROWS	file header_items.py	5
+play/windows/about.rs	BEST_ACCURACY	program screens#about_item	100
+play/windows/about.rs	BOLTS	file header_items.py	6
+play/windows/about.rs	BOW	file header_items.py	8
+play/windows/about.rs	BULLETS	file header_items.py	18
+play/windows/about.rs	CROSSBOW	file header_items.py	9
+play/windows/about.rs	DAMAGE	program screens#about_item	0xff_b0a0
+play/windows/about.rs	HAND	file header_items.py	15
+play/windows/about.rs	HEAD	file header_items.py	12
+play/windows/about.rs	HORSE	file header_items.py	1
+play/windows/about.rs	LETTERS	program screens#about_item	0.02
+play/windows/about.rs	MUSKET	file header_items.py	17
+play/windows/about.rs	ONE_HANDED	file header_items.py	2
+play/windows/about.rs	PISTOL	file header_items.py	16
+play/windows/about.rs	POLEARM	file header_items.py	4
+play/windows/about.rs	SHIELD	file header_items.py	7
+play/windows/about.rs	TASTE	program screens#about_item	0.02
+play/windows/about.rs	THROWN	file header_items.py	10
+play/windows/about.rs	TWO_HANDED	file header_items.py	3
+play/windows/about.rs	UNFIT	program screens#about_item	0xee_4444
+play/windows/about.rs	USUAL	program screens#about_item	0.024
+play/windows/about.rs	WHITE	program screens#about_item	0xff_ffff
+play/windows/about.rs	lines	program screens#about_item	0.025 0.022
+play/windows/about.rs	type_of	program screens#about_item	0.021 0.021 0.021
+play/windows/address.rs	LEAST_WINDOW	own question	
+play/windows/address.rs	TIME_TO_SEE	own question	
+play/windows/character.rs	BASE_ATTRIBUTE	file header_skills.py	0xf
+play/windows/character.rs	FIREARMS	file header_skills.py	6
+play/windows/escape.rs	PLACES	open formats/save_slots	9
+play/windows/escape.rs	ROW	open formats/save_slots	3
+play/windows/escape.rs	told	own unit	
+play/windows/goods.rs	CARRIED	file header_items.py	8
+play/windows/mod.rs	ALT	file header_triggers.py	0x38 0xb8
+play/windows/mod.rs	CHARACTER	program tables/windows	11
+play/windows/mod.rs	CONTROL	file header_triggers.py	0x1d 0x9d
+play/windows/mod.rs	ENTER	file header_triggers.py	0x1c
+play/windows/mod.rs	ESCAPE	file header_triggers.py	0x01
+play/windows/mod.rs	INVENTORY	file header_triggers.py	44
+play/windows/mod.rs	OWN	file header_triggers.py	0
+play/windows/mod.rs	PARTY	file header_triggers.py	45
+play/windows/mod.rs	QUICK_SAVE	file header_triggers.py	48
+play/windows/mod.rs	SHIFT	file header_triggers.py	0x2a 0x36
+play/windows/mod.rs	VIEWED	file header_triggers.py	1
+play/windows/notes.rs	CHOSEN	open missing	0x000000
+play/windows/notes.rs	LINK	open missing	0x0000ff
+play/windows/notes.rs	PARAGRAPHS	file header_operations.py	16
+play/windows/notes.rs	RECENT	own limit	
+play/windows/notes.rs	at	file header_operations.py	5
+play/windows/party.rs	BLACK	open screens#party	0x000000
+play/windows/party.rs	INACTIVE	file header_skills.py	0x100
+play/windows/party.rs	MORALE	program screens#party_words	10 20 30 40 60 70 80 90
+play/windows/party.rs	SOME	program screens#move	10
+play/windows/party.rs	WOUNDED	open screens#party	0xff0000
+play/wishes.rs	LINE	own question	
+play/wishes.rs	LINES	own question	
+play/wishes.rs	PATIENCE	own question	
+play/world.rs	begin_step	own camera	
+play/world.rs	mix	own camera	
+play/world.rs	start_at	own camera	
+screens/controls.rs	BLACK	own look	
+screens/drawing.rs	GAMMA	open missing	2.2
+screens/drawing.rs	ITEMS	own order	
+screens/drawing.rs	LYING	own unit	
+screens/drawing.rs	RAISED	own order	
+screens/drawing.rs	RIM	open overlays#text	7.0
+screens/drawing.rs	SMALLER	open overlays#text	12.5
+screens/drawing.rs	TEXTS	own look	
+screens/drawing.rs	TOLD_ABOVE	open overlays#tooltip	27.0
+screens/drawing.rs	UNDER_TEXT	open overlays#tooltip	10.0
+screens/drawing.rs	WHITE	open missing	0.97
+screens/drawing.rs	back	own unit	
+screens/drawing.rs	tops	open overlays#items	20.0 40.0
+screens/font.rs	SPACE	open formats/fonts	4.0
+screens/page.rs	LONGEST_NAME	own limit	
+screens/page.rs	NEAR	own limit	
+screens/page.rs	PLACES	own names	
+screens/page.rs	lying	own look	
+screens/page.rs	view	own look	
+screens/part.rs	CENTER	file header_presentations.py	0x10
+screens/part.rs	DOUBLE_SPACE	file header_presentations.py	0x800
+screens/part.rs	HANGS	own names	
+screens/part.rs	LEFT	file header_presentations.py	0x4
+screens/part.rs	LETTERS	program overlays#size	1.2
+screens/part.rs	MIDDLE	file header_presentations.py	0x1000
+screens/part.rs	RIGHT	file header_presentations.py	0x8
+screens/part.rs	RIM	file header_presentations.py	0x1_0000
+screens/part.rs	SCROLLS	file header_presentations.py	0x2000
+screens/part.rs	SCROLLS_2	file header_presentations.py	0x2_0000
+screens/part.rs	SCROLLS_ACROSS	file header_presentations.py of WSE2	0x4_0000
+screens/part.rs	SCROLLS_ACROSS_2	file header_presentations.py of WSE2	0x8_0000
+screens/part.rs	SINGLE_LINE	file header_presentations.py	0x8000
+screens/read.rs	ROW	open screens#requests	8.0
+screens/screens.rs	ITEM	own limit	
+screens/spots.rs	NOTCH	open overlays#containers	40.0
+screens/text.rs	BASE	open overlays#text	0.3
+screens/text.rs	DOUBLE	program overlays#text	1.2
+screens/text.rs	FREE	open overlays#text	5.0
+screens/text.rs	HANGS	open overlays#text	0.6
+screens/text.rs	HEIGHT	program overlays#size	20.0
+screens/text.rs	LINE	open overlays#text	18.0
+screens/text.rs	MARGIN	open overlays#text	5.0
+screens/text.rs	MIDDLE	open overlays#text	10.8
+screens/text.rs	RAISED	open overlays#text	1.0
+screens/text.rs	RIM_MARGIN	open overlays#text	5.0
+screens/text.rs	RIM_WIDTH	open overlays#text	20.0
+screens/text.rs	ROOM	program overlays#text	900.0
+script/agents.rs	worn_at	file header_items.py	5 6 7
+script/answers.rs	BAGGAGE	own tests	
+script/answers.rs	HERO	own tests	
+script/answers.rs	MEMBER	own tests	
+script/answers.rs	PARTY	own tests	
+script/answers.rs	PARTY_PLACE	own tests	
+script/answers.rs	PLACE	own tests	
+script/answers.rs	PRISONER	own tests	
+script/answers.rs	WOUNDED	own tests	
+script/armies.rs	ALLY_PARTY	file header_mission_templates.py	0x2
+script/armies.rs	ATTACKERS	file header_mission_templates.py	0x80
+script/armies.rs	BY_SIZE	program spawning#count	4.0
+script/armies.rs	CONVERSATION_SOURCE	file header_mission_templates.py	0x8
+script/armies.rs	COSTS	own limit	
+script/armies.rs	DEFENDERS	file header_mission_templates.py	0x40
+script/armies.rs	ENEMY_PARTY	file header_mission_templates.py	0x1
+script/armies.rs	EVEN	program spawning#count	15.0
+script/armies.rs	INFANTRY_FIRST	file header_mission_templates.py	0x1_0000
+script/armies.rs	LEAST_SIZE	program spawning#count	1.25
+script/armies.rs	LIMITS	program spawning#count	0.2 2.5
+script/armies.rs	NO_AUTO_RESET	file header_mission_templates.py	0x8_0000
+script/armies.rs	NO_COMPANIONS	file header_mission_templates.py	0x200
+script/armies.rs	NO_HORSES	file header_scenes.py	0x800
+script/armies.rs	NO_LEADER	file header_mission_templates.py	0x100
+script/armies.rs	NO_REGULARS	file header_mission_templates.py	0x400
+script/armies.rs	NUMBER	program spawning#count	0xfff_ffff
+script/armies.rs	OWN	file ID_parties.py	0
+script/armies.rs	REVERSE_ORDER	file header_mission_templates.py	0x100_0000
+script/armies.rs	ROUNDS	program spawning#when	100
+script/armies.rs	SCENE_SOURCE	file header_mission_templates.py	0x4
+script/armies.rs	SURE_HORSE	file header_troops.py	0x100_0000
+script/armies.rs	SURE_RANGED	file header_troops.py	0x400_0000
+script/armies.rs	TACTICS	file ID_skills.py	15
+script/armies.rs	USE_EXACT_NUMBER	file header_mission_templates.py	0x200_0000
+script/armies.rs	VARIES	program spawning#count	0x2000_0000
+script/armies.rs	VISITOR_SOURCE	file header_mission_templates.py	0x10
+script/armies.rs	crowd	own unit	
+script/armies.rs	next_of_parties	program spawning#who	0.25
+script/armies.rs	next_visitor	program spawning#who	147 79 37 19
+script/armies.rs	number_of	program spawning#count	0.6 0.8
+script/armies.rs	team	file header_mission_templates.py	7
+script/armies.rs	weigh_sides	program spawning#count	50.0 1000.0 1000.0 20 20
+script/asks.rs	CAMP	file ID_parties.py	2
+script/asks.rs	ITEM_TEXTS	own limit	
+script/asks.rs	LONGEST_NAME	own limit	
+script/battle.rs	AFTER_MISSION_START	file header_triggers.py	20
+script/battle.rs	BATTLE_MODE	file header_mission_templates.py	2
+script/battle.rs	HIGH	open walking#body	1.635
+script/battle.rs	LARGEST	own limit	
+script/battle.rs	NOBODY	own names	
+script/battle.rs	ON_AGENT_BLOCKED	file header_triggers.py	103
+script/battle.rs	ON_AGENT_DISMOUNT	file header_triggers.py	56
+script/battle.rs	ON_AGENT_HIT	file header_triggers.py	28
+script/battle.rs	ON_AGENT_KILLED_OR_WOUNDED	file header_triggers.py	26
+script/battle.rs	ON_AGENT_KNOCKED_DOWN	file header_triggers.py	27
+script/battle.rs	ON_AGENT_MOUNT	file header_triggers.py	55
+script/battle.rs	ON_AGENT_ROUTED	file header_triggers.py	112
+script/battle.rs	ON_AGENT_SPAWN	file header_triggers.py	25
+script/battle.rs	ON_BATTLE_WINDOW	file header_triggers.py	24
+script/battle.rs	ON_BLOCK_CRUSHED	file header_triggers.py	111
+script/battle.rs	ON_END_RELOADING	file header_triggers.py	106
+script/battle.rs	ON_ESCAPE	file header_triggers.py	23
+script/battle.rs	ON_FILL_COLLISION_CAPSULE	file header_triggers.py	109
+script/battle.rs	ON_FILL_MOVEMENT_CAPSULE	file header_triggers.py	110
+script/battle.rs	ON_FOOTSTEP	file header_triggers.py	113
+script/battle.rs	ON_INVENTORY_KEY	file header_triggers.py	22
+script/battle.rs	ON_ITEM_DROPPED	file header_triggers.py	54
+script/battle.rs	ON_ITEM_PICKED_UP	file header_triggers.py	53
+script/battle.rs	ON_ITEM_UNWIELDED	file header_triggers.py	58
+script/battle.rs	ON_ITEM_WIELDED	file header_triggers.py	57
+script/battle.rs	ON_MISSILE_HIT	file header_triggers.py	52
+script/battle.rs	ON_SHIELD_HIT	file header_triggers.py	80
+script/battle.rs	ON_SHIELD_PENETRATED	file header_triggers.py	107
+script/battle.rs	ON_START_RELOADING	file header_triggers.py	105
+script/battle.rs	ON_WEAPON_ATTACK	file header_triggers.py	51
+script/battle.rs	SKIN	file header_troops.py	15
+script/battle.rs	SMALLEST	own limit	
+script/battle.rs	shape_hulls	open walking#body	0.38 1.8 1.1 0.6 100.0
+script/battle.rs	shape_people	own limit	
+script/campaign.rs	BLOCK	own search	
+script/campaign.rs	DISABLED	file header_parties.py	0x100
+script/campaign.rs	HERO	file header_troops.py	0x10
+script/campaign.rs	ICON	file header_parties.py	0xff
+script/campaign.rs	LOG	own limit	
+script/campaign.rs	NOTES	file header_operations.py	16
+script/campaign.rs	PLAYER_AGGRESSIVENESS	program map_parties#decisions	8
+script/campaign.rs	PRISONER	program formats/parties	1
+script/campaign.rs	SPENT	own names	
+script/campaign.rs	default	program map_time#speed	10 100 100 70.0 100
+script/campaign.rs	open_with	program map_light#weather	100.0 50.0 50.0 100
+script/campaign.rs	party	file header_parties.py	15 15 100 30
+script/campaign.rs	skills	program formats/troops	15
+script/chance.rs	ATTRIBUTES	program experience#start	20
+script/chance.rs	MOUNTAIN	file header_terrain_types.py	1
+script/chance.rs	SKILLS	program experience#start	3
+script/chance.rs	TRIES	open map_parties#encounters	200
+script/chance.rs	pick_modifier	own unit	
+script/chance.rs	stock	own unit	
+script/clock.rs	COUNT	public MT19937	624
+script/clock.rs	LEAST_DAMAGE	program experience#rating	0.1
+script/clock.rs	SAVES	program experience#rating	0.75
+script/clock.rs	USUAL	public MT19937	5489
+script/clock.rs	draw	public MT19937	397
+script/clock.rs	new	public MT19937	1_812_433_253
+script/clock.rs	rating	program experience#rating	100.0 0.15 0.8 0.09 0.15 0.15 1000.0 0.95 0.9 0.05 100.01
+script/containers.rs	leading_whole	public strtol	16 8 10
+script/dealing.rs	DUMP	program screens#inventory	9
+script/dealing.rs	ENEMY	program screens#leftovers	2
+script/dealing.rs	FOOD	file header_items.py	9
+script/dealing.rs	GOODS_WINDOW	program tables/windows	7
+script/dealing.rs	LAST_UNDRESSED	program screens#slots	2
+script/dealing.rs	MEAT	program screens#slots	1
+script/dealing.rs	NOBODY	own names	
+script/dealing.rs	PEOPLE_WINDOW	program tables/windows	8
+script/dealing.rs	RESCUED	program screens#leftovers	1
+script/dealing.rs	TEMP_PARTY	program tables/hardcoded_names	1
+script/dealing.rs	TEMP_TROOP	program tables/hardcoded_names	1
+script/dealing.rs	UNMOVEABLE	file header_troops.py	0x1000_0000
+script/dealing.rs	WORN	file header_items.py	1
+script/decide.rs	HUNDRED	own unit	
+script/deeds.rs	CHEST	open damage#blood	7
+script/deeds.rs	TRIES	open missing	2.0
+script/deeds.rs	deliver	open damage#blood	1.2
+script/dressing.rs	BATTERED	file header_item_modifiers.py	5
+script/dressing.rs	LAME	file header_item_modifiers.py	30
+script/dressing.rs	REFILLED	file header_items.py	5 6 7
+script/dressing.rs	SUFFERS	program screens#in_scene	0.2
+script/dressing.rs	SWAYBACKED	file header_item_modifiers.py	31
+script/dressing.rs	SYNCH_INVENTORY	file header_mission_templates.py	0x1_0000
+script/dressing.rs	THROWN	file header_items.py	10
+script/dressing.rs	USED_UP	file header_items.py	5 6 7 18
+script/editing.rs	reload	own limit	
+script/expression.rs	DEEPEST	own limit	
+script/extras.rs	DISABLED	file header_triggers.py	102 109 110 113
+script/extras.rs	EYES	open equipment#use_key	1.6
+script/extras.rs	FAR	own limit	
+script/extras.rs	OPERATIONS/mission_time_speed_move_to_value	own limit	
+script/extras.rs	POINTS	own limit	
+script/extras.rs	has_mesh	file header_operations.py	9 13 17 24 25 7
+script/faces.rs	DIGITS	program faces#code	64
+script/faces.rs	KEYS	program faces#code	21
+script/faces.rs	OPERATIONS/face_keys_get_morph_key	program faces#code	7
+script/faces.rs	OPERATIONS/face_keys_set_morph_key	program faces#code	7
+script/faces.rs	PARTS	program faces#code	7
+script/faces.rs	SIX_BITS	program faces#code	0x3f
+script/faces.rs	between	program faces#code	31 6
+script/files.rs	ARRAY	file header_operations_addon.py of WSE2	0x5753_4541
+script/files.rs	ARRAY_VERSION	file header_operations_addon.py of WSE2	1
+script/files.rs	DICTIONARY	file header_operations_addon.py of WSE2	0x5753_4544
+script/files.rs	DICTIONARY_VERSION	file header_operations_addon.py of WSE2	2
+script/files.rs	KIND	file header_operations_addon.py of WSE2	0 1 2
+script/files.rs	write	own unit	
+script/files.rs	write_file	own unit	
+script/floats.rs	OPERATIONS/flog	own limit	
+script/ground.rs	FAR	own limit	
+script/ground.rs	QUESTION	own limit	
+script/ground.rs	SLACK	own tolerance	
+script/hours.rs	BY_SKILL	program map_time#hourly	0.2
+script/hours.rs	CROWDED	program map_time#hourly	0.75
+script/hours.rs	EATS	program map_time#hourly	0.02
+script/hours.rs	FOOD	file header_items.py	9
+script/hours.rs	HEALS	program map_time#hourly	0.33
+script/hours.rs	HUNGER	program map_time#hourly	0.03
+script/hours.rs	HUNGRY	program map_time#hourly	0.1
+script/hours.rs	HUNGRY_EATS	program map_time#hourly	3.0
+script/hours.rs	HUNGRY_MORALE	program map_time#hourly	0.2
+script/hours.rs	LAME_HEALS	program map_time#hourly	0.001
+script/hours.rs	MEAL	program map_time#hourly	0.1
+script/hours.rs	RECOVERS	program map_time#hourly	0.02
+script/hours.rs	TASTE	program map_time#hourly	0.0008
+script/hours.rs	change_weather	program map_light#weather	15 numbers, 6aa1b068
+script/hours.rs	heal	program map_time#hourly	0.75 0.25 1.5
+script/hours.rs	hour_of_day	own unit	
+script/items.rs	CHANGES	program tables/item_modifiers	100 numbers, 4b63845a
+script/items.rs	DAMAGE	file header_items.py	0xff
+script/items.rs	HORSE	file header_items.py	1
+script/items.rs	HORSE_CHANGES	program tables/item_modifiers	20 numbers, 074c92a5
+script/items.rs	HORSE_TAKES	program formats/item_kinds1	100
+script/items.rs	SHIELD	file header_items.py	7
+script/items.rs	SHOOTS	file header_items.py	8 9 10 16 17
+script/laws.rs	dna	program spawning#dna	31_671 447 17_883
+script/letters.rs	HEAD	file header_operations.py of WSE2	24
+script/letters.rs	LONGEST_PART	file header_operations.py of WSE2	299
+script/letters.rs	STEPS	file header_operations.py of WSE2	0.01 17 0.02 10
+script/letters.rs	TURN	file header_operations.py of WSE2	4 12
+script/levels.rs	HIGHEST	program experience#levels	63
+script/levels.rs	SHARES	program experience#party	10 3 1
+script/levels.rs	price_of_rising	program experience#sources	0.006 30.0
+script/levels.rs	raise_party	program experience#party	7_500 12_501 10_000.0
+script/looks.rs	BY_SCRIPTS	program spawning#dna	1
+script/looks.rs	IN_ROW	program spawning#dna	32
+script/looks.rs	NONE	own names	
+script/looks.rs	NUMBERS	program spawning#dna	1 15
+script/looks.rs	ROWS	program spawning#dna	32
+script/lua.rs	OPERATIONS/lua_get_type	file header_operations_addon.py of WSE2	5
+script/machine.rs	DEEPEST	program script_blocks#calls	257
+script/machine.rs	new	own limit	
+script/manage.rs	AGILITY	file header_skills.py	1
+script/manage.rs	FIREARMS	file header_items.py	16 17
+script/manage.rs	FOOD	file header_items.py	9
+script/manage.rs	HANDS	file header_items.py	4
+script/manage.rs	HELD	file header_items.py	2 3 4 5 6 7 8 9 10 16 17 18
+script/manage.rs	HORSE_NEEDS_MORE	program tables/item_modifiers	32 1 33 1 36 2
+script/manage.rs	INACTIVE_SKILL	file header_skills.py	0x100
+script/manage.rs	INTELLIGENCE	file header_skills.py	2
+script/manage.rs	IS_HORSE	file header_items.py	1
+script/manage.rs	NEEDS_MORE	program tables/item_modifiers	17 4 18 1 19 2
+script/map.rs	SQUARES	own search	
+script/map.rs	WIDE	own search	
+script/map.rs	way	own search	
+script/md5.rs	TURNS	public RFC 1321	16 numbers, abbe48e6
+script/md5.rs	md5	public RFC 1321	14 numbers, 30a0874c
+script/menus.rs	HAS_KEYS	file header_game_menus.py	0x100
+script/menus.rs	HAS_NO_KEYS	file header_game_menus.py	0x200
+script/minds.rs	APPEARS	program map_parties#sight	30.0
+script/minds.rs	CARES	program map_parties#decisions	0.15
+script/minds.rs	CARES_VARIES	program map_parties#decisions	0.05
+script/minds.rs	CATTLE_THINKS	program map_parties#decisions	0.1
+script/minds.rs	CIVILIAN	file header_parties.py	0x400_0000
+script/minds.rs	DEFAULT_BEHAVIOUR	file header_parties.py	0x1_0000
+script/minds.rs	EVEN	program map_parties#decisions	0.01
+script/minds.rs	FADES	program map_parties#sight	5.0
+script/minds.rs	FOUND	program map_parties#sight	0.5
+script/minds.rs	GETS_AWAY	program map_parties#decisions	0.05
+script/minds.rs	HIDDEN	file header_parties.py	0x100_0000
+script/minds.rs	LOST	program map_parties#sight	2.0
+script/minds.rs	NO_LABEL	file header_parties.py	0x8_0000
+script/minds.rs	SHOWS	program map_parties#sight	0.4
+script/minds.rs	SHOWS_BY_PERSON	program map_parties#sight	0.02
+script/minds.rs	SHOWS_MORE	program map_parties#sight	3
+script/minds.rs	SPARES_CIVILIANS	file header_parties.py	0x200_0000
+script/minds.rs	STANDS	program map_parties#decisions	0.25
+script/minds.rs	THINKS	program map_parties#decisions	0.25
+script/minds.rs	THINKS_VARIES	program map_parties#decisions	0.15
+script/minds.rs	mind	program map_parties#decisions	100.0 100.0 100.0 99.99 100.0
+script/minds.rs	regard	program map_parties#decisions	100.0 1e-6 0.8
+script/minds.rs	strength	program map_parties#strength	12.0 100.0
+script/minds.rs	weigh	program map_parties#decisions	0.9 0.1 1e9
+script/minds.rs	weigh_one	program map_parties#decisions	23 numbers, 82806b45
+script/numbers.rs	DIVIDED_BY_NOTHING	program script_blocks#errors	40_000_000
+script/numbers.rs	WSE	file header_common.py of WSE2	5 1159
+script/numbers.rs	turned	file header_operations.py	63
+script/objects.rs	ENTRY	own limit	
+script/objects.rs	LOT	own limit	
+script/online.rs	EFFECTORS	program spawning#spawn_point	20
+script/online.rs	LONGEST_NAME	own limit	
+script/online.rs	MISSION_ENDS	file header_triggers.py	16
+script/online.rs	OPERATIONS/player_get_wse2_version	file header_common.py of WSE2	1159
+script/online.rs	OWN_PLAYER	program synchronization#rate	0
+script/online.rs	PLACES	file header_items.py	10
+script/online.rs	PLAYER_LEAVES	file header_triggers.py	29
+script/online.rs	SETTINGS	open settings/module_ini	39 numbers, 41de0c90
+script/online.rs	limits_of	open settings/module_ini	12 23 32 65 67 75 77 33 41 61 71 83
+script/online.rs	set_password	own limit	
+script/operation.rs	BREAK	file header_operations.py	8
+script/operation.rs	BY_NAME	file header_operations.py	0
+script/operation.rs	CALL	file header_operations.py	1
+script/operation.rs	CONTINUE	file header_operations.py	9
+script/operation.rs	ELSE	file header_operations.py	5
+script/operation.rs	END	file header_operations.py	3
+script/operation.rs	FOR_AGENTS	file header_operations.py	12
+script/operation.rs	FOR_KEYS	file header_operations.py	18
+script/operation.rs	FOR_PARTIES	file header_operations.py	11
+script/operation.rs	FOR_PLAYERS	file header_operations.py	17
+script/operation.rs	FOR_PROPS	file header_operations.py	16
+script/operation.rs	FOR_RANGE	file header_operations.py	6
+script/operation.rs	FOR_RANGE_BACK	file header_operations.py	7
+script/operation.rs	TRY	file header_operations.py	4
+script/outside.rs	DAMAGE	program settings/rgl_config	25 50 100
+script/outside.rs	GAME_KEYS	file header_triggers.py	95
+script/outside.rs	KEYS	file header_triggers.py	256
+script/outside.rs	LETTERS	file header_triggers.py	0x02 0x10 0x1e 0x2c
+script/outside.rs	NAMED	program settings/rgl_config	19 numbers, f8c7fdfc
+script/outside.rs	USUAL	file header_triggers.py	88 numbers, e7b4e6f9
+script/outside.rs	VERSION	file header_common.py	1174
+script/outside.rs	default	program settings/rgl_config	50 75 342
+script/pace.rs	ATHLETICS	file ID_skills.py	25
+script/pace.rs	CARGO	program map_time#speed	50.0
+script/pace.rs	CARGO_BITS	file header_parties.py	48
+script/pace.rs	CROWD	program map_time#speed	16.0
+script/pace.rs	GOODS	file header_items.py	11
+script/pace.rs	HANDS	program map_time#speed	3.0
+script/pace.rs	HORSE_CARRIES	program map_time#speed	4.0
+script/pace.rs	HUNGER	program map_time#speed	0.1
+script/pace.rs	MORALE	program map_time#speed	0.025
+script/pace.rs	ON_A_HORSE	program map_time#speed	1.2 1.25
+script/pace.rs	ON_FOOT	program map_time#speed	1.0 1.05
+script/pace.rs	RIDING	file ID_skills.py	24
+script/pace.rs	SLOWEST	program map_time#speed	0.2
+script/pace.rs	STEP	program map_time#speed	6.9
+script/pace.rs	STEP_BY_SKILL	program map_time#speed	0.04
+script/parties.rs	CHARISMA	file ID_skills.py	3
+script/parties.rs	LEADERSHIP	file ID_skills.py	1
+script/parties.rs	OPERATIONS/party_set_aggressiveness	file header_parties.py	15
+script/parties.rs	OPERATIONS/party_set_courage	file header_parties.py	15
+script/parties.rs	OPERATIONS/store_num_free_prisoner_stacks	program findings	10
+script/parties.rs	OPERATIONS/store_num_free_stacks	program findings	10
+script/parties.rs	PATROL_LOCATION	file header_parties.py	2
+script/parties.rs	PRISONER_MANAGEMENT	file ID_skills.py	2
+script/parties.rs	spawn	file header_parties.py	15 15
+script/pieces.rs	DYNAMIC	file header_scene_props.py	0x4_0000
+script/places.rs	of_nine	own tolerance	
+script/points.rs	ABOVE	own search	
+script/points.rs	ANEW	program spawning#where	16
+script/points.rs	APART	program spawning#where	1.2
+script/points.rs	AROUND	program spawning#missing	50.0
+script/points.rs	ASIDE	program spawning#where	0.6
+script/points.rs	AUTO_ENTRY_POINTS	file header_scenes.py	0x400
+script/points.rs	CRACK	program spawning#missing	0.005
+script/points.rs	FAR	own search	
+script/points.rs	FREE	program spawning#where	0.7
+script/points.rs	HOVERS	program spawning#where	0.3
+script/points.rs	LONELY	program spawning#missing	3.0
+script/points.rs	NEAR	program spawning#where	0.6
+script/points.rs	POINTS	program spawning#missing	128
+script/points.rs	ROW	program spawning#where	11
+script/points.rs	ROWS	program spawning#where	9
+script/points.rs	ROWS_APART	program spawning#where	1.8
+script/points.rs	SAME	own tolerance	
+script/points.rs	STEEP	program spawning#where	0.35
+script/points.rs	STEP	program spawning#where	2.0
+script/points.rs	TRIES	program spawning#where	100
+script/points.rs	make_points	program spawning#missing	0.1 0.15 0.2 0.75 0.75 0.3 0.4 10.0 0.1 0.8
+script/program.rs	EITHER	own names	
+script/program.rs	GIVEN_TEXT	own names	
+script/program.rs	GLOBAL	file header_operations.py	2
+script/program.rs	LOCAL	file header_operations.py	17
+script/program.rs	NEGATED	own names	
+script/program.rs	NOT	file header_operations.py	0x8000_0000
+script/program.rs	OR	file header_operations.py	0x4000_0000
+script/program.rs	QUICK_STRING	file header_operations.py	22
+script/program.rs	REGISTER	file header_operations.py	1
+script/program.rs	STRING	file header_operations.py	3
+script/props.rs	AGAINST	open walking#body	0.08
+script/props.rs	ANIMATION_FINISHED	file header_triggers.py	46
+script/props.rs	BREAST	open walking#body	1.0
+script/props.rs	DEFORMED	file header_triggers.py	76
+script/props.rs	IS_ANIMATING	file header_triggers.py	45
+script/props.rs	IS_DEFORMING	file header_triggers.py	108
+script/props.rs	ON_CANCEL_USE	file header_triggers.py	48
+script/props.rs	ON_DESTROY	file header_triggers.py	43
+script/props.rs	ON_HIT	file header_triggers.py	42
+script/props.rs	ON_START_USE	file header_triggers.py	47
+script/props.rs	ON_STEPPED_ON	file header_triggers.py	100
+script/props.rs	ON_USE	file header_triggers.py	44
+script/realms.rs	AGENT	own limit	
+script/realms.rs	OPERATIONS/store_current_day	own unit	
+script/realms.rs	OPERATIONS/store_random_armor	program findings	5
+script/realms.rs	OPERATIONS/store_random_equipment	program findings	10
+script/realms.rs	RECORDS	own limit	
+script/requests.rs	PATIENCE	file rgl_config.ini of WSE2	10
+script/rounds.rs	DEAD	program map_battles#automatic	0.65
+script/rounds.rs	FALLS_BY	program map_battles#casualties	15
+script/rounds.rs	HERO_STANDS	program map_battles#automatic	10
+script/rounds.rs	RECOVER	program map_battles#automatic	0.4 0.1
+script/rounds.rs	STANDS	program map_battles#automatic	15
+script/rounds.rs	STANDS_BY_LEVEL	program map_battles#automatic	0.75
+script/save.rs	VERSION	own file	
+script/scenes.rs	OPERATIONS/set_zoom_amount	own limit	
+script/screens.rs	ENTER_LEAVE	file header_triggers.py	63
+script/screens.rs	OPERATIONS/presentation_set_duration	own unit	
+script/screens.rs	PRESS	file header_triggers.py	64
+script/screens.rs	UNITS	own unit	
+script/shots.rs	ON_MISSILE_DIVE	file header_triggers.py	104
+script/shown.rs	FIRST_MENU	program tables/hardcoded_names	0
+script/shown.rs	MENU_BEHIND_CHARACTER	program tables/hardcoded_names	1
+script/shown.rs	SEEDS	program spawning#who	1 15
+script/sight.rs	APERTURE	open camera#mission	75.0
+script/sight.rs	ON_INIT_PROP	file header_triggers.py	40
+script/sight.rs	OPERATIONS/mission_cam_animate_to_aperture	own limit	
+script/sight.rs	OPERATIONS/mission_cam_animate_to_position_and_aperture	own limit	
+script/sight.rs	OPERATIONS/mission_cam_set_aperture	own limit	
+script/sight.rs	OPERATIONS/scene_set_height_fog	own limit	
+script/sight.rs	OPERATIONS/set_current_color	own limit	
+script/sight.rs	SCREEN	file header_presentations.py	1.0 0.75
+script/sight.rs	add_lamp	own limit	
+script/sight.rs	burst	own limit	
+script/sight.rs	default	own unit	
+script/sight.rs	height	own limit	
+script/sight.rs	projected	own unit	
+script/sites.rs	OPERATIONS/scene_set_hill_height	program terrain_generator#code	127
+script/sites.rs	OPERATIONS/scene_set_region_variant	program terrain_generator#code	127
+script/sites.rs	OPERATIONS/scene_set_valley_size	program terrain_generator#code	99
+script/sites.rs	OPERATIONS/scene_set_vegetation	program terrain_generator#code	99
+script/slots.rs	SLOTS	own limit	
+script/spawning.rs	ALL_TEAMS_ARE_ENEMY	file header_operations.py	0x1
+script/spawning.rs	CARE_LESS_FOR_DISTANCES	file header_operations.py	0x1000
+script/spawning.rs	CLOSE_TO_AN_ENEMY	file header_operations.py	0x800
+script/spawning.rs	GOOD	program spawning#spawn_point	0.2
+script/spawning.rs	IS_HORSEMAN	file header_operations.py	0x2
+script/spawning.rs	NEAR_ENEMIES	program spawning#spawn_point	9.0 0.2 16.0 0.4 36.0 0.6 64.0 0.8
+script/spawning.rs	NOBODY	program spawning#spawn_point	250_000.0
+script/spawning.rs	ON_IT	program spawning#spawn_point	4.0 0.64
+script/spawning.rs	POINTS	program spawning#spawn_point	64
+script/spawning.rs	PROPS_COUNT	program spawning#spawn_point	16_900.0
+script/spawning.rs	SELDOM	program spawning#spawn_point	0 2 8 3 16 4 32 5 64 6
+script/spawning.rs	TEAM_0_AT_HIGH_POINTS	file header_operations.py	0x200
+script/spawning.rs	TEAM_0_FAR_FROM_32	file header_operations.py	0x8
+script/spawning.rs	TEAM_0_NEAR_0	file header_operations.py	0x40
+script/spawning.rs	TEAM_0_NEAR_66	file header_operations.py	0x80
+script/spawning.rs	TEAM_1_AT_HIGH_POINTS	file header_operations.py	0x400
+script/spawning.rs	TEAM_1_FAR_FROM_0	file header_operations.py	0x10
+script/spawning.rs	TEAM_1_FAR_FROM_66	file header_operations.py	0x20
+script/spawning.rs	TEAM_1_NEAR_32	file header_operations.py	0x100
+script/spawning.rs	of_height	program spawning#spawn_point	0.1 0.999 3.0 3.0 6.0
+script/spawning.rs	of_marks	program spawning#spawn_point	13 numbers, f64a0daf
+script/spawning.rs	of_people	program spawning#spawn_point	13 numbers, 04730435
+script/spawning.rs	of_props	program spawning#spawn_point	40.0 170.0 0.2 40.0 130.0 0.6
+script/spawning.rs	spawn_point	program spawning#spawn_point	0.1
+script/state.rs	COUNT	own names	
+script/steps.rs	FASTEST_REST	own limit	
+script/steps.rs	LOOK	open map_time#time	1.0 16.0
+script/steps.rs	RUN	file header_triggers.py	61
+script/steps.rs	TICKS	program map_time#time	100_000.0
+script/steps.rs	USUAL_REST	program map_time#time	10
+script/strings.rs	OPERATIONS/str_regex_get_matches	own limit	
+script/strings.rs	OPERATIONS/str_store_float	file header_operations_addon.py of WSE2	5 5 100
+script/strings.rs	expression	own limit	
+script/strings.rs	replace_found	own limit	
+script/tableaus.rs	COVERS_HEAD	file header_items.py	0x8000_0000
+script/tableaus.rs	HEAD	file header_items.py	4
+script/tableaus.rs	HORSE	file header_items.py	8
+script/tableaus.rs	ITEM_EDGE	open screens#pictures	192
+script/tableaus.rs	LEAVE_BODY	file header_items.py	0x20
+script/tableaus.rs	LEAVE_FEET	file header_items.py	0x40
+script/tableaus.rs	LEAVE_FULL_HELMET	file header_items.py	0x200
+script/tableaus.rs	LEAVE_HANDS	file header_items.py	0x80
+script/tableaus.rs	LEAVE_HEAD	file header_items.py	0x10
+script/tableaus.rs	LEAVE_HORSE	file header_items.py	0x100
+script/tableaus.rs	LEVELS	own limit	
+script/tableaus.rs	PLACES	file header_items.py	1 2 4 8
+script/tableaus.rs	WORN	file header_items.py	12 4 13 5 14 6 15 7 1 8
+script/tableaus.rs	dress_of	file header_triggers.py	50 40 70
+script/tableaus.rs	person	file header_items.py	15
+script/tableaus.rs	read	own limit	
+script/talks.rs	ANYONE	file header_dialogs.py	0xfff
+script/talks.rs	CLOSE	file header_dialogs.py	6
+script/talks.rs	EVENT_TRIGGERED	file header_dialogs.py	5
+script/talks.rs	MEMBER_CHAT	file header_dialogs.py	13
+script/talks.rs	PRISONER_CHAT	file header_dialogs.py	14
+script/talks.rs	START	file header_dialogs.py	0
+script/talks.rs	offer	file header_dialogs.py	7 100 1000 7
+script/teams.rs	LEAST_ADVANTAGE	program spawning#count	32
+script/teams.rs	OPERATIONS/add_missile	file header_operations.py	5
+script/teams.rs	OPERATIONS/team_get_gap_distance	program orders#formations	6
+script/text.rs	DEEPEST	own limit	
+script/text.rs	REGISTERS	file header_common.py	128
+script/trade.rs	CONSUMABLE	file header_items.py	0x200_0000
+script/trade.rs	DEAREST	own limit	
+script/trade.rs	PLAYERS	file ID_factions.py	0
+script/trade.rs	TRADE	file ID_skills.py	0
+script/travel.rs	ALONGSIDE	program map_time#speed	1.6
+script/travel.rs	ASIDE	program map_parties#movement	0.6
+script/travel.rs	ATTACK	file header_parties.py	4
+script/travel.rs	AVOID	file header_parties.py	5
+script/travel.rs	DEEP_WATER	file header_terrain_types.py	15
+script/travel.rs	DRIVEN	file header_parties.py	11
+script/travel.rs	ENTERS	open map_parties#encounters	2.3 0.15
+script/travel.rs	ESCORT	file header_parties.py	10
+script/travel.rs	EVEN	own names	
+script/travel.rs	FACES	program map_parties#icons	50.0
+script/travel.rs	HOLD	file header_parties.py	0
+script/travel.rs	IN_TOWN	file header_parties.py	8
+script/travel.rs	LOOKS_AFTER	program map_parties#movement	0.35
+script/travel.rs	LOOKS_AHEAD	program map_parties#path	30.0 10
+script/travel.rs	MORE_ASIDE	program map_parties#movement	0.4
+script/travel.rs	MOUNTAIN_FOREST	file header_terrain_types.py	9
+script/travel.rs	NEAR	program map_parties#movement	3.0
+script/travel.rs	NEGOTIATE	file header_parties.py	7
+script/travel.rs	PATROLS_ON	program map_parties#movement	2.0
+script/travel.rs	PATROL_PARTY	file header_parties.py	3
+script/travel.rs	PATROL_PLACE	file header_parties.py	2
+script/travel.rs	PLANS	program map_parties#movement	0.1
+script/travel.rs	PLANS_VARIES	program map_parties#movement	0.1
+script/travel.rs	PLAYER_LOOKS_AHEAD	program map_parties#path	150.0 200
+script/travel.rs	REMOVED_IN_TOWN	file header_parties.py	0x2_0000
+script/travel.rs	SHIP	file header_parties.py	0x200
+script/travel.rs	SHORE	open map_parties#path	0.1
+script/travel.rs	STATIC	file header_parties.py	0x400
+script/travel.rs	STOP	program map_time#speed	0.18
+script/travel.rs	THERE	program map_parties#encounters	0.01
+script/travel.rs	TOUCH	program map_parties#encounters	0.3
+script/travel.rs	TO_PARTY	file header_parties.py	1
+script/travel.rs	TO_PLACE	file header_parties.py	6
+script/travel.rs	TO_SHIP	file header_parties.py	9
+script/travel.rs	TRIES	program map_parties#movement	7
+script/travel.rs	TURNS	program map_parties#movement	0.05
+script/travel.rs	VISIBLE	program map_parties#sight	0.01
+script/travel.rs	WAYS	own search	
+script/travel.rs	plan	program map_parties#movement	1e-3 0.85 1e-3
+script/travel.rs	shore	open map_parties#path	1e5
+script/triggers.rs	OF_PLUGINS	own names	
+script/triggers.rs	ONCE	file header_triggers.py	100_000_000.0
+script/troops.rs	CLASSES	file header_operations.py	9
+script/troops.rs	GUARANTEED_HORSE	file header_troops.py	0x0100_0000
+script/troops.rs	GUARANTEED_RANGED	file header_troops.py	0x0400_0000
+script/troops.rs	HIGHEST_SKILL	program formats/troops	15
+script/troops.rs	HORSE	file header_items.py	8
+script/troops.rs	INACTIVE	file header_troops.py	0x20
+script/troops.rs	INVENTORY_MANAGEMENT	file ID_skills.py	12
+script/troops.rs	IRONFLESH	file ID_skills.py	36
+script/troops.rs	LARGER	program tables/item_modifiers	0.13
+script/troops.rs	MOUNTED	file header_troops.py	0x400
+script/troops.rs	OPERATIONS/store_troop_value	program findings	10 64 5
+script/troops.rs	OPERATIONS/troop_set_age	own limit	
+script/troops.rs	SHIELD	file header_items.py	7
+script/troops.rs	SKILLED	file ID_skills.py	1 24 26 8 33 34
+script/troops.rs	THROWN	file header_items.py	10
+script/troops.rs	TYPE	file header_troops.py	0xf
+script/troops.rs	WEAPON_MASTER	file ID_skills.py	27
+script/troops.rs	WORN	file header_items.py	12 4 13 5 14 6 15 7 1
+script/troops.rs	able	file ID_skills.py	1000 23 24 25 26 33 34 35 10_000
+script/troops.rs	add	own unit	
+script/troops.rs	health	own unit	
+script/visit.rs	QUESTION_ANSWERED	file header_triggers.py	8
+script/wishes.rs	BONES	file header_operations_addon.py of WSE2	64
+script/wishes.rs	LONGEST	own limit	
+script/wishes.rs	LONGEST_FILE	own limit	
+script/wishes.rs	PICTURES	file header_operations_addon.py of WSE2	4
+script/wishes.rs	SECTIONS	file header_operations_addon.py of WSE2	4
+script/world.rs	HOUR	file header_operations_addon.py of WSE2	100_000.0
+script/world.rs	party_skill	program experience#party	5 8
+stage/air.rs	DIES	own picture	
+stage/air.rs	FLUTTER	open missing	0.15
+stage/air.rs	FLUTTERS	open missing	2.3
+stage/air.rs	GRAVITY	own picture	
+stage/air.rs	STRIPS	own picture	
+stage/air.rs	STRIPS_A_WAVE	own picture	
+stage/air.rs	WIDTHS	own picture	
+stage/air.rs	push	open missing	0.1 1.7 2.9 0.1
+stage/air.rs	runs	own picture	
+stage/army.rs	ROOM	own demo	
+stage/army.rs	STEEPEST	own demo	
+stage/army.rs	muster	own demo	
+stage/army.rs	soldier	own demo	
+stage/army.rs	throw	own demo	
+stage/day.rs	BACK	open scene_weather#light	0.33
+stage/day.rs	GLOW	program scene_weather#light	0.2
+stage/day.rs	ROOM	program scene_weather#light	0.03 0.02
+stage/day.rs	SKY_TURN	open scene_weather#sky	90.0
+stage/day.rs	THICK	open scene_weather#fog	180.0
+stage/day.rs	light	open scene_weather#light	2.2 1.5
+stage/day.rs	new	open scene_weather#light	100 0.006 0.13 100.0
+stage/day.rs	visit	own camera	
+stage/flames.rs	BEFORE	open effects#limits	6.0
+stage/flames.rs	FAR	open effects#limits	200.0
+stage/flames.rs	FIRST_COLOR	open effects#emit	2.55
+stage/flames.rs	ITS_LAMP	own picture	
+stage/flames.rs	ONE_FIRE	own picture	
+stage/flames.rs	TORCH	own picture	
+stage/flames.rs	TORCH_FLAMES	own picture	
+stage/flames.rs	draw	open effects#emit	0.01 1.2 1.2 5.0
+stage/flames.rs	glow	own picture	
+stage/flames.rs	look_in	open effects#emit	2.4
+stage/flames.rs	new	open effects#emit	16 numbers, f06f5a39
+stage/flames.rs	rises	own picture	
+stage/garment.rs	ASIDE	own picture	
+stage/garment.rs	FARTHEST	own picture	
+stage/garment.rs	REACH	own picture	
+stage/grass.rs	BARE	open terrain_plants#grass	0.25 0.5
+stage/grass.rs	EVEN	open terrain_plants#grass	2.9 5.6
+stage/grass.rs	GREEN	open terrain_plants#grass	0.25 0.7
+stage/grass.rs	LOWEST	own picture	
+stage/grass.rs	OTHERS	open terrain_plants#grass	3
+stage/grass.rs	PATCH	own picture	
+stage/grass.rs	PLENTY	open terrain_plants#grass	0.0001 0.00024
+stage/grass.rs	STAND	open terrain_plants#grass	12.0
+stage/grass.rs	STEEPEST	open terrain_plants#grass	50.0
+stage/grass.rs	STEP	open terrain_plants#grass	0.6
+stage/grass.rs	grow	open terrain_plants#grass	11 12 13
+stage/grass.rs	tuft	open terrain_plants#grass	14 15 0.7 16
+stage/ground.rs	EDGE	program spawning#missing	24.0
+stage/ground.rs	PIECE	own search	
+stage/ground.rs	REPEATS	open terrain_generator#layers	40.0
+stage/ground.rs	SECOND	file mb.fx	1.237
+stage/ground.rs	build	own picture	
+stage/ground.rs	chance	own picture	
+stage/ground.rs	soils	own picture	
+stage/ground.rs	waves	own picture	
+stage/icon.rs	ARROWS	file header_items.py	5
+stage/icon.rs	BODY	file header_items.py	13
+stage/icon.rs	BOLTS	file header_items.py	6
+stage/icon.rs	BOOK	file header_items.py	20
+stage/icon.rs	BOW	file header_items.py	8
+stage/icon.rs	CROSSBOW	file header_items.py	9
+stage/icon.rs	FILLS	program screens#pictures	0.95
+stage/icon.rs	FINER	own picture	
+stage/icon.rs	FOOT	file header_items.py	14
+stage/icon.rs	GOODS	file header_items.py	11
+stage/icon.rs	HEAD	file header_items.py	12
+stage/icon.rs	HORSE	file header_items.py	1
+stage/icon.rs	ONE_HANDED	file header_items.py	2
+stage/icon.rs	POLEARM	file header_items.py	4
+stage/icon.rs	SHIELD	file header_items.py	7
+stage/icon.rs	THROWN	file header_items.py	10
+stage/icon.rs	WORN	program screens#pictures	1 12 13 14 15 19
+stage/icon.rs	brightness	program screens#pictures	0.25 1.25
+stage/icon.rs	fills	program screens#pictures	1.6 0.3
+stage/icon.rs	lies	program screens#pictures	20 numbers, 0f828446
+stage/looks.rs	ABOVE	own picture	
+stage/looks.rs	ASIDE	own picture	
+stage/looks.rs	EDGE	own picture	
+stage/looks.rs	LARGE	own picture	
+stage/looks.rs	REACH	own picture	
+stage/looks.rs	SQUARE	own picture	
+stage/looks.rs	STEP	own picture	
+stage/looks.rs	color	own picture	
+stage/looks.rs	halved	own picture	
+stage/looks.rs	linear	public sRGB	0.04045 12.92 0.055 1.055 2.4
+stage/looks.rs	new	own picture	
+stage/looks.rs	stored	public sRGB	0.003_130_8 12.92 1.055 2.4 0.055
+stage/map.rs	BANNERS	own names	
+stage/map.rs	BATTLES	own names	
+stage/map.rs	CLOTH_MOVES	program map_parties#icons	2000.0
+stage/map.rs	EXTRAS	own names	
+stage/map.rs	FIRST_MOMENT	program map_parties#icons	100.0
+stage/map.rs	HUNDREDTHS	own unit	
+stage/map.rs	MOMENTS	program map_parties#icons	40.0
+stage/map.rs	PARTIES	own names	
+stage/map.rs	SEA_SPEED	program map_light#water	0.0 0.02
+stage/map.rs	SHADOWS	open map_light#sun	200.0
+stage/map.rs	SOFT	open map_light#sun	0.25
+stage/map.rs	WAVES_A_SECOND	open map_light#water	15.0
+stage/map.rs	flames	open map_parties#icons	4096.0
+stage/map.rs	of_party	program map_parties#icons	0.05
+stage/map_ground.rs	BEACH	program map_light#ground	1.5
+stage/map_ground.rs	BEACH_BEGINS	program map_light#ground	1.51
+stage/map_ground.rs	FAR_FROM_COAST	program map_light#ground	1000.0
+stage/map_ground.rs	FOAM	own names	
+stage/map_ground.rs	FOAM_LIFTS	program map_light#ground	0.01 0.03
+stage/map_ground.rs	LIFT	own search	
+stage/map_ground.rs	OCEAN	file header_terrain_types.py	0
+stage/map_ground.rs	PIECE	own search	
+stage/map_ground.rs	PLAIN	file header_terrain_types.py	3
+stage/map_ground.rs	REVERSE_FOAM	own names	
+stage/map_ground.rs	RIVER	file header_terrain_types.py	6
+stage/map_ground.rs	RUNS_BACK	program map_light#ground	0.25
+stage/map_ground.rs	SEA	file header_terrain_types.py	0
+stage/map_ground.rs	SHORE	own names	
+stage/map_ground.rs	SNOW	file header_terrain_types.py	4 4
+stage/map_ground.rs	STEPPE	file header_terrain_types.py	2
+stage/map_ground.rs	STEPS_FROM_COAST	program map_light#ground	10
+stage/map_ground.rs	coats	program map_light#ground	3.0 3.0
+stage/map_ground.rs	lay	program map_light#ground	10.0
+stage/map_ground.rs	look	program map_light#ground	6.0 5.0 6.0 0.7 0.01 0.85 0.9 0.65 0.85 0.7
+stage/map_ground.rs	new	file header_terrain_types.py	11 10 12 13
+stage/map_ground.rs	of	file header_terrain_types.py	15 10 12 5 13 5 7 8 9 7
+stage/map_ground.rs	spots	program map_light#ground	0.6 9.0 6810.0 7.0 2917.0 4.0 917.0 0.86 0.89 2.1 0.87 0.6
+stage/map_ground.rs	uv	program map_light#ground	6.0 0.7 10.0 0.4 0.7 2.3 0.3 5.3 0.6
+stage/map_light.rs	LOWEST	program map_light#sun	20.0
+stage/map_light.rs	RISES	program map_light#sun	30.0
+stage/map_light.rs	SETTLES	program map_light#sun	0.9
+stage/map_light.rs	SUN	program map_light#sun	0.8 0.6 1.0
+stage/map_light.rs	default	program map_light#sun	0.48 0.47 0.35 0.37 0.4 0.8
+stage/map_light.rs	fog	program map_light#fog	0.08 0.4 10.0 0.9 1.7 0.94 1.6 0.98 1.5
+stage/map_light.rs	light	program map_light#sun	256.0 255.0 2.2
+stage/map_light.rs	of	program map_light#sun	20 numbers, a3d7c52a
+stage/map_light.rs	towards_light	program map_light#sun	12.0 0.1 24.0
+stage/map_trees.rs	trees	program map_light#trees	0.2
+stage/place.rs	REACH	program scene_weather#point-lights	10.0
+stage/place.rs	WAVES	open scene_weather#rain	20.0
+stage/place.rs	floor	own picture	
+stage/place.rs	sky	open scene_weather#sky	5 6 18 19 100 25 50
+stage/place.rs	water	own picture	
+stage/remade.rs	EDGE	own picture	
+stage/remade.rs	FETCHERS	own picture	
+stage/remade.rs	ROUGH	own picture	
+stage/remade.rs	SEEN_THROUGH	own picture	
+stage/remade.rs	has_holes	own picture	
+stage/resources.rs	COARSE	program tables/resource_flags	0x8_0000
+stage/resources.rs	EVEN_LIGHT	program tables/resource_flags	0x40
+stage/resources.rs	new	own unit	
+stage/resources.rs	surface_of	program tables/resource_flags	8.0 136.0 251.0 7 256.0 256.0 8
+stage/scene.rs	default	own demo	
+stage/shelf.rs	AT_ONCE	own search	
+stage/shelf.rs	PATIENCE	own search	
+stage/shelf.rs	RIM	own look	
+stage/shelf.rs	mixed	program tables/resource_flags	7
+stage/shelf.rs	square	own picture	
+stage/sky.rs	BELOW	own picture	
+stage/sky.rs	SIZE	own picture	
+stage/sky.rs	decode_bc1	public BC1 and IEEE 754	8 255 11 5 5 6 5
+stage/sky.rs	half	public BC1 and IEEE 754	65504.0
+stage/sky.rs	turned	own picture	
+stage/solid.rs	FOR_SOLDIERS	program tables/scene_prop_flags	8
+stage/solid.rs	SIDES	own search	
+stage/solid.rs	UNSEEN	program tables/scene_prop_flags	9 10 12 13 14
+stage/stage.rs	CARRIED	file header_operations.py	17
+stage/stage.rs	COARSER	open missing	0.12 0.05 0.022 0.011
+stage/stage.rs	HELD	file header_operations.py	9
+stage/stage.rs	SQUAD	own picture	
+stage/stage.rs	TINY	open missing	0.0015
+stage/stage.rs	WAVES_A_SECOND	open scene_weather#rain	15.0
+stage/stage.rs	linear	public sRGB	255 255.0 0.04045 12.92 0.055 1.055 2.4 16 8
+stage/stage.rs	looks	own picture	
+stage/stage.rs	number_of	file header_operations.py	6 7 22 23
+stage/stage.rs	reach	own picture	
+stage/tableau.rs	AWAY	open tableaus#size	200.0
+stage/tableau.rs	PICTURES	own picture	
+stage/tableau.rs	scene	open tableaus#size	1e-3 100.0 100.0 0.1 170.0 3000.0
+stage/techniques.rs	straight	own picture	
+stage/visuals.rs	FOGGY	own picture	
+stage/visuals.rs	light	program scene_weather#point-lights	10.0
+stage/visuals.rs	weights	own picture	
+terrain/code.rs	DESERT	file header_terrain_types.py	5
+terrain/code.rs	DESERT_FOREST	file header_terrain_types.py	13
+terrain/code.rs	FOREST	file header_terrain_types.py	11
+terrain/code.rs	MOUNTAIN	file header_terrain_types.py	1
+terrain/code.rs	PLAIN	file header_terrain_types.py	3
+terrain/code.rs	SNOW	file header_terrain_types.py	4
+terrain/code.rs	SNOW_FOREST	file header_terrain_types.py	12
+terrain/code.rs	STEPPE	file header_terrain_types.py	2
+terrain/code.rs	STEPPE_FOREST	file header_terrain_types.py	10
+terrain/code.rs	from_str	program terrain_generator#code	48 8 16
+terrain/dice.rs	number	public TerrainGen	214_013 2_531_011
+terrain/dice.rs	share	public TerrainGen	15_817 15_817.0
+terrain/finish.rs	SEEN	public TerrainGen	0.4
+terrain/finish.rs	TINT	open terrain_generator#layers	15.0
+terrain/finish.rs	TINT_SPREAD	open terrain_generator#layers	0.04
+terrain/finish.rs	kinds	program terrain_generator#layers	0.26 0.19
+terrain/finish.rs	level	program terrain_generator#heights	0.999
+terrain/finish.rs	rough_rock	public TerrainGen	0.7
+terrain/finish.rs	shares	public TerrainGen	10_000.0 12.0 15.0 0.6 4.5 0.7 0.99
+terrain/finish.rs	smooth	public TerrainGen	10.0 0.2 0.6
+terrain/finish.rs	squares	public TerrainGen	0.25
+terrain/finish.rs	tint	open terrain_generator#layers	10_000.0 0.6 0.76 0.65 0.991 0.0265 0.0065 0.998 0.0285 0.006 0.8
+terrain/hills.rs	edge	public TerrainGen	7.0 10.0 13.0 3.2 40.0 0.6 0.4
+terrain/hills.rs	hill	public TerrainGen	0.01
+terrain/hills.rs	hills	public TerrainGen	13 numbers, a9716643
+terrain/hills.rs	valleys	public TerrainGen	1.5 0.2 1.5 10_000.0 100.0 0.6 9.0 0.45 0.1
+terrain/lib.rs	AROUND	public TerrainGen	16 numbers, 58710432
+terrain/lib.rs	BROWN_STONE	public TerrainGen	1
+terrain/lib.rs	DESERT	public TerrainGen	6
+terrain/lib.rs	EARTH	public TerrainGen	1 5
+terrain/lib.rs	FEWEST_SQUARES	public TerrainGen	40
+terrain/lib.rs	FOREST	public TerrainGen	7
+terrain/lib.rs	GRAY_STONE	public TerrainGen	0
+terrain/lib.rs	GREEN	public TerrainGen	2
+terrain/lib.rs	LAYERS	public TerrainGen	15
+terrain/lib.rs	PEBBLES	public TerrainGen	8
+terrain/lib.rs	RIVER_BED	public TerrainGen	3
+terrain/lib.rs	ROCK	public TerrainGen	0
+terrain/lib.rs	SNOW	public TerrainGen	4
+terrain/lib.rs	STEPPE	public TerrainGen	3
+terrain/lib.rs	TURF	public TerrainGen	2
+terrain/noise.rs	ORDER	public TerrainGen	256 numbers, 7c3e0b96
+terrain/noise.rs	SLOPES	public TerrainGen	768 numbers, 12406f32
+terrain/noise.rs	layered	public TerrainGen	0.61
+terrain/noise.rs	weight	public TerrainGen	3.0
+terrain/river.rs	END	public TerrainGen	3
+terrain/river.rs	LONGEST	own limit	
+terrain/river.rs	NEAR	public TerrainGen	20
+terrain/river.rs	banks	public TerrainGen	0.7
+terrain/river.rs	ending	public TerrainGen	0.7
+terrain/river.rs	flow	public TerrainGen	16 numbers, 667823db
+terrain/river.rs	river	public TerrainGen	3.5 3.1 2.1 5 5 6 5 6 5 6 2.3 1.3

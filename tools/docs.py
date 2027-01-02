@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Checks that every page exists in English and in Chinese, that both say the same in the same
-places, and that every link leads somewhere. Run it in the root: python3 tools/docs.py"""
+places, that every link leads somewhere, and that every number in the code says where it comes from, see `origins.py`.
+Run it in the root: python3 tools/docs.py"""
 
 import pathlib
 import re
 import sys
+
+import origins
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HAN = re.compile(r"[\u4e00-\u9fff]")
@@ -86,7 +89,8 @@ def main():
         faults += compare(name, english, chinese)
         faults += [fault for path in (english, chinese) if path.exists() for fault in links(path)]
     faults += reached()
-    print("\n".join(faults) or "every page is there in both languages, and every link works")
+    faults += sorted(origins.problems())
+    print("\n".join(faults) or "every page is there in both languages, every link works, and every number has an origin")
     return bool(faults)
 
 

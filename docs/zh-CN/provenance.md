@@ -36,6 +36,8 @@ WSE2 加的操作，看 [WSE2](https://github.com/Ruslan-700/WSE2-Releases) 公�
 
 先读懂规则，再写自己的代码，不整段照抄。代码里注明规则来自哪一份，并列进 [THIRD_PARTY.md](../../THIRD_PARTY.md)。
 
+[`tools/origins.tsv`](../../tools/origins.tsv) 写明代码里的每个数从哪里来：游戏的文件、程序说明的哪一部分、公开的源码，或者原版没有、由引擎自己定的。以 `open` 开头的还没有照原版核对，只会越来越少。有数没写进去，`python3 tools/docs.py` 就不通过。怎样添加，见 [`tools/origins.py`](../../tools/origins.py) 开头。
+
 <a id="limits"></a>
 ## 不能用的
 
