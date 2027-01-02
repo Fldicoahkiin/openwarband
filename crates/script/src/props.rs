@@ -150,7 +150,7 @@ impl Machine {
             (id, frame.at, goes.with_z(0.0).normalize_or_zero())
         };
         let all: Vec<_> = agents.iter().filter(on_foot).map(of).collect();
-        let (begun, near) = (self.count(), mission.walking.radius + AGAINST);
+        let (begun, near) = (self.count(), openwarband_mission::walking::WIDE[1] + AGAINST);
         let before = std::mem::take(&mut self.scene.touching);
         for (id, at, goes) in all {
             if self.takes_too_long(begun) {

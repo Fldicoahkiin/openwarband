@@ -316,7 +316,7 @@ impl Mission {
             horse: blow.horse.is_some(),
             kick: blow.how.kick,
             crushed: blow.how.crushed,
-            always: false,
+            always: blow.how.falls,
             along: blow.along,
         };
         let doing = &self.agents.doing[to];
@@ -355,6 +355,7 @@ impl Mission {
         }
         if let Some(push) = reaction.push {
             self.push(to, push);
+            self.agents.strides[to].pushed_by = Some(blow.by);
         }
     }
 

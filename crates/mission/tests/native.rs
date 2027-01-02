@@ -3,8 +3,8 @@
 use glam::Vec3;
 use openwarband_assets::Library;
 use openwarband_mission::{
-    Arrival, FIGHTING, Fighting, Frame, Gear, Ground, Item, Kind, Level, Mission, Origin, Rulebook,
-    STEP, Side, Touch, Way,
+    Arrival, FIGHTING, Fighting, Footing, Frame, Gear, Ground, Item, Kind, Level, Mission, Origin,
+    Rulebook, STEP, Side, Touch, Walk, Way,
 };
 use openwarband_module::Settings;
 use openwarband_table::Parameters;
@@ -108,8 +108,8 @@ fn weapons_of_the_original_hit_where_they_should() {
 struct Wall(f32);
 
 impl Ground for Wall {
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        Level.walk(foot, radius, way)
+    fn walk(&self, walk: &Walk) -> Footing {
+        Level.walk(walk)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

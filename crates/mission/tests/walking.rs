@@ -2,8 +2,9 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_mission::{
-    Actions, AgentId, Arrival, Frame, Gear, Ground, Item, ItemKind, Kind, Law, Level, Mission,
-    Origin, Rulebook, STEP, Side, Touch,
+    Actions, AgentId, Arrival, Footing, Frame, Gear, Ground, Item, ItemKind, Kind, Law, Level,
+    Mission, Origin, Rulebook, STEP, Side, Touch, Walk,
+    walking::{self, Turn},
 };
 use std::{
     cell::Cell,
@@ -72,8 +73,11 @@ fn rules() -> Rulebook {
     Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt", ITEMS)))
 }
 
-/// Metres a second of somebody without any attributes who carries only that.
-const WITH_A_SWORD: f32 = 3.42;
+/// Metres a second of somebody without any attributes who carries only that: 1.5 kilograms, and 2.5 x 1.5 x 0.95 more because it
+/// is in his hand. That is 2.5 x (0.9 + 25 x 0.7 / (load + 70)).
+const WITH_A_SWORD: f32 = 2.832_83;
+/// Whoever has run ahead for three seconds is so much faster.
+const SPRINTS: f32 = 1.2;
 
 struct Field(Mission);
 
@@ -127,12 +131,13 @@ impl Field {
 
 #[test]
 fn each_way_has_its_own_movement_and_speed() {
+    // To a side he is slower than 2.32 metres a second, so that he only walks.
     let ways = [
-        ((0.0, 1.0), "run_forward_onehanded", 1.0),
-        ((1.0, 1.0), "run_forward_right_onehanded", 0.85),
-        ((1.0, 0.0), "run_right_onehanded", 0.83),
-        ((-1.0, 0.0), "run_left_onehanded", 0.83),
-        ((-1.0, 1.0), "run_forward_left_onehanded", 0.85),
+        ((0.0, 1.0), "run_forward_onehanded", SPRINTS),
+        ((1.0, 1.0), "run_forward_right_onehanded", 0.85 * SPRINTS),
+        ((1.0, 0.0), "walk_right_onehanded", 0.85),
+        ((-1.0, 0.0), "walk_left_onehanded", 0.85),
+        ((-1.0, 1.0), "run_forward_left_onehanded", 0.85 * SPRINTS),
         ((0.0, -1.0), "walk_backward_onehanded", 0.75),
         ((1.0, -1.0), "walk_backward_right_onehanded", 0.75),
         ((-1.0, -1.0), "walk_backward_left_onehanded", 0.75),
@@ -143,15 +148,15 @@ fn each_way_has_its_own_movement_and_speed() {
         field.step(0.1);
         assert_eq!(field.legs(id), "stand_single");
         field.go(id, right, ahead);
-        // The first two seconds are slower.
         field.step(4.0);
         assert_eq!(field.legs(id), name);
         let before = field.at(id);
         field.step(1.0);
-        let gone = field.at(id) - before;
-        assert!((gone.length() - WITH_A_SWORD * share).abs() < 0.03, "{name}: {gone}");
-        let way = Vec2::new(right, ahead).normalize();
-        assert!(gone.xy().normalize().distance(way) < 0.01, "{name}: {gone}");
+        let gone = (field.at(id) - before).xy();
+        // Nobody goes as fast to a side as ahead.
+        let way = Vec2::new(right, ahead).normalize() * Vec2::new(0.95, 1.0);
+        let wanted = way * WITH_A_SWORD * share;
+        assert!(gone.distance(wanted) < 0.01, "{name}: {gone} instead of {wanted}");
     }
 }
 
@@ -159,22 +164,34 @@ fn each_way_has_its_own_movement_and_speed() {
 fn he_walks_where_he_looks_and_turns_there_as_fast_as_he_can() {
     let mut field = Field::new();
     let id = field.man(0.0, 0.0);
+    let yaw = |field: &Field| field.0.agents.bodies[id].yaw;
     field.0.agents.controls[id].look.x = FRAC_PI_2;
     field.step(0.2);
-    assert!((field.0.agents.bodies[id].yaw - 0.9).abs() < 0.02);
-    assert_eq!(field.legs(id), "turn_left_single");
-    field.step(0.3);
-    assert!((field.0.agents.bodies[id].yaw - FRAC_PI_2).abs() < 1e-5);
-    assert_eq!(field.legs(id), "stand_single");
+    // The body of a player stays as it is until he does something.
+    assert_eq!((yaw(&field), field.legs(id)), (0.0, "stand_single"));
     field.go(id, 0.0, 1.0);
+    let who = Turn { is_player: true, is_busy: true, ..Turn::default() };
+    let look = Vec2::X * FRAC_PI_2;
+    let wanted = (0..12).fold(0.0, |yaw, _| walking::turned(yaw, look, &who, STEP));
+    field.step(0.2);
+    assert!((yaw(&field) - wanted).abs() < 1e-4, "{} instead of {wanted}", yaw(&field));
+    // Six radians a second at least, and the more the closer he is to it.
+    assert!((1.1..FRAC_PI_2).contains(&wanted), "{wanted}");
     field.step(3.0);
     // A quarter to the left of Y is against X.
-    assert!(field.at(id).x < -7.0 && field.at(id).y.abs() < 0.01, "{}", field.at(id));
+    assert!(field.at(id).x < -7.0 && field.at(id).y < 0.5, "{}", field.at(id));
     // The shorter way round.
     field.0.agents.bodies[id].yaw = PI - 0.1;
     field.0.agents.controls[id].look.x = 0.1 - PI;
     field.step(0.1);
-    assert!((field.0.agents.bodies[id].yaw + PI - 0.1).abs() < 1e-3);
+    assert!(yaw(&field).abs() > PI - 0.1, "{}", yaw(&field));
+    // Whoever is steered by nobody turns on the spot.
+    field.go(id, 0.0, 0.0);
+    field.step(1.0);
+    field.0.agents.minds[id].steered = false;
+    field.0.agents.controls[id].look.x = 1.0;
+    field.step(0.1);
+    assert_eq!(field.legs(id), "turn_right_single");
 }
 
 #[test]
@@ -194,13 +211,13 @@ fn the_legs_of_somebody_who_walks_go_round_by_the_way_that_he_goes() {
     };
     field.go(id, 0.0, 1.0);
     let (ahead, far) = rounds(&mut field, 5.0);
-    assert!((far / ahead - 1.48).abs() < 0.02, "{far} m in {ahead} rounds");
+    assert!((far / ahead - 1.5).abs() < 0.02, "{far} m in {ahead} rounds");
     field.go(id, 0.0, 0.0);
     field.step(1.0);
-    // Backwards they go round the other way.
+    // Backwards they go round the other way, and not as often.
     field.go(id, 0.0, -1.0);
     let (back, far) = rounds(&mut field, 5.0);
-    assert!((far / back + 1.48).abs() < 0.02, "{far} m in {back} rounds");
+    assert!((far / back + 1.5 / 0.7).abs() < 0.03, "{far} m in {back} rounds");
 }
 
 #[test]
@@ -249,30 +266,34 @@ fn nobody_is_in_the_place_of_somebody_else() {
         others.map(|(_, at)| at.distance(all[n])).fold(f32::MAX, f32::min)
     };
     let closest = (0..all.len()).map(nearest).fold(f32::MAX, f32::min);
-    assert!((0.55..0.72).contains(&closest), "{closest} m apart");
+    // Nobody pushes anybody aside. Two who go at the same time may come closer by what both do in a step.
+    let both = 2.0 * WITH_A_SWORD * SPRINTS * STEP;
+    assert!((0.74 - both..0.75).contains(&closest), "{closest} m apart");
     let farthest = all.iter().map(|at| at.distance(field.at(stands))).fold(0.0, f32::max);
     assert!(farthest < 4.0, "{farthest} m away");
-    // Two who are put into the same place come apart, too.
-    let (one, other) = (field.man(50.0, 0.0), field.man(50.0, 0.0));
+    // Two who are put into the same place stay there until one of them goes away.
+    let (one, other) = (field.man(50.0, 0.0), field.man(50.0, 0.2));
     field.step(0.5);
-    assert!((field.at(one).distance(field.at(other)) - 0.71).abs() < 0.01);
+    assert_eq!(field.at(one).distance(field.at(other)), 0.2);
+    field.go(other, 0.0, 1.0);
+    field.step(0.5);
+    assert!(field.at(one).distance(field.at(other)) > 0.9);
 }
 
 #[test]
-fn whoever_does_a_step_once_more_makes_room_as_in_any_other_step() {
+fn whoever_does_a_step_once_more_stops_before_others_as_in_any_other_step() {
     let mut field = Field::new();
-    let (stays, moves) = (field.man(0.0, 0.0), field.man(0.0, 0.3));
-    field.0.agents.bodies[stays].fixed = true;
-    let apart = |field: &Field| field.at(stays).distance(field.at(moves));
-    let before = apart(&field);
+    let (stays, moves) = (field.man(0.0, 0.0), field.man(0.0, -0.74));
     // In a mission that has not had a step yet, and in one where somebody has come since the last one.
-    field.0.replay(moves, &Level);
-    let first = apart(&field);
-    assert!(first > before, "{first}");
+    field.go(moves, 0.0, 1.0);
+    (0..30).for_each(|_| field.0.replay(moves, &Level));
+    assert!((field.at(stays).distance(field.at(moves)) - 0.74).abs() < 1e-3);
+    field.go(moves, 0.0, 0.0);
     field.step(1.0);
-    let (new, other) = (field.man(5.0, 0.0), field.man(5.0, 0.3));
-    field.0.replay(other, &Level);
-    assert!(field.at(new).distance(field.at(other)) > 0.3);
+    let (new, other) = (field.man(5.0, 0.0), field.man(5.0, -1.0));
+    field.go(other, 0.0, 1.0);
+    (0..60).for_each(|_| field.0.replay(other, &Level));
+    assert!((field.at(new).distance(field.at(other)) - 0.74).abs() < 1e-3);
 }
 
 #[test]
@@ -292,7 +313,7 @@ fn a_rider_who_does_a_step_once_more_gets_where_he_has_got_before() {
 #[test]
 fn whoever_must_not_move_stays_and_the_others_go_around_him() {
     let mut field = Field::new();
-    let (fixed, walks) = (field.man(0.0, 0.0), field.man(0.1, -3.0));
+    let (fixed, walks) = (field.man(0.0, 0.0), field.man(0.2, -3.0));
     field.0.agents.bodies[fixed].fixed = true;
     field.go(walks, 0.0, 1.0);
     field.step(4.0);
@@ -308,9 +329,9 @@ struct Floor {
 }
 
 impl Ground for Floor {
-    fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
+    fn walk(&self, walk: &Walk) -> Footing {
         self.walks.set(self.walks.get() + 1);
-        (foot + way).with_z(self.high)
+        Footing::level((walk.foot + walk.way).with_z(self.high))
     }
 
     fn changes(&self) -> Option<u64> {
@@ -327,7 +348,7 @@ impl Ground for Floor {
 }
 
 #[test]
-fn whoever_stands_still_asks_for_the_ground_again_when_it_or_he_has_changed() {
+fn whoever_stands_still_asks_for_the_ground_again_when_it_has_changed() {
     let mut field = Field::new();
     let stands = field.man(0.0, 0.0);
     let mut floor = Floor { high: 0.0, changes: 1, walks: Cell::new(0) };
@@ -341,9 +362,6 @@ fn whoever_stands_still_asks_for_the_ground_again_when_it_or_he_has_changed() {
     (floor.high, floor.changes) = (0.5, 2);
     assert_eq!(steps(&mut field, &floor), 2);
     assert_eq!(field.at(stands).z, 0.5);
-    // He gets larger.
-    field.0.walking.radius *= 2.0;
-    assert_eq!(steps(&mut field, &floor), 1);
     // He goes, and stands still somewhere else.
     field.go(stands, 0.0, 1.0);
     assert_eq!(steps(&mut field, &floor), 10);
@@ -355,13 +373,17 @@ fn a_horse_goes_where_its_rider_wants() {
     let (man, horse) = (field.man(0.0, 0.0), field.add(Kind::Horse, 1, Vec3::ZERO));
     field.0.agents.mount(man, Some(horse));
     field.go(man, 0.0, 1.0);
-    field.step(4.0);
+    // It starts at 0.04 x 39 x 25 / 27 metres a second, and gets to 0.19 x 41.
+    field.step(STEP);
+    assert!((field.0.agents.bodies[horse].speed.y - 1.444).abs() < 1e-3);
+    field.step(12.0);
+    assert!((field.0.agents.bodies[horse].speed.y - 7.79).abs() < 1e-3);
     assert_eq!(field.at(man), field.at(horse));
     assert!(field.at(horse).y > 10.0, "{}", field.at(horse));
     assert_eq!((field.legs(man), field.legs(horse)), ("ride_4", "horse_pace_4"));
-    // Without a rider it stands still.
+    // Without a rider it comes to a stop.
     field.0.agents.mount(man, None);
-    field.step(2.0);
+    field.step(4.0);
     assert_eq!(field.legs(horse), "horse_stand");
 }
 
@@ -413,11 +435,13 @@ fn what_he_can_and_carries_makes_him_faster_or_slower_as_in_the_original() {
         (10, 5, 21.0, 3.772),
         (10, 5, 24.0, 3.739),
     ];
-    for (agility, athletics, weight, speed) in SEEN {
+    for (agility, athletics, weight, seen) in SEEN {
         let mut rules = rules();
-        rules.items[0].weight = weight;
+        rules.items[0].weight = 0.0;
+        rules.items.push(ItemKind { weight, ..rules.items[0].clone() });
         let mut field = Field(Mission::new(Arc::new(rules), 0, 0));
         let id = field.man(0.0, 0.0);
+        field.0.agents.gear[id].items[4] = Some(Item::new(&field.0.rules.items, 2, 0));
         let able = &mut field.0.agents.able[id];
         (able.agility, able.athletics) = (agility, athletics);
         field.go(id, 0.0, 1.0);
@@ -425,6 +449,9 @@ fn what_he_can_and_carries_makes_him_faster_or_slower_as_in_the_original() {
         let before = field.at(id);
         field.step(1.0);
         let own = field.at(id).distance(before);
-        assert!((own / speed - 1.0).abs() < 0.006, "{agility} {athletics} {weight}: {own}");
+        let skilled = 0.7 * agility as f32 + 3.0 * athletics as f32 + 25.0;
+        let wanted = 2.5 * (0.9 + skilled * 0.7 / (weight + 70.0)) * SPRINTS;
+        assert!((own - wanted).abs() < 0.005, "{agility} {athletics} {weight}: {own}");
+        assert!((wanted / seen - 1.0).abs() < 0.015, "{wanted}, and {seen} was seen");
     }
 }

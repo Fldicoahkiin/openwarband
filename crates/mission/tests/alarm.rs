@@ -2,8 +2,8 @@
 
 use glam::{Vec2, Vec3};
 use openwarband_mission::{
-    Actions, AgentId, Arrival, Frame, Gear, Ground, Item, ItemKind, Kind, Level, Mission, Origin,
-    Rulebook, STEP, Side, Touch, behavior,
+    Actions, AgentId, Arrival, Footing, Frame, Gear, Ground, Item, ItemKind, Kind, Level, Mission,
+    Origin, Rulebook, STEP, Side, Touch, Walk, behavior,
 };
 use std::{cell::Cell, f32::consts::PI, sync::Arc};
 
@@ -66,8 +66,8 @@ fn go(mission: &mut Mission, ground: &dyn Ground, seconds: f32) {
 struct Wall(Cell<usize>);
 
 impl Ground for Wall {
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        Level.walk(foot, radius, way)
+    fn walk(&self, walk: &Walk) -> Footing {
+        Level.walk(walk)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

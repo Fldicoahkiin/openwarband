@@ -447,8 +447,8 @@ pub const FUNCTIONS: &[Function] = &[
             text("", ""),
         ),
         text: text(
-            "Moves something that walks. It slides along walls, goes up and down steps of up to 56 cm and slopes of up to 62 degrees like the people of the original, stays on the ground in between, and goes nowhere where its head has no room. A wall ahead stops it with its middle `radius` away. At its sides it is narrower, 85 % of that, so with a radius of 0.355 it passes between two walls that are 61 cm apart.",
-            "移动一个会走路的东西。它沿着墙滑，上下 56 厘米以内的台阶和 62 度以内的斜坡，和原版的人一样，途中一直贴着地面，头顶不够高的地方过不去。正面碰到墙时，中心离墙 `radius` 停下。两侧窄一些，是它的 85%，所以半径 0.355 时能从相距 61 厘米的两面墙中间过去。",
+            "Moves something that walks. It slides along walls and edges, goes up and down steps and slopes, stays on the ground in between, and goes nowhere where its head has no room. Every wall stays `radius` away from its middle, so a gap has to be twice as wide. People of the original have a radius of 0.3, and a height of 1.75 if they are of the usual size. With these it gets up steps of 52 cm and slopes of 66 degrees, and the more the higher it is.",
+            "移动一个会走路的东西。它沿着墙和棱滑，上下台阶和斜坡，途中一直贴着地面，头顶不够高的地方过不去。墙离它的中心始终有 `radius` 远，所以缝要有两倍宽才过得去。原版的人半径 0.3，普通体型高 1.75。用这两个数时，能上 52 厘米的台阶和 66 度的斜坡；越高的东西能上的越多。",
         ),
         changes: false,
     },

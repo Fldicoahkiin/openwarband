@@ -84,6 +84,8 @@ pub mod itp {
     pub const EXTRA_PENETRATION: u64 = 0x1000_0000_0000;
     pub const CANT_RELOAD_WHILE_MOVING: u64 = 0x4000_0000_0000;
     pub const IS_PIKE: u64 = 0x2_0000_0000_0000;
+    /// A horse that cannot jump. `header_items.py` has no name for it.
+    pub const IS_CARRIAGE: u64 = 0x80_0000_0000_0000;
     pub const HAS_UPPER_STAB: u64 = 0x20_0000_0000_0000;
     /// Only WSE2 has it, by `header_items_addon.py`.
     pub const CRUSH_THROUGH_ANY_DIRECTION: u64 = 0x2000_0000_0000_0000;
@@ -293,11 +295,19 @@ impl Item {
         changed(own.max(0), if kind.what == ItemType::Horse { 0 } else { thicker })
     }
 
-    /// How hard a horse is that runs into somebody.
-    pub fn charge(&self, kinds: &[ItemKind]) -> i32 {
+    /// The speed, the maneuver and the charge of a horse.
+    pub fn as_horse(&self, kinds: &[ItemKind]) -> [i32; 3] {
         let change = HORSE_CHANGES.iter().find(|(modifier, _)| *modifier == self.modifier);
-        let harder = change.map_or(0, |(_, [.., harder])| *harder);
-        self.of(kinds).map_or(0, |kind| changed(kind.thrust.points, harder))
+        let [faster, quicker, harder] = change.map_or([0; 3], |(_, change)| *change);
+        self.of(kinds).map_or([0; 3], |kind| {
+            let own =
+                [(kind.missile_speed, faster), (kind.speed, quicker), (kind.thrust.points, harder)];
+            own.map(|(own, by)| changed(own, by))
+        })
+    }
+
+    pub fn charge(&self, kinds: &[ItemKind]) -> i32 {
+        self.as_horse(kinds)[2]
     }
 
     pub fn most_ammo(&self, kinds: &[ItemKind]) -> i32 {

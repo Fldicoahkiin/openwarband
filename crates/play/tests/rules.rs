@@ -44,7 +44,7 @@ fn mission() -> Mission {
             kind: Kind::Human,
             origin: Origin { troop: 1, party: -1, entry: 0, dna: 0 },
             able: Able::default(),
-            at: Frame::upright(Vec3::Y * 60.0 * team as f32, 0.0),
+            at: Frame::upright(Vec3::new(10.0, 60.0, 0.0) * team as f32, 0.0),
             health: 50.0,
             side: Side { team, group: team, ..Side::default() },
             gear,
@@ -63,7 +63,11 @@ fn game(folder: &Folder, module: Small, plugin: &str) -> Play {
     options.folders = vec![folder.0.join("plugins")];
     let mut module = Module::open(&folder.0.join("modules/Small")).unwrap();
     module.machine.mission = Some(Box::new(mission()));
-    let enter = |world: &mut World| world.enter(module);
+    let enter = |world: &mut World| {
+        world.enter(module);
+        let corners = [[-90.0, -90.0], [90.0, -90.0], [0.0, 200.0]];
+        world.scene.add_shape(&corners.map(|[x, y]| Vec3::new(x, y, 0.0)), "grass");
+    };
     let mut play = Play::new(Host::with_world(options, enter).unwrap());
     steps(&mut play, 1);
     play
@@ -92,7 +96,7 @@ print(game.rules.speed ~= nil, game.rules.damage)";
     assert_eq!(deciders(&play, Rule::Speed), [Decider::Plugin("test".into()), Decider::Engine]);
     steps(&mut play, 180);
     let [own, other] = fast(&play);
-    assert!((own - 1.5).abs() < 0.01 && other > 3.0, "{own} and {other}");
+    assert!((own - 1.5).abs() < 0.01 && other > 2.8, "{own} and {other}");
 }
 
 #[test]
@@ -152,7 +156,7 @@ end)";
     assert_eq!(deciders(&play, Rule::Speed), [script.clone(), Decider::Engine]);
     steps(&mut play, 180);
     let [own, other] = fast(&play);
-    assert!((own - 2.0).abs() < 0.01 && other > 3.0, "{own} and {other}");
+    assert!((own - 2.0).abs() < 0.01 && other > 2.8, "{own} and {other}");
     // What the script leaves in a register is not seen elsewhere.
     let first = play.plugins.world().module.as_ref().unwrap().machine.state.registers[0];
     assert_eq!(first, 0);

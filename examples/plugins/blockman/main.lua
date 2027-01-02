@@ -1,9 +1,9 @@
 -- A man of six blocks who walks and jumps: W A S D, space and the mouse. He is as wide and as fast as
 -- the people of the original, and jumps as high, see docs/measurements.md.
 
-local wide, tall, jump, gravity = 0.355, 1.635, 4.44, 9.8 -- how near he gets to a wall, and how low a beam can be
--- He begins at 0.86 of his speed, gets faster after two seconds, and could stop 2.1 times in a second.
-local brisk, faster, quick = 0.86, 0.175, 2.1
+local wide, tall, jump, gravity = 0.3, 1.75, 4.5, 9.8 -- how near he gets to a wall, and how low a beam can be
+-- He begins at 1 / 1.2 of his speed, gets faster from the third second on, and could stop 2.1 times in a second.
+local brisk, faster, quick = 0.833, 0.167, 2.1
 
 local coats = { blue = { 0.20, 0.45, 0.70 }, red = { 0.70, 0.16, 0.12 }, green = { 0.18, 0.50, 0.22 } }
 local sin, cos, sqrt, max, min = math.sin, math.cos, math.sqrt, math.max, math.min

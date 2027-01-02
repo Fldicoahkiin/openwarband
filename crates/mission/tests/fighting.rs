@@ -4,8 +4,9 @@ use glam::{Mat3, Quat, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Able, Act, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Control, Defence,
-    Effect, Figure, Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission,
-    Origin, Rulebook, STEP, Side, Skeleton, Sort, Status, Touch, Turn, Way, behavior,
+    Effect, Figure, Footing, Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level,
+    Mission, Origin, Rulebook, STEP, Side, Skeleton, Sort, Status, Touch, Turn, Walk, Way,
+    behavior,
 };
 use std::sync::Arc;
 
@@ -472,8 +473,8 @@ fn somebody_stumbles_to_the_side_to_which_a_weapon_goes() {
 struct Bar([f32; 2]);
 
 impl Ground for Bar {
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        Level.walk(foot, radius, way)
+    fn walk(&self, walk: &Walk) -> Footing {
+        Level.walk(walk)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -883,13 +884,14 @@ fn somebody_jumps_as_high_as_he_can_and_lands() {
         if lands.is_none() && body.lifts.is_none() {
             lands = Some(step as f32 * STEP);
         }
+        // He gets 0.6 metres a second faster, and the air takes hardly any of it.
         if lands.is_none() {
-            assert_eq!(body.speed.y, fast);
+            assert!((fast + 0.48..fast + 0.6).contains(&body.speed.y), "{} {fast}", body.speed);
         }
     }
-    // As in the original, see `docs/measurements.md`.
-    assert!((highest - 1.008).abs() < 0.005, "{highest}");
-    assert!((lands.unwrap() - 0.9).abs() < 0.02, "{lands:?}");
+    // 4.5 metres a second upwards, and 9.8 less after each one.
+    assert!((highest - 1.02).abs() < 0.01, "{highest}");
+    assert!((lands.unwrap() - 0.92).abs() < 0.02, "{lands:?}");
     assert_eq!(mission.agents.bodies[0].at.z, 0.0);
 }
 
@@ -899,17 +901,27 @@ fn a_kick_meets_somebody_once_and_makes_him_stumble() {
     mission.agents.controls[1].attack = Some(Way::Right);
     go(&mut mission, 0.5);
     mission.agents.controls[0].kicks = true;
-    let blows = go(&mut mission, 0.4);
+    // He stands, so that he kicks without getting ready for it.
+    let legs = |mission: &Mission, id: usize| {
+        let running = mission.agents.doing[id].channels[0].running(&mission.rules.actions);
+        running.unwrap().0.name.to_string()
+    };
+    let mut blows = go(&mut mission, STEP);
+    assert_eq!(legs(&mission, 0), "kick_right_leg");
+    while blows.is_empty() {
+        blows = go(&mut mission, STEP);
+    }
     mission.agents.controls[0].kicks = false;
     let [(blow, _)] = blows[..] else { panic!("{blows:?}") };
     // 0.35 for each of ten points more than his strength, which is none.
     assert_eq!((blow.by, blow.to, blow.raw, blow.hurts), (0, 1, 3.5, Hurts::Blunt));
     // What he was about to do ends, and he is pushed away.
-    let legs = mission.agents.doing[1].channels[0].running(&mission.rules.actions).unwrap();
-    assert_eq!((&*legs.0.name, does(&mission, 1)), ("strike3_chest_front", ""));
+    assert_eq!((&*legs(&mission, 1), does(&mission, 1)), ("strike3_chest_front", ""));
     assert_eq!(mission.agents.doing[1].attack, Attack::None);
     assert!(go(&mut mission, 1.0).is_empty());
-    assert!(mission.agents.bodies[1].at.y > 1.9, "{}", mission.agents.bodies[1].at);
+    // 2.24 metres a second at first, and for 0.6 seconds he loses three quarters of it in each.
+    let far = mission.agents.bodies[1].at.y - 0.8;
+    assert!((1.05..1.1).contains(&far), "{far}");
     let mut far = duel(1.6, &[SWORD], &[SWORD]);
     far.agents.controls[0].kicks = true;
     assert!(go(&mut far, 0.6).is_empty());
@@ -959,8 +971,8 @@ fn whoever_goes_through_his_steps_once_more_gets_to_the_same_place() {
 struct Wall(f32);
 
 impl Ground for Wall {
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        Level.walk(foot, radius, way)
+    fn walk(&self, walk: &Walk) -> Footing {
+        Level.walk(walk)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

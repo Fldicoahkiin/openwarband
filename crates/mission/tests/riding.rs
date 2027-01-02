@@ -4,8 +4,8 @@ use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Defence, Effect, Figure,
-    Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin,
-    Rulebook, STEP, Side, Skeleton, Status, Touch, Way, behavior,
+    Footing, Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission,
+    Origin, Rulebook, STEP, Side, Skeleton, Status, Touch, Walk, Way, behavior,
 };
 use std::{f32::consts::FRAC_PI_2, sync::Arc};
 
@@ -167,9 +167,9 @@ fn a_horse_gallops_by_its_speed_and_turns_in_a_curve() {
     let (man, horse) = field.rider(0, Vec3::ZERO);
     field.0.agents.controls[man].go = Vec2::Y;
     field.0.agents.controls[man].heading = Some(0.0);
-    field.step(5.0);
-    // 50 points are 12.5 metres a second.
-    assert!((field.0.agents.bodies[horse].speed.y - 12.5).abs() < 0.01);
+    field.step(10.0);
+    // 0.19 x 51 metres a second.
+    assert!((field.0.agents.bodies[horse].speed.y - 9.69).abs() < 0.01);
     assert_eq!((field.does(man, 0), field.does(horse, 0)), ("ride_4", "horse_pace_4"));
     let steps = |field: &Field, id: AgentId| field.0.agents.doing[id].channels[0].progress;
     assert_eq!(steps(&field, man), steps(&field, horse));
@@ -177,9 +177,10 @@ fn a_horse_gallops_by_its_speed_and_turns_in_a_curve() {
     field.0.agents.controls[man].heading = Some(FRAC_PI_2);
     field.step(0.5);
     let yaw = field.0.agents.bodies[horse].yaw;
-    assert!((0.3..0.9).contains(&yaw), "{yaw}");
+    // It gets to 0.2 x 45 x 25 / 27 / 9.69 = 0.86 radians a second little by little, and more as it gets slower.
+    assert!((0.27..0.5).contains(&yaw), "{yaw}");
     field.step(3.0);
-    assert!((field.0.agents.bodies[horse].yaw - FRAC_PI_2).abs() < 0.01);
+    assert!((field.0.agents.bodies[horse].yaw - FRAC_PI_2).abs() < 0.02);
     assert_eq!(field.0.agents.frame(man).at, field.0.agents.bodies[horse].at);
     // Without a direction he pulls it to a side with the keys.
     field.0.agents.controls[man].heading = None;
@@ -196,7 +197,7 @@ fn a_horse_gallops_by_its_speed_and_turns_in_a_curve() {
         field.step(0.25);
         field.0.agents.bodies[horse].yaw
     };
-    assert!((turned(10) / turned(0) - 1.3).abs() < 0.01);
+    assert!((turned(10) / turned(0) - 35.0 / 25.0).abs() < 0.01);
 }
 
 #[test]
@@ -288,7 +289,9 @@ fn when_a_horse_dies_its_rider_falls_and_gets_up_on_foot() {
     field.0.agents.controls[man].go = Vec2::Y;
     field.0.agents.put(enemy, Frame::upright(Vec3::X * 50.0, 0.0));
     field.step(4.0);
-    assert!(field.0.agents.bodies[man].at.y > 4.0, "{}", field.0.agents.bodies[man].at);
+    // He lies there for 2.5 seconds, and then walks for a second and a half.
+    let far = field.0.agents.bodies[man].at.y;
+    assert!((3.3..3.7).contains(&far), "{far}");
 }
 
 #[test]
@@ -328,17 +331,19 @@ fn from_a_horse_he_strikes_to_the_side_where_he_looks() {
     field.0.agents.controls[man].look.x = -FRAC_PI_2;
     field.step(0.5);
     assert_eq!(field.does(man, 1), "ready_slash_horseback_right");
+    // How far he can turn goes from nothing to two radians in a while: 2 x (1 - 1 / e) by now, and he comes a little behind.
+    let twist = field.0.agents.doing[man].twist;
+    assert!((-1.264..-1.1).contains(&twist), "{twist}");
+    field.step(0.7);
     assert!((field.0.agents.doing[man].twist + FRAC_PI_2).abs() < 0.01);
     assert_eq!(field.0.agents.bodies[horse].yaw, 0.0);
     field.0.agents.controls[man].look.x = 3.0;
-    field.step(0.6);
+    field.step(3.0);
     assert!((field.0.agents.doing[man].twist - 2.0).abs() < 0.01);
     field.0.agents.controls[man].attack = None;
-    field.step(2.0);
-    assert_eq!(
-        (field.0.agents.doing[man].twist, field.0.agents.doing[man].attack),
-        (0.0, Attack::None)
-    );
+    field.step(4.0);
+    assert_eq!(field.0.agents.doing[man].attack, Attack::None);
+    assert!(field.0.agents.doing[man].twist.abs() < 0.01);
     // No strike from above.
     assert_eq!(field.0.ways(man), [Way::Right, Way::Left]);
 }
@@ -363,14 +368,15 @@ fn a_rider_charges_past_his_enemy_and_comes_again() {
     }
     assert_eq!(field.0.agents.minds[man].behavior, behavior::CHARGE_HORSEBACK);
     // Nothing moves the sword in this test, so that not every strike gets to him.
-    assert!(passes >= 8 && hits >= 1, "{passes} passes and {hits} hits");
+    assert!(passes >= 6 && hits >= 1, "{passes} passes and {hits} hits");
 }
 
 #[test]
 fn somebody_gets_on_a_horse_and_off_again_as_long_as_it_takes() {
     let mut field = Field::new();
     let man = field.man(0, Vec3::ZERO);
-    let horse = field.add(Kind::Horse, -1, Vec3::Y * 1.5, Some((8, HORSE)));
+    let horse = field.add(Kind::Horse, -1, Vec3::X * 1.2, Some((8, HORSE)));
+    field.0.agents.controls[man].look.x = -FRAC_PI_2;
     let wants = |field: &mut Field| field.0.agents.controls[man].carries = Some(Carry::Mount);
     // He does not ride well enough yet.
     wants(&mut field);
@@ -393,18 +399,24 @@ fn somebody_gets_on_a_horse_and_off_again_as_long_as_it_takes() {
     wants(&mut field);
     field.step(0.2);
     assert_ne!(field.does(man, 0), "dismount_horse");
+    // It goes on if he only lets go, and stops if he reins it in.
     field.0.agents.controls[man].go = Vec2::ZERO;
+    field.step(1.0);
+    assert!(field.0.agents.bodies[horse].speed.y > 5.0);
+    field.0.agents.controls[man].go = Vec2::NEG_Y;
     field.step(3.0);
+    assert_eq!(field.0.agents.bodies[horse].speed.y, 0.0);
     wants(&mut field);
     field.step(0.5);
-    assert_eq!(
-        (field.does(man, 0), field.0.agents.riding[man].horse),
-        ("dismount_horse", Some(horse))
-    );
-    field.step(1.0);
-    assert_eq!(field.0.agents.riding[man].horse, None);
-    let apart = field.0.agents.bodies[man].at.distance(field.0.agents.bodies[horse].at);
-    assert!((0.5..1.2).contains(&apart), "{apart}");
+    assert_eq!((field.does(man, 0), field.0.agents.riding[man].horse), ("dismount_horse", None));
+    // He stands where the horse is, and goes nowhere for two seconds. Then it is in his way again.
+    let apart =
+        |field: &Field| field.0.agents.bodies[man].at.distance(field.0.agents.bodies[horse].at);
+    field.0.agents.controls[man].go = Vec2::NEG_Y;
+    field.step(1.4);
+    assert_eq!(apart(&field), 0.0);
+    field.step(2.0);
+    assert!(apart(&field) > 0.7);
     let handled: Vec<_> = field.0.take_handled().into_iter().map(|(_, what)| what).collect();
     assert_eq!(handled, [Handled::Mounted(horse), Handled::Dismounted(horse)]);
 }
@@ -416,24 +428,26 @@ fn a_lance_under_the_arm_hits_by_how_fast_both_come_together() {
         let (man, horse) = field.rider(0, Vec3::ZERO);
         field.0.agents.gear[man].items[0] = Some(Item::new(&field.0.rules.items, item, 0));
         field.0.agents.bodies[horse].speed.y = fast;
-        field.0.agents.controls[man].go = Vec2::Y * (fast / 12.5);
+        field.0.agents.controls[man].go = Vec2::Y;
+        // It takes six seconds until a lance is ready.
+        field.0.agents.strides[man].lance.ready = 1.0;
         field.man(1, Vec3::Y * 9.0);
         let before = field.does(man, 0).to_owned();
         let blows = field.step(0.7);
         let does = [before, field.does(man, 1).to_owned()];
         (does, blows.into_iter().map(|(blow, _)| blow).collect::<Vec<_>>())
     };
-    let (does, met) = blows(12.5, LANCE);
+    let (does, met) = blows(9.69, LANCE);
     let [blow] = met[..] else { panic!("{met:?}") };
     assert_eq!((blow.hurts, blow.horse, blow.how.charges), (Hurts::Pierce, None, true));
-    // 26 points and five more at 12.5 metres a second to the power of 1.8, 0.24 of that for a lance that points straight
+    // 26 points and five more at 9.69 metres a second to the power of 1.8, 0.24 of that for a lance that points straight
     // ahead, 0.65, and less because he holds a long weapon with one hand.
-    assert!((blow.raw - 329.4).abs() < 3.0, "{}", blow.raw);
+    assert!((blow.raw - 208.3).abs() < 3.0, "{}", blow.raw);
     // He takes it from under his arm then.
     assert_eq!(does[1], "lancer_charge_parried");
     // Neither at a trot nor with a sword.
-    assert!(blows(6.0, LANCE).1.iter().all(|blow| blow.horse.is_some()));
-    assert!(blows(12.5, SWORD).1.iter().all(|blow| blow.weapon.is_none()));
+    assert!(blows(5.0, LANCE).1.iter().all(|blow| blow.horse.is_some()));
+    assert!(blows(9.69, SWORD).1.iter().all(|blow| blow.weapon.is_none()));
 }
 
 #[test]
@@ -488,8 +502,8 @@ fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
         field.step(0.5);
         (field.does(horse, 0) == "horse_rear", field.0.agents.bodies[horse].speed.y == 0.0)
     };
-    assert_eq!(rears(3.0, LANCE, Way::Thrust), (true, true));
-    assert_eq!(rears(2.9, LANCE, Way::Thrust), (false, false));
+    assert_eq!(rears(3.1, LANCE, Way::Thrust), (true, true));
+    assert_eq!(rears(3.0, LANCE, Way::Thrust), (false, false));
     assert_eq!(rears(8.0, LANCE, Way::Over), (false, false));
     assert_eq!(rears(8.0, SWORD, Way::Thrust), (false, false));
 }
@@ -498,15 +512,16 @@ fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
 struct Walls(Vec<f32>);
 
 impl Ground for Walls {
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        let mut to = foot + way;
+    fn walk(&self, walk: &Walk) -> Footing {
+        let (foot, radius) = (walk.foot, 0.3);
+        let mut to = foot + walk.way;
         for wall in &self.0 {
             match foot.x < *wall {
                 true => to.x = to.x.min(foot.x.max(wall - radius)),
                 false => to.x = to.x.max(foot.x.min(wall + radius)),
             }
         }
-        to
+        Footing::level(to)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -520,27 +535,14 @@ impl Ground for Walls {
 }
 
 #[test]
-fn walls_keep_a_horse_from_him_and_him_from_getting_off_into_them() {
-    let horse_at_2 = |walls: &[f32]| {
+fn walls_keep_a_horse_from_him() {
+    let has_horse = |walls: &[f32]| {
         let mut field = Field::new();
         let man = field.man(0, Vec3::ZERO);
-        let horse = field.add(Kind::Horse, -1, Vec3::X * 2.0, Some((8, HORSE)));
+        let horse = field.add(Kind::Horse, -1, Vec3::X * 1.2, Some((8, HORSE)));
         field.0.agents.able[man].riding = 9;
         field.0.agents.bodies[man].look.x = -FRAC_PI_2;
         field.0.horse_ahead(&Walls(walls.to_vec()), man) == Some(horse)
     };
-    assert_eq!((horse_at_2(&[]), horse_at_2(&[1.0]), horse_at_2(&[3.0])), (true, false, true));
-    // He gets off to the left, or to the right if a wall is there, and stays there if both sides are walled.
-    let gets_off = |walls: &[f32]| {
-        let mut field = Field::new();
-        let (man, _) = field.rider(0, Vec3::ZERO);
-        field.0.agents.controls[man].carries = Some(Carry::Mount);
-        for _ in 0..(2.0 / STEP) as usize {
-            field.0.step(&Walls(walls.to_vec()));
-        }
-        assert_eq!(field.0.agents.riding[man].horse, None);
-        field.0.agents.bodies[man].at.x
-    };
-    assert!(gets_off(&[]) < -0.4 && gets_off(&[-0.6]) > 0.4);
-    assert!(gets_off(&[-0.6, 0.6]).abs() < 0.3);
+    assert_eq!([&[][..], &[0.6], &[3.0]].map(has_horse), [true, false, true]);
 }

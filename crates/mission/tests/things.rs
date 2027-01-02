@@ -3,8 +3,8 @@
 use glam::{Mat3, Vec2, Vec3, Vec3Swizzles};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, Arrival, Clips, Figure, Frame, Gear, Ground, Item, ItemKind, Kind, Mission,
-    Occurs, Origin, PropKind, Rulebook, STEP, Side, Skeleton, Sort, Touch, Way,
+    Able, Actions, Arrival, Clips, Figure, Footing, Frame, Gear, Ground, Item, ItemKind, Kind,
+    Mission, Occurs, Origin, PropKind, Rulebook, STEP, Side, Skeleton, Sort, Touch, Walk, Way,
 };
 use std::{cell::Cell, sync::Arc};
 
@@ -12,10 +12,10 @@ use std::{cell::Cell, sync::Arc};
 struct Lift(Cell<f32>);
 
 impl Ground for Lift {
-    fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
-        let to = foot + way;
+    fn walk(&self, walk: &Walk) -> Footing {
+        let to = walk.foot + walk.way;
         let floor = if to.xy().length() < 2.0 { self.0.get() } else { 0.0 };
-        to.with_z(floor.max(to.z - 0.15))
+        Footing::level(to.with_z(floor.max(to.z - 0.15)))
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -68,8 +68,8 @@ fn whoever_stands_on_a_platform_goes_with_it() {
 struct Doorway;
 
 impl Ground for Doorway {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

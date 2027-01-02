@@ -6,7 +6,7 @@
 
 use crate::{
     Carry, Channel, Control, Extras, Happens, Item, ItemKind, Paces, PutsAway, Thought, Using, Way,
-    damage::Falls, melee::Guard, rules::Told,
+    damage::Falls, melee::Guard, onward::Stride, rules::Told,
 };
 use glam::{Mat3, Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -179,11 +179,6 @@ pub struct Doing {
     pub stands: Option<u16>,
     pub walks: Option<u16>,
     pub crouches: bool,
-    /// Seconds that he has been on his way, and radians a second that he turns to the left.
-    pub goes_for: f32,
-    pub turns: f32,
-    /// Whether his legs go, instead of standing.
-    pub goes: bool,
     /// The strike that he readies or releases, and how he holds the weapon for it.
     pub strikes: Option<(Way, u8)>,
     /// When he has chosen from where it comes, and the seconds for which he has held it since it was ready.
@@ -378,6 +373,7 @@ pub struct Agents {
     pub riding: Vec<Riding>,
     pub gear: Vec<Gear>,
     pub doing: Vec<Doing>,
+    pub strides: Vec<Stride>,
     pub minds: Vec<Mind>,
     pub able: Vec<Able>,
     /// What everybody wants to do in the next step.
@@ -484,6 +480,7 @@ impl Agents {
         self.riding.push(Riding::default());
         self.gear.push(who.gear);
         let charged_at = f64::NEG_INFINITY;
+        self.strides.push(Stride::default());
         self.doing.push(Doing { direction: -1, charged_at, ..Doing::default() });
         self.minds.push(Mind::default());
         self.able.push(who.able);

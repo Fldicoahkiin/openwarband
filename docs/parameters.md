@@ -25,30 +25,17 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
-| `agent.aside` | 0.83 | 0, 1 | measured, its rule is still missing | The share for running to the side. |
-| `agent.aslant` | 0.85 | 0, 1 | measured, its rule is still missing | The share for running ahead and aside. |
-| `agent.backwards` | 0.75 | 0, 1 | measured, its rule is still missing | The share for going backwards. |
 | `agent.dropped` | 180 | 1, 86400 | `mission_object_prune_time` in `module.ini` of the original | Seconds for which a weapon stays on the ground that somebody has dropped. |
 | `agent.dropped_by_all` | 500 | 0, 4096 | `iMaxNumPrunableMissionObjects` in `rgl_config.ini` of the original | Things that people have dropped which lie in a scene at most. The oldest goes first. |
-| `agent.first` | 0.83 | 0, 1 | measured, its rule is still missing | The share for the first two seconds on the way. |
-| `agent.gains` | 7.3 | 0.1, 1000 | measured, its rule is still missing | Metres a second that he gets faster in a second. |
-| `agent.jumps` | 4.44 | 0, 100 | measured, its rule is still missing | Metres a second upwards with which a jump begins. |
+| `agent.falls` | 1 | 0, 1000 | `fall_damage_multiplier` in `module.ini` of the original | The damage of a fall, as a factor. |
+| `agent.jumps` | 4.5 | 0, 100 | fixed in the program of the original | Metres a second upwards with which a jump begins. |
 | `agent.jumps_again` | 2 | 0, 60 | `fJumpCooldown` in `rgl_config.ini` of the original | Seconds from the beginning of a jump until the next jump or kick. |
-| `agent.loses` | 7 | 0.1, 1000 | measured, its rule is still missing | The same for getting slower. |
+| `agent.loads_on_the_way` | 0 | 0, 1 | `can_reload_while_moving` in `module.ini` of the original | With 1, whoever aims or loads a crossbow or a firearm goes on meanwhile, but slowly. |
 | `agent.opens` | 5 | 0, 100 | fixed in the program of the original | Metres from the eyes of the player to a chest that he can open. |
-| `agent.radius` | 0.355 | 0, 10 | measured, its rule is still missing | Metres around his middle that belong to him. Walls and other people stay outside. |
-| `agent.run_rounds` | 0.5 | 0, 10 | measured, its rule is still missing | Rounds a second of the legs of somebody who runs, however slowly. |
-| `agent.run_rounds_by_speed` | 0.25 | 0, 10 | measured, its rule is still missing | More of them for each metre a second. |
-| `agent.speed` | 2.62 | 0, 100 | measured, its rule is still missing | Metres a second that everybody runs, whatever he can and carries. |
-| `agent.speed_by_agility` | 0.0204 | 0, 10 | measured, its rule is still missing | What each point of agility adds to it. |
-| `agent.speed_by_athletics` | 0.0873 | 0, 10 | measured, its rule is still missing | What each level of athletics adds to it. |
-| `agent.speed_light` | 0.815 | 0, 100 | measured, its rule is still missing | What comes to that for somebody who carries nothing. |
-| `agent.stride` | 1.48 | 0.1, 10 | measured, its rule is still missing | Metres for each round of the legs of somebody who walks. |
+| `agent.radius` | 0.37 | 0, 10 | fixed in the program of the original | Metres around his middle that belong to him. Others stay outside. |
+| `agent.runs_by_skills` | 0 | 0, 1 | `can_run_faster_with_skills` in `module.ini` of the original | With 1, agility and athletics make people on foot faster than usual, and what they carry slower. |
 | `agent.switches_again` | 1 | 0, 60 | `fToggleItemModeCooldown` in `rgl_config.ini` of the original | Seconds until somebody can use his weapon in yet another way. |
-| `agent.turns` | 4.5 | 0, 1000 | measured, its rule is still missing | Radians a second that he turns at most. |
-| `agent.uses` | 2.5 | 0, 100 | not compared with the original yet | Metres from which somebody can use a door, a ladder or a winch. |
-| `agent.walks` | 0.67 | 0, 1 | measured, its rule is still missing | The share of it for whoever walks. |
-| `agent.weight` | 80 | 0.1, 10000 | measured, its rule is still missing | The weight of his things that takes half of the last three away. |
+| `agent.turns_less_online` | 0 | 0, 1 | `restrict_attacks_more_in_multiplayer` in `module.ini` of the original | With 1, whoever thrusts or strikes from above in multiplayer turns by 11 radians a second at most, and not by 16. |
 
 <a id="ai"></a>
 ## `ai`
@@ -66,7 +53,6 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `ai.moves` | 0.2 | 0, 60 | not compared with the original yet | Seconds until he decides again where to go. |
 | `ai.parries` | 0.5 | 0, 1 | not compared with the original yet | How likely he is to parry a strike that he sees coming. |
 | `ai.rests` | 1.36 | 0, 60 | measured, its rule is still missing | Seconds at most from the end of a strike until he readies the next one. |
-| `ai.room` | 0.85 | 0, 100 | not compared with the original yet | Metres within which somebody of his own who stands right in front of him makes him wait. |
 | `ai.row` | 10 | 1, 1000 | not compared with the original yet | How many of them stand side by side. |
 | `ai.shares` | 1.5 | 0, 1000 | not compared with the original yet | Metres farther that he goes for an enemy whom nobody else fights, for each one who fights a nearer one. |
 | `ai.shoots` | 60 | 0, 1000 | not compared with the original yet | Metres from which on somebody shoots at an enemy instead of coming closer. |
@@ -150,16 +136,10 @@ If several change the same one, the one farther down in this table counts. Of tw
 |---|---|---|---|---|
 | `horse.charge` | 1 | 0, 1000 | `horse_charge_damage_multiplier` in `module.ini` of the original | The damage of a horse that runs into somebody, as a factor. |
 | `horse.couched` | 0.65 | 0, 1000 | `couched_lance_damage_multiplier` in `module.ini` of the original | The damage of a lance under the arm of a rider, as a factor. |
-| `horse.gains` | 4 | 0.1, 1000 | not compared with the original yet | Metres a second that a horse gets faster in a second. |
-| `horse.loses` | 7 | 0.1, 1000 | not compared with the original yet | The same for getting slower. |
-| `horse.radius` | 0.6 | 0, 10 | not compared with the original yet | Metres around the middle of a horse that belong to it. |
+| `horse.rears` | 1 | 0, 1 | `horses_rear_with_attack` in `module.ini` of the original | With 1, a horse rears that runs into the thrust of a long weapon. |
 | `horse.runs_down` | 3.5 | 0, 1000 | `fHorseBumpMinSpeed` in `rgl_config.ini` of the original | Metres a second from which on a horse runs into people instead of pushing them aside. |
-| `horse.speed` | 0.25 | 0, 10 | not compared with the original yet | Metres a second for each point of speed that a horse has. |
-| `horse.speed_by_riding` | 0.03 | 0, 10 | not compared with the original yet | The share by which each level of riding makes a horse faster and quicker to turn. |
 | `horse.stopped_by` | 1.3 | 0, 100 | `fLancePikeEffectMinLength` in `rgl_config.ini` of the original | Metres that such a weapon is long at least. |
 | `horse.stopped_from` | 3 | 0, 1000 | `lance_pike_effect_speed` in `module.ini` of the original | Metres a second from which on a horse rears that runs into the thrust of a long weapon. |
-| `horse.turns` | 0.055 | 0, 10 | not compared with the original yet | Radians a second that a standing horse turns for each point of maneuver. |
-| `horse.turns_by_speed` | 0.12 | 0, 10 | not compared with the original yet | How much each metre a second divides that by: 0.12 halves it at about 8. |
 
 <a id="lamps"></a>
 ## `lamps`

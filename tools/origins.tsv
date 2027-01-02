@@ -1,4 +1,4 @@
-221 may be open
+171 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
@@ -118,10 +118,10 @@ mission/items.rs	WOODEN_ATTACK	file header_items.py	0x2_0000
 mission/items.rs	WOODEN_PARRY	file header_items.py	0x4_0000
 mission/items.rs	most_ammo	program tables/item_modifiers	0.13
 mission/leaps.rs	CHEST	said melee#kick	8
-mission/leaps.rs	HARD	open walking#falls	7.0
+mission/leaps.rs	KICKS_BELOW	said walking#kick	30
 mission/leaps.rs	MEETS	said melee#kick	0.5 0.7
 mission/leaps.rs	NEAR	own search	
-mission/leaps.rs	falls	open walking#falls	0.4 0.3
+mission/leaps.rs	prepares	said walking#kick	0.3 3.5 2.3 1.1
 mission/melee.rs	BATTERED	program melee#shield	5
 mission/melee.rs	BEFORE_KICK	said melee#kick	0.0 0.0 0.5 0.5
 mission/melee.rs	CRACKED	program melee#shield	1
@@ -170,6 +170,7 @@ mission/mind.rs	MIDDLE	own search
 mission/mind.rs	MOUNT	file header_mission_templates.py	1
 mission/mind.rs	NEAR	own search	
 mission/mind.rs	NO_ENEMIES	file header_mission_templates.py	12
+mission/mind.rs	PRESSES	said targets#steps	0.45 0.35
 mission/mind.rs	RANGED	file header_mission_templates.py	5
 mission/mind.rs	RANGED_HORSEBACK	file header_mission_templates.py	6
 mission/mind.rs	REACHES	own search	
@@ -179,6 +180,7 @@ mission/mind.rs	SADDLE	open horses#mounting	0.77
 mission/mind.rs	SEES	program spawning#draw	300.0
 mission/mind.rs	SPREADS	open orders#formations	6.0
 mission/mind.rs	SQUARES	own search	
+mission/mind.rs	THERE	said targets#steps	0.45 0.3
 mission/mind.rs	TOO_FAR	own search	
 mission/mind.rs	USUAL	own limit	
 mission/mind.rs	WIDE	own search	
@@ -186,7 +188,6 @@ mission/mind.rs	decides	program targets#clocks	0.75 100.0
 mission/mind.rs	draw	own chance	
 mission/mind.rs	look_around	program targets#clocks	10.0
 mission/mind.rs	move_on	open targets#melee-4	0.85 0.4
-mission/mind.rs	queues	open targets#obstacles	0.6
 mission/mind.rs	reach	open ai_combat#reach	0.1 1000 100.0
 mission/mind.rs	ride_on	open targets#charge-7-and-riding-on-8	15.0 0.6 1.2
 mission/mind.rs	strike_or_parry	open ai_combat#melee	0.33 0.98 0.8 1.1 0.3 0.85
@@ -208,17 +209,28 @@ mission/mission.rs	USE_ANY_WEAPON	file header_mission_templates.py	10
 mission/mission.rs	USE_BLUNT_WEAPONS	file header_mission_templates.py	9
 mission/mission.rs	USE_MELEE_WEAPONS	file header_mission_templates.py	15
 mission/mission.rs	USE_RANGED_WEAPONS	file header_mission_templates.py	16
+mission/mission.rs	new	own start	
 mission/mission.rs	order	file header_mission_templates.py	14
 mission/mount.rs	AGAIN	said horses#couch	2.0
 mission/mount.rs	BACK	open horses#mounting	1.2
-mission/mount.rs	BESIDE	open horses#mounting	0.5
 mission/mount.rs	FAR	own search	
-mission/mount.rs	SLOW	open horses#mounting	2.5
-mission/mount.rs	get_down	open horses#mounting	0.9
-mission/moves.rs	GOES	said walking#legs	0.3
-mission/moves.rs	STANDS	said walking#legs	0.27
+mission/mount.rs	GETS_OFF	said horses#mounting	2.0
+mission/mount.rs	GETS_ON	said horses#mounting	1.3 0.99
+mission/mount.rs	SLOW	said horses#mounting	1e-4 0.5
 mission/moves.rs	TURNS	open missing	0.5
 mission/moves.rs	way	own list	
+mission/onward.rs	CHEST	said horses#charge	8
+mission/onward.rs	CORNER	said targets#steps	0.2 0.9 0.6 1.2
+mission/onward.rs	LEGS	said walking#falls	1
+mission/onward.rs	LISTENS	said walking#acceleration	32
+mission/onward.rs	NEAR	own search	
+mission/onward.rs	NEAR_HORSE	own search	
+mission/onward.rs	PRESSES	said targets#steps	0.45
+mission/onward.rs	TOO_STEEP	said walking#acceleration	0.4
+mission/onward.rs	gallops	said horses#turning	5.0 5.0 1e-9 3.6
+mission/onward.rs	gets_to	said walking#falls	50.0 1e-6 1e-2 0.3 0.3 1e-6
+mission/onward.rs	speeds_up	own unit	
+mission/onward.rs	turns_on_foot	said ranged#accuracy	4.0
 mission/past.rs	LONGEST	open synchronization#delay	1.0
 mission/paths.rs	ROOM	open targets#path	0.45
 mission/paths.rs	WIDE	own search	
@@ -234,18 +246,12 @@ mission/react.rs	ROLLS	said horses#death	3.5
 mission/react.rs	fall	said animations#fall	3.0 0.3 5
 mission/react.rs	place_of	open damage#knockdown	9 7
 mission/react.rs	start	said melee#speed	0.1 10.0
-mission/ride.rs	AGAIN	open horses#charge	0.5
-mission/ride.rs	BACKWARDS	open horses#speed	1.5
-mission/ride.rs	BREAST	open horses#charge	0.8
+mission/ride.rs	BEFORE	said horses#rearing	0.5
 mission/ride.rs	CLOSE	open targets#charge-7-and-riding-on-8	3.0
 mission/ride.rs	ON	open targets#charge-7-and-riding-on-8	22.0
-mission/ride.rs	STRIDES	open horses#gaits	1.8 3.0 3.9 5.0
+mission/ride.rs	REACHES	said horses#rider	2.0
 mission/ride.rs	TWIST	program horses#rider	23 numbers, 82539560
-mission/ride.rs	TWISTS	open horses#rider	8.0
-mission/ride.rs	WIDE	open horses#charge	0.7
-mission/ride.rs	pace	open horses#gaits	0.1 0.1 2.5 5.0 8.0
 mission/ride.rs	past	open targets#charge-7-and-riding-on-8	5.0
-mission/ride.rs	rein	open horses#turning	40 1.2 0.6 0.25 0.1
 mission/rules.rs	answer	own limit	
 mission/shape.rs	capsules	own tolerance	
 mission/shoot.rs	AHEAD	open ranged#start	0.5
@@ -266,41 +272,42 @@ mission/shoot.rs	shield_behind	said damage#armor	100.0 10.0
 mission/shoot.rs	shot_speed	open ranged#shot	2000
 mission/skeleton.rs	new	program tables/bones	20 7 8
 mission/skeleton.rs	of	program tables/bones	20 20 20
-mission/step.rs	FIRST	open walking#speed	2.0
 mission/step.rs	SHARE	own search	
-mission/step.rs	SLIDES	said walking#balance	0.75
 mission/step.rs	SOME	own search	
 mission/step.rs	STEP	own clock	
-mission/step.rs	THEN	open walking#speed	1.0
-mission/step.rs	act	open walking#legs	0.1 0.1 0.1 3.0 0.1 0.1
+mission/step.rs	act	open walking#legs	100.0 0.1 3.0 0.1 0.1
 mission/step.rs	fill	own limit	
 mission/step.rs	fill_some	own limit	
-mission/step.rs	gait	own unit	
-mission/step.rs	go	file header_operations.py	1e-6 0.1 1e-6
-mission/step.rs	make_room	open walking#body	1.8
-mission/step.rs	run	open walking#speed	0.1
 mission/things.rs	CARRIES	own search	
 mission/things.rs	DESTRUCTIBLE	file header_scene_props.py	0x8000
 mission/things.rs	DONT_MOVE_AGENT_OVER	file header_scene_props.py	0x20_0000
-mission/things.rs	EYES	open equipment#use_key	1.6
+mission/things.rs	EYES	said equipment#use_key	1.5 0.9
 mission/things.rs	FASTEST	own limit	
 mission/things.rs	GRAVITY	open missing	9.81
 mission/things.rs	INVISIBLE	file header_scene_props.py	0x4000
+mission/things.rs	LADDER	file header_scene_props.py	0xb
 mission/things.rs	LARGEST	own search	
 mission/things.rs	LONGEST	own limit	
 mission/things.rs	ON_HIT	file header_triggers.py	42.0
 mission/things.rs	ON_USE	file header_triggers.py	44.0
+mission/things.rs	PICKS_UP	said equipment#use_key	3.5
 mission/things.rs	SCALES	own limit	
+mission/things.rs	TALKS	said equipment#use_key	3.5
+mission/things.rs	USES	said equipment#use_key	2.7
 mission/things.rs	WORLD	own limit	
 mission/things.rs	are_turned	own tolerance	
 mission/things.rs	felt_by	said melee#contact	80.0 1.2 0.4
 mission/things.rs	is_still	own tolerance	
 mission/things.rs	person_ahead	open equipment#use_key	0.7
 mission/things.rs	tumble	open missing	0.015 0.01 5.0
+mission/walking.rs	AGAIN	own search	
 mission/walking.rs	AIR	said walking#jump	0.002
+mission/walking.rs	ASIDE	program walking#speed	0.95 1.0
 mission/walking.rs	CLIFF	said walking#falls	2.5 1.5 5.0
 mission/walking.rs	CLIMBS	said walking#falls	4.5
 mission/walking.rs	FLEES	program walking#speed	1.1
+mission/walking.rs	GETS_OUT	said walking#body	10.0
+mission/walking.rs	HIGH	said walking#body	0.75 1.45
 mission/walking.rs	HURTS	said walking#falls	10.5 7.5 1.0 9.0 6.5 1.5
 mission/walking.rs	LANDS_HARD	said walking#falls	10.0
 mission/walking.rs	LEAPS	said walking#jump	4.5 0.6
@@ -316,38 +323,19 @@ mission/walking.rs	gait	said walking#legs	2.27 2.32 0.3 0.27 2.32
 mission/walking.rs	held_up	said walking#acceleration	1e-6 1e-6 9.9
 mission/walking.rs	in_hand	program walking#speed	2.5
 mission/walking.rs	lands	said walking#falls	50.0 0.35 6.0 7.0
-mission/walking.rs	makes_way	said walking#body	0.4
+mission/walking.rs	makes_way	said walking#body	1e-6 1e-6 0.4
 mission/walking.rs	most	program walking#turning_multiplayer	20.0 40.0 7.0 16.0 14.0 7.0 11.0 16.0 15.0 0.1 60.0 0.1
 mission/walking.rs	rounds	said walking#legs	1.5 2.1 30.0 30.0 0.1 0.7 1.8
 mission/walking.rs	settles	program walking#falls	0.3 0.3 1e-3 5.0 0.7 1e-3
 mission/walking.rs	slides	said walking#balance	0.75
 mission/walking.rs	slope	program walking#speed	0.05 0.01 0.6 0.3 0.3 0.8 0.3 0.7 0.05 0.2
-mission/walking.rs	speed	program walking#speed	0.1 0.9 0.95 2.25
+mission/walking.rs	speed	program walking#speed	0.1 0.9 2.25
 mission/walking.rs	sprint	program walking#speed	0.2 0.2
 mission/walking.rs	stairs	program walking#speed	1e-4 0.2 1e-4 0.7
 mission/walking.rs	turned	program walking#turning	5.0
 mission/walking.rs	turns	program walking#turning_multiplayer	5.0 4.0 30.0 13.0 10.0
 mission/walking.rs	wanted	program walking#input	0.0015 0.7 0.6 0.9 0.75 0.85 0.8 0.6
 mission/walking.rs	wet	program walking#speed	0.4 0.9
-parameter	agent.aside	open walking#speed	0.83
-parameter	agent.aslant	open walking#speed	0.85
-parameter	agent.backwards	open walking#speed	0.75
-parameter	agent.first	open walking#acceleration	0.83
-parameter	agent.gains	open walking#acceleration	7.3
-parameter	agent.jumps	open walking#jump	4.44
-parameter	agent.loses	open walking#acceleration	7
-parameter	agent.radius	open walking#body	0.355
-parameter	agent.run_rounds	open walking#legs	0.5
-parameter	agent.run_rounds_by_speed	open walking#legs	0.25
-parameter	agent.speed	open walking#speed	2.62
-parameter	agent.speed_by_agility	open walking#speed	0.0204
-parameter	agent.speed_by_athletics	open walking#speed	0.0873
-parameter	agent.speed_light	open walking#speed	0.815
-parameter	agent.stride	open walking#legs	1.48
-parameter	agent.turns	open walking#turning	4.5
-parameter	agent.uses	open equipment#use_key	2.5
-parameter	agent.walks	open walking#speed	0.67
-parameter	agent.weight	open walking#speed	80
 parameter	ai.apart	open orders#formations	1
 parameter	ai.breaks	open orders#formations	15
 parameter	ai.close	open ai_combat#weapon	4
@@ -358,18 +346,10 @@ parameter	ai.mounts	open orders#nearby	20
 parameter	ai.moves	open targets#clocks	0.2
 parameter	ai.parries	open ai_combat#melee	0.5
 parameter	ai.rests	open ai_combat#waiting	1.36
-parameter	ai.room	open targets#obstacles	0.85
 parameter	ai.row	open orders#formations	10
 parameter	ai.shares	open targets#enemies	1.5
 parameter	ai.shoots	open ai_combat#weapon	60
 parameter	ai.thinks	open targets#clocks	0.5
-parameter	horse.gains	open horses#speed	4
-parameter	horse.loses	open horses#speed	7
-parameter	horse.radius	open walking#body	0.6
-parameter	horse.speed	open horses#speed	0.25
-parameter	horse.speed_by_riding	open horses#speed	0.03
-parameter	horse.turns	open horses#turning	0.055
-parameter	horse.turns_by_speed	open horses#turning	0.12
 parameter	map.count	open map_camera#labels	13.2
 parameter	map.ground.mountain_forest	open map_time#speed	0
 parameter	map.name	open map_camera#labels	0.78
@@ -407,7 +387,6 @@ play/battle.rs	ATTACK	file header_triggers.py	6
 play/battle.rs	BACK	file header_triggers.py	1
 play/battle.rs	DEFEND	file header_triggers.py	7
 play/battle.rs	DROP	file header_triggers.py	16
-play/battle.rs	FALLS	open walking#falls	0.15
 play/battle.rs	FIRST_WEAPON	file header_triggers.py	10
 play/battle.rs	HIGH	own search	
 play/battle.rs	INVENTORY	file header_triggers.py	44
@@ -427,6 +406,7 @@ play/battle.rs	USE	file header_triggers.py	4
 play/battle.rs	YES	file header_triggers.py	0x1c
 play/battle.rs	meets	own tolerance	
 play/battle.rs	soldier	file header_troops.py	15
+play/battle.rs	walk	own tolerance	
 play/body.rs	NUMBERS	own names	
 play/body.rs	read_bones	own names	
 play/camera.rs	FAR	own camera	
@@ -496,7 +476,6 @@ play/scene/near.rs	ABOVE	own search
 play/scene/near.rs	AROUND	own search	
 play/scene/near.rs	BELOW	own search	
 play/scene/near.rs	EDGE	own search	
-play/scene/near.rs	GENTLE	own search	
 play/scene/near.rs	PLACES	own search	
 play/scene/near.rs	SLACK	own search	
 play/scene/near.rs	WORTH	own search	
@@ -516,13 +495,13 @@ play/scene/solid.rs	ENOUGH	own search
 play/scene/solid.rs	LEAF	own search	
 play/scene/solid.rs	UNEVEN	own search	
 play/scene/solid.rs	new	own search	
-play/scene/walk.rs	HALVES	own tolerance	
-play/scene/walk.rs	SIDE	open walking#body	0.3025 0.355
+play/scene/walk.rs	AT_ONCE	own tolerance	
+play/scene/walk.rs	CRACK	own tolerance	0.02
+play/scene/walk.rs	PIECE	own search	
 play/scene/walk.rs	TOUCHING	own tolerance	
-play/scene/walk.rs	below	own tolerance	
-play/scene/walk.rs	default	open walking#body	0.355 1.635 0.565 62.5
-play/scene/walk.rs	stroll	own tolerance	
-play/scene/walk.rs	walk	own tolerance	
+play/scene/walk.rs	WIDE	said walking#body	0.25 0.05
+play/scene/walk.rs	person	said walking#body	0.75 1.45
+play/scene/walk.rs	upright	said walking#body	1.45
 play/sight.rs	AIMS	open melee#direction	0.15
 play/sight.rs	MINUS	file header_triggers.py	0x4a
 play/sight.rs	PLUS	file header_triggers.py	0x4e
@@ -699,7 +678,6 @@ script/asks.rs	ITEM_TEXTS	own limit
 script/asks.rs	LONGEST_NAME	own limit	
 script/battle.rs	AFTER_MISSION_START	file header_triggers.py	20
 script/battle.rs	BATTLE_MODE	file header_mission_templates.py	2
-script/battle.rs	HIGH	open walking#body	1.635
 script/battle.rs	LARGEST	own limit	
 script/battle.rs	NOBODY	own names	
 script/battle.rs	ON_AGENT_BLOCKED	file header_triggers.py	103

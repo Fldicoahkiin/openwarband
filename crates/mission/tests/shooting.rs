@@ -3,9 +3,9 @@
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Frame, Gear, Ground,
-    Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
-    Skeleton, Touch, Way, behavior,
+    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Footing, Frame, Gear,
+    Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP,
+    Side, Skeleton, Touch, Walk, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -318,8 +318,8 @@ fn many_arrows_hit_the_same_people_on_one_core_and_on_many() {
 struct Wall;
 
 impl Ground for Wall {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

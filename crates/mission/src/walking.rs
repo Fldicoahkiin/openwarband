@@ -137,13 +137,16 @@ pub struct Going {
     pub steep: f32,
 }
 
+/// Nobody goes as fast to a side as ahead.
+pub const ASIDE: Vec2 = Vec2::new(0.95, 1.0);
+
 /// How fast somebody can go who could go `full` ahead on level ground.
 pub fn speed(own: &Effort, ground: Going, full: f32) -> Vec2 {
     let way = wanted(own);
     let most = [ground.wet, ground.steep].map(|share| share * own.hurry);
     let back = if way.y < -0.1 { 0.9 } else { 1.0 };
     let share = most.into_iter().fold(way.length(), |least, most| least.min(most * back));
-    let speed = way.normalize_or_zero() * share * full * Vec2::new(0.95, 1.0);
+    let speed = way.normalize_or_zero() * share * full * ASIDE;
     if own.walks { speed.clamp_length_max(2.25) } else { speed }
 }
 
@@ -331,6 +334,8 @@ pub fn settles(offset: f32, seconds: f32) -> f32 {
 
 /// Metres by which somebody comes up in a second at most.
 pub const CLIMBS: f32 = 4.5;
+/// The same for getting out of something that he is in.
+pub const GETS_OUT: f32 = 10.0;
 /// Ground that is so much higher is a wall.
 pub const TOO_HIGH: f32 = 1.5;
 
@@ -359,20 +364,32 @@ pub fn held_up(speed: Vec2, went: f32, seconds: f32) -> Vec2 {
 /// Half the width of somebody for others, and the half of a rider who has got off a moment ago.
 pub const WIDE: [f32; 2] = [0.37, 0.25];
 
+/// The ends of the line in the middle of his body, above his feet, for somebody of the usual size.
+pub const HIGH: [f32; 2] = [0.75, 1.45];
+
 /// The part of a step that somebody can make who would get into others. Each of them says how far he is away, from whoever goes
 /// to him, and how near both can be.
-pub fn makes_way(step: Vec2, others: impl Iterator<Item = (Vec2, f32)>) -> Vec2 {
-    let (mut step, mut lost) = (step, 0.0);
-    for (to, near) in others {
-        let far = to.length();
-        let Some(way) = to.try_normalize() else { continue };
-        let into = step.dot(way) - (far - near).max(0.0);
-        if into > 0.0 && step.dot(way) > 0.0 {
-            step -= way * into;
-            lost += into;
+pub fn makes_way(step: Vec2, others: impl Iterator<Item = (Vec2, f32)> + Clone) -> Vec2 {
+    /// Whoever goes past one of them may come to another one.
+    const AGAIN: usize = 4;
+    let (mut left, mut lost) = (step, 0.0);
+    for _ in 0..AGAIN {
+        let before = left;
+        for (to, near) in others.clone() {
+            let far = to.length();
+            let along = left.dot(to) / far.max(1e-6);
+            let into = along - (far - near).max(0.0);
+            if into > 1e-6 && along > 0.0 {
+                left -= to / far * into;
+                lost += into;
+            }
+        }
+        if left == before {
+            return left * (1.0 - 0.4 * lost).max(0.0);
         }
     }
-    step * (1.0 - 0.4 * lost).max(0.0)
+    // There is no way between them.
+    Vec2::ZERO
 }
 
 /// What the legs of somebody do.

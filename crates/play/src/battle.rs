@@ -3,13 +3,15 @@
 use crate::{
     Scene, ShapeId, Walker, World,
     plugin::Shared,
-    scene::{Body, GROUND_PART},
+    scene::{Body, GROUND_PART, Pace},
 };
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rest,
-    Rulebook, STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each_hard, each_mut,
+    AgentId, Attack, Carry, Control, Footing, Frame, Kind, Look, Mission, Paints, Paths, Pose,
+    Rest, Rulebook, STEP, Standing, Thing, ThingId, Touch, Under, WEAPON_SLOTS, Walk, Way,
+    each_hard, each_mut,
     melee::{self, Chooses},
+    walking,
 };
 use openwarband_script::{Keys, Machine, Pressed, Stage};
 use openwarband_words::{Words, say};
@@ -413,16 +415,47 @@ impl openwarband_mission::Ground for Walkable<'_> {
         Some(self.0.changes())
     }
 
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        // Nobody jumps yet, so somebody in the air falls.
-        const FALLS: f64 = 0.15;
-        let walker = Walker { radius: f64::from(radius), ..Walker::default() };
-        let way = way.as_dvec3().with_z(-FALLS);
-        self.0.walk(foot.as_dvec3(), &walker, way).foot.as_vec3()
+    fn walk(&self, walk: &Walk) -> Footing {
+        let (scene, foot) = (self.0, walk.foot.as_dvec3());
+        let size = f64::from(walk.size);
+        let walker = match walk.points {
+            Some(yaw) => Walker::horse(size, Vec2::from_angle(yaw).perp().as_dvec2()),
+            None => Walker::person(size),
+        };
+        let pace = Pace {
+            climbs: f64::from(walking::CLIMBS * walk.seconds),
+            drops: f64::from(walking::steps_down(walk.speed, walk.seconds)),
+            gets_out: f64::from(walking::GETS_OUT * walk.seconds),
+            floats: walk.floats,
+        };
+        let to = scene.stride(foot, &walker, walk.way.as_dvec3(), &pace);
+        let stand = |foot: DVec3, ground: Option<crate::scene::Ground>| Footing {
+            at: foot.as_vec3(),
+            under: ground.map(|ground| Under {
+                normal: ground.normal.as_vec3(),
+                thing: ground.part.checked_sub(GROUND_PART + 1).map(|thing| thing as ThingId),
+                is_terrain: ground.part == GROUND_PART,
+            }),
+            is_deep: false,
+        };
+        let below = |far: f32| scene.ground(to.foot, far.into());
+        let [cliff, deep, _] = walking::CLIFF;
+        let is_over = to.ground.is_none() && !walk.floats;
+        let shuns = |water: f32| {
+            let bottom = f64::from(water - deep);
+            let under = if is_over { below(cliff) } else { to.ground };
+            // Whoever is too deep in the water already may go where he wants to.
+            under.map_or(is_over, |under| under.height < bottom && foot.z >= bottom)
+        };
+        if walk.shuns.is_some_and(shuns) {
+            return stand(foot, scene.ground(foot + DVec3::Z * 0.1, 0.2));
+        }
+        let is_deep = is_over && below(walking::TOO_HIGH).is_none();
+        Footing { is_deep, ..stand(to.foot, to.ground) }
     }
 
-    fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
-        each_hard(walks, |walk| self.walk(walk.foot, walk.radius, walk.way))
+    fn walk_all(&self, walks: &[Walk]) -> Vec<Footing> {
+        each_hard(walks, |walk| self.walk(walk))
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -853,14 +886,15 @@ pub(crate) fn no_rules() -> Words {
 pub(crate) struct Around(pub Rc<RefCell<Shared>>);
 
 impl openwarband_mission::Ground for Around {
-    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-        self.0.try_borrow().map_or(foot, |own| Walkable(&own.world.scene).walk(foot, radius, way))
+    fn walk(&self, walk: &Walk) -> Footing {
+        let stays = || Footing::level(walk.foot);
+        self.0.try_borrow().map_or_else(|_| stays(), |own| Walkable(&own.world.scene).walk(walk))
     }
 
-    fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
+    fn walk_all(&self, walks: &[Walk]) -> Vec<Footing> {
         match self.0.try_borrow() {
             Ok(own) => Walkable(&own.world.scene).walk_all(walks),
-            Err(_) => walks.iter().map(|walk| walk.foot).collect(),
+            Err(_) => walks.iter().map(|walk| Footing::level(walk.foot)).collect(),
         }
     }
 

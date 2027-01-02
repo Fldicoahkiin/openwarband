@@ -26,6 +26,7 @@ mod mind;
 mod mission;
 mod mount;
 mod moves;
+mod onward;
 mod past;
 mod paths;
 mod react;
@@ -56,6 +57,7 @@ pub use mission::{
 };
 pub use mount::Mounts;
 pub use moves::{Going, Moves};
+pub use onward::Stride;
 pub use paths::Paths;
 pub use ride::TWIST;
 pub use ride::{Horses, RIDING};
@@ -64,8 +66,8 @@ pub use shape::{Capsule, capsules};
 pub use shoot::{Flight, Missile, SHOOTING, Shooting};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
 pub use step::{
-    ChargeLaw, Control, DamageLaw, Ground, Laws, Level, STEP, ShotLaw, SpeedLaw, Touch, WALKING,
-    Walk, Walking, each, each_hard, each_mut, take_part,
+    ChargeLaw, Control, DamageLaw, Footing, Ground, Laws, Level, STEP, ShotLaw, SpeedLaw, Touch,
+    Under, WALKING, Walk, Walking, each, each_hard, each_mut, take_part,
 };
 pub use things::{
     Deform, Fade, Look, MOST_THINGS, Moving, Occurs, Paints, PropKind, Sort, Standing, Struck,

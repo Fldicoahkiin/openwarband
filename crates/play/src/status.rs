@@ -194,8 +194,8 @@ mod tests {
     use super::*;
     use glam::Vec2;
     use openwarband_mission::{
-        Able, Actions, Arrival, Frame, Gear, Kind, Level, Origin, Rulebook, Side, Sort, Standing,
-        Touch,
+        Able, Actions, Arrival, Footing, Frame, Gear, Kind, Level, Origin, Rulebook, Side, Sort,
+        Standing, Touch, Walk,
     };
     use std::sync::Arc;
 
@@ -203,8 +203,8 @@ mod tests {
     struct Wall(f32, f32);
 
     impl Ground for Wall {
-        fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
-            Level.walk(foot, radius, way)
+        fn walk(&self, walk: &Walk) -> Footing {
+            Level.walk(walk)
         }
 
         fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

@@ -94,7 +94,13 @@ fn what_other_limits_open_and_close() {
     let numbers = std::env::var("OPENWARBAND_LIMITS").expect("OPENWARBAND_LIMITS");
     let numbers: Vec<f64> = numbers.split(',').map(|v| v.parse().unwrap()).collect();
     let [radius, height, step, degrees] = numbers[..] else { panic!("four numbers") };
-    let other = Walker { radius, height, step, steepest: degrees.to_radians() };
+    let other = Walker {
+        radius,
+        low: step + radius,
+        high: height - radius,
+        steepest: degrees.to_radians(),
+        lies: None,
+    };
     let library = Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
     let only = std::env::var("OPENWARBAND_ONLY").unwrap_or_default();
     let (next, lines) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));

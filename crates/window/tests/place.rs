@@ -98,8 +98,8 @@ fn every_entry_point_is_over_a_floor_and_out_of_the_walls() {
             let ground = ground.unwrap_or_else(|| panic!("{name} {number} is above nothing"));
             above.push(place.z - ground.height);
             let walker = Walker::default();
-            let body = place.with_z(ground.height + walker.step);
-            let height = walker.height - walker.step;
+            let body = place.with_z(ground.height + walker.step());
+            let height = walker.high + walker.radius - walker.step();
             let inside = world.scene.sweep(body, walker.radius, height, DVec3::ZERO);
             if let Some(hit) = inside.filter(|hit| hit.out.is_some()) {
                 println!("{name} {number} is in {}", world.scene.material(hit.material));
@@ -174,17 +174,17 @@ fn people_who_run_for_ten_seconds_get_through_nothing_and_stay_on_the_ground() {
                     let walker = &runner.walker;
                     // A little above the step, where the ground is no obstacle.
                     const ABOVE: f64 = 0.001;
-                    let height = walker.height - walker.step - ABOVE;
+                    let height = walker.high + walker.radius - walker.step() - ABOVE;
                     let fits = |foot: DVec3, way: DVec3| {
-                        let body = foot + DVec3::Z * (walker.step + ABOVE);
+                        let body = foot + DVec3::Z * (walker.step() + ABOVE);
                         world.scene.sweep(body, walker.radius, height, way)
                     };
                     let name = |material| world.scene.material(material);
                     let next = foot + towards * SPEED * DT;
-                    let up = DVec3::Z * walker.step;
+                    let up = DVec3::Z * walker.step();
                     let what = match (
                         fits(foot, towards * 0.25),
-                        world.scene.ground(next + up, walker.step * 2.0),
+                        world.scene.ground(next + up, walker.step() * 2.0),
                     ) {
                         (Some(hit), _) => name(hit.material).to_owned(),
                         (None, Some(ground)) if ground.normal.z < walker.steepest.cos() => {

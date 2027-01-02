@@ -3,6 +3,7 @@
 use crate::{
     Actions, Gear, ItemKind, ItemType, WEAPON_SLOTS,
     agents::{Defence, Doing},
+    walking::Gait,
 };
 
 /// How somebody holds himself for what he has in his hands.
@@ -71,6 +72,7 @@ struct Horses {
     stands: Option<u16>,
     paces: [Option<u16>; 4],
     backwards: Option<u16>,
+    turns: [Option<u16>; 2],
     rears: Option<u16>,
     /// What the rider does with each of these.
     rider: [Option<u16>; 5],
@@ -82,26 +84,15 @@ pub struct Going {
     /// Metres a second to his right and ahead.
     pub right: f32,
     pub ahead: f32,
-    pub runs: bool,
-    /// Whether his legs go already.
-    pub goes: bool,
+    pub gait: Gait,
     /// Radians a second to the left.
     pub turns: f32,
 }
-
-/// Metres a second from which on the legs of somebody go, and below which they stand again.
-const GOES: f32 = 0.3;
-const STANDS: f32 = 0.27;
 
 /// Radians a second from which on he turns on the spot.
 const TURNS: f32 = 0.5;
 
 impl Going {
-    /// Whether his legs go.
-    pub fn is_on_way(&self) -> bool {
-        self.right.hypot(self.ahead) >= if self.goes { STANDS } else { GOES }
-    }
-
     /// Which of [`WAYS`] he goes. It is a straight one if he goes less than half as fast to the other side.
     fn way(&self) -> usize {
         let (aside, along) = (self.right.abs(), self.ahead.abs());
@@ -167,6 +158,7 @@ impl Moves {
                 stands: find("horse_stand"),
                 paces: ["horse_pace_1", "horse_pace_2", "horse_pace_3", "horse_pace_4"].map(find),
                 backwards: find("horse_walk_backward"),
+                turns: ["horse_turn_right", "horse_turn_left"].map(find),
                 rears: find("horse_rear"),
                 rider: ["ride_0", "ride_1", "ride_2", "ride_3", "ride_4"].map(find),
             },
@@ -181,19 +173,22 @@ impl Moves {
     /// What the legs of somebody do. For a horse and its rider, `pace` is 0 for standing and up to 4.
     pub fn legs(&self, stance: usize, going: &Going) -> Option<u16> {
         let set = &self.people[stance.min(STANCES.len() - 1)];
-        if !going.is_on_way() {
+        if going.gait == Gait::Stands {
             return match going.turns {
                 turns if turns < -TURNS => set.turns[0],
                 turns if turns > TURNS => set.turns[1],
                 _ => set.stands,
             };
         }
-        set.goes[usize::from(going.runs)][going.way()]
+        set.goes[usize::from(going.gait == Gait::Runs)][going.way()]
     }
 
-    pub fn horse(&self, pace: i32) -> Option<u16> {
+    /// What the legs of a horse do in a pace, which turns so many radians a second to the left.
+    pub fn horse(&self, pace: i32, turns: f32) -> Option<u16> {
         match pace {
             ..0 => self.horses.backwards,
+            0 if turns < -TURNS => self.horses.turns[0].or(self.horses.stands),
+            0 if turns > TURNS => self.horses.turns[1].or(self.horses.stands),
             0 => self.horses.stands,
             _ => self.horses.paces[(pace as usize - 1).min(3)],
         }
@@ -240,13 +235,5 @@ mod tests {
         assert_eq!([way(-3.0, 1.0), way(-3.0, 2.0)], ["left", "forward_left"]);
         assert_eq!([way(2.0, 0.0), way(2.0, -2.0)], ["right", "backward_right"]);
         assert_eq!([way(0.5, -2.0), way(-2.0, -2.0)], ["backward", "backward_left"]);
-    }
-
-    #[test]
-    fn he_sets_off_a_little_faster_than_he_stops() {
-        let goes =
-            |fast: f32, goes: bool| Going { ahead: fast, goes, ..Going::default() }.is_on_way();
-        assert_eq!([goes(0.28, false), goes(0.31, false)], [false, true]);
-        assert_eq!([goes(0.28, true), goes(0.26, true)], [true, false]);
     }
 }

@@ -6,7 +6,7 @@ use crate::{
     agents::{AgentId, Frame, Gear, Kind},
     itp,
     step::{Ground, those},
-    things::EYES,
+    things::PICKS_UP,
 };
 use glam::{Quat, Vec3};
 
@@ -378,14 +378,14 @@ impl Mission {
     pub fn item_ahead(&self, ground: &dyn Ground, id: AgentId) -> Option<ThingId> {
         let (at, yaw) = (self.agents.at(id), self.agents.bodies[id].look.x);
         let ahead = Quat::from_rotation_z(yaw) * Vec3::Y;
-        let eye = at + Vec3::Z * EYES;
+        let eye = self.eyes_of(id);
         let near = self.things.lying().filter_map(|(thing, own)| {
             let kind = usize::try_from(own.kind).ok().and_then(|n| self.rules.items.get(n))?;
             let way = own.at.at - at;
             let is_before = way.normalize_or(ahead).dot(ahead) > 0.0;
             let good = is_carried(kind.what)
                 && !kind.has(itp::NO_PICK_UP)
-                && way.length() < self.walking.uses
+                && own.at.at.distance(eye) < PICKS_UP
                 && is_before;
             good.then_some((way.length(), thing))
         });

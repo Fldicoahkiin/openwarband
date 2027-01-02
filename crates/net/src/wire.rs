@@ -284,7 +284,7 @@ parts! {
         by, to, weapon, missile, horse, way, hurts, raw, damage, at, from, along, bone, beyond,
         met, blocked, pierces, how,
     }
-    How { charges, kick, crushed, stops, off_balance, heavy }
+    How { charges, kick, falls, crushed, stops, off_balance, heavy }
     Position { place, axes }
     Frame { at, axes }
     Moving { from, to, begins, lasts, rolls, rolled }

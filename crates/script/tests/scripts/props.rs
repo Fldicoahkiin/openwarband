@@ -6,7 +6,9 @@ use crate::{
     support::Module,
 };
 use glam::{Mat3, Vec2, Vec3};
-use openwarband_mission::{Frame, Ground, Level, PropKind, Rulebook, STEP, Sort, Standing, Touch};
+use openwarband_mission::{
+    Footing, Frame, Ground, Level, PropKind, Rulebook, STEP, Sort, Standing, Touch, Walk,
+};
 use openwarband_script::{Event, Machine, Source, Stage};
 use std::sync::Arc;
 
@@ -349,8 +351,8 @@ fn axes_of_a_place_do_not_change_the_size_of_a_prop() {
 pub struct Slope;
 
 impl Ground for Slope {
-    fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
-        foot + way
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot + walk.way)
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
@@ -515,8 +517,8 @@ fn a_prop_that_strikes_itself_is_struck_again_in_the_next_step() {
 struct Costly(std::cell::Cell<u64>);
 
 impl Ground for Costly {
-    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
-        foot
+    fn walk(&self, walk: &Walk) -> Footing {
+        Footing::level(walk.foot)
     }
 
     fn touches(&self, _: Vec3, _: Vec3) -> Option<Touch> {
@@ -698,8 +700,8 @@ fn a_prop_hears_how_its_mesh_changes_and_who_stands_on_it() {
     /// Whoever stands anywhere stands on the second door.
     struct Door;
     impl Ground for Door {
-        fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
-            foot + way
+        fn walk(&self, walk: &Walk) -> Footing {
+            Footing::level(walk.foot + walk.way)
         }
         fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
             let at = (from + to) / 2.0;

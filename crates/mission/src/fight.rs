@@ -626,6 +626,8 @@ pub struct How {
     /// It comes from a lance under an arm, or from a horse that runs into somebody.
     pub charges: bool,
     pub kick: bool,
+    /// He has fallen from somewhere.
+    pub falls: bool,
     /// It has gone through what he held up.
     pub crushed: bool,
     /// What stops it, how much more of the time of whoever struck that costs, and whether it throws back whoever holds it
@@ -787,12 +789,25 @@ impl Mission {
         with: Option<Item>,
         more: f32,
     ) -> f32 {
+        let armor = self.armor(to, bone) + more;
+        self.hurts_behind(to, bone, (hit, hurts), with, armor)
+    }
+
+    /// The same for somebody who has so much armor there.
+    pub(crate) fn hurts_behind(
+        &mut self,
+        to: AgentId,
+        bone: usize,
+        (hit, hurts): (f32, Hurts),
+        with: Option<Item>,
+        armor: f32,
+    ) -> f32 {
         let (rules, kind) = (&self.fighting, with.and_then(|item| item.of(&self.rules.items)));
         let deep = kind.is_some_and(|kind| kind.has(itp::EXTRA_PENETRATION));
         let [soaks, reduces] = if deep { rules.extra } else { [1.0; 2] };
         let which = hurts as usize;
         let factors = [rules.soak[which] * soaks, rules.reduces[which] * reduces];
-        let (armor, mut chance) = (self.armor(to, bone) + more, self.chance(to));
+        let mut chance = self.chance(to);
         let left = damage::behind_armor(hit, armor, factors, &mut || chance.draw());
         let is_horse = self.agents.kinds[to] == Kind::Horse;
         let flies = kind.is_some_and(|kind| kind.what.is_ranged());

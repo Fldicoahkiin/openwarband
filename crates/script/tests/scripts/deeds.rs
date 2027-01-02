@@ -261,7 +261,8 @@ fn whoever_is_pushed_goes_on_for_a_while_before_his_own_steps_count() {
         ready.machine.mission.as_ref().unwrap().agents.bodies[1].at.x - 1.0
     };
     let (short, long) = (push(0), push(100));
-    assert!((long - 3.0).abs() < 0.1 && short < 1.5, "{short} and {long}");
+    // He loses three quarters of his speed in a second: 3 x (1 - exp(-0.75)) / 0.75.
+    assert!((long - 2.11).abs() < 0.05 && short < 1.5, "{short} and {long}");
 }
 
 #[test]
@@ -391,8 +392,8 @@ fn a_trigger_says_how_much_room_everybody_takes() {
     assert!(machine.go_on(&Level));
     let radius = |id: usize| machine.mission.as_ref().unwrap().agents.extras(id).unwrap().radius;
     assert_eq!((radius(1), radius(2)), (Some(0.6), None));
-    // In hundredths: 0.355 m, and the upper end is as far below the top of the body.
-    assert_eq!((global(&machine, "$usual"), global(&machine, "$high")), (35, 128));
+    // In hundredths: 0.37 m around him, up to 1.45 m above his feet.
+    assert_eq!((global(&machine, "$usual"), global(&machine, "$high")), (37, 145));
 }
 
 #[test]
