@@ -5,9 +5,9 @@
 
 use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
-    DeviceOptions, Dispatch, DrawCall, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc, REPORT,
-    Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work, check_dispatches,
-    check_pass, spans,
+    DeviceOptions, Dispatch, DrawCall, FRAMES, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc,
+    REPORT, Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work,
+    check_dispatches, check_pass, spans,
 };
 use crate::{
     Error, Result,
@@ -40,7 +40,6 @@ use windows::{
 
 mod screen;
 
-const FRAMES: usize = 2;
 /// Registers t0 up to this one are cleared between passes.
 const VIEWS: usize = 64;
 
@@ -795,10 +794,6 @@ impl Direct3d11 {
         unsafe { self.device.CreateRenderTargetView(texture, Some(&info), Some(&mut view))? };
         Ok(LayerView::Color(made(view)?))
     }
-
-    fn slot(&self) -> usize {
-        (self.count % FRAMES as u64) as usize
-    }
 }
 
 impl Targets for Direct3d11 {
@@ -818,6 +813,10 @@ impl Targets for Direct3d11 {
 impl Device for Direct3d11 {
     fn adapter(&self) -> &Adapter {
         &self.adapter
+    }
+
+    fn slot(&self) -> usize {
+        (self.count % FRAMES as u64) as usize
     }
 
     fn create_buffer(

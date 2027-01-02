@@ -1,6 +1,6 @@
 //! What the caller hands over: resources once, and a `Frame` for every image.
 
-use crate::{Error, Result};
+use crate::{CrowdFrame, Error, Result};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use std::path::Path;
@@ -805,6 +805,8 @@ pub struct Frame<'a> {
     /// Joint matrices of every skeleton, from the mesh's bind pose to the skeleton's space.
     pub joints: &'a [Affine],
     pub draws: &'a [Draw],
+    /// People whom others move, besides those among `draws`. See [`Renderer::add_member`](crate::Renderer::add_member).
+    pub crowd: Option<CrowdFrame<'a>>,
     /// For each of `draws` the one point light that shines on it, as a position in `lights`, or
     /// [`EVERY_LIGHT`]. The rest get all if there are fewer than draws. This is for scenes of games that
     /// light large pieces by one lamp each, and look wrong with all of them.
@@ -843,6 +845,7 @@ impl Frame<'_> {
             mirror: None,
             joints: &[],
             draws: &[],
+            crowd: None,
             only_light: &[],
             values: &[],
             order: TransparentOrder::default(),

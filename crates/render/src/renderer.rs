@@ -8,6 +8,7 @@ use crate::{
     TextureUse, TransparentOrder, Vertex, Visuals, VisualsCode, VisualsId,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
+    crowd::{Crowd, CrowdPart, Instances, Lane, MemberId},
     cull::{self, Culled, Culling, Round, Tiles},
     dds::{self, Image as Pixels},
     gpu::{
@@ -386,6 +387,8 @@ pub struct Renderer {
     buffers: FrameBuffers,
     groups: Groups,
     culling: Culling,
+    /// People whom others move, once there are any.
+    crowd: Option<Crowd>,
     strokes: Strokes,
     sheet: Sheets,
     sheets: Slots<Sheet>,
@@ -739,6 +742,11 @@ impl MaterialEntry {
         placed.seen & 1 != 0 && !self.alpha.transparent() && !self.after
     }
 
+    /// Draws of the same state can follow each other without a change of the pipeline.
+    fn state(&self) -> u32 {
+        u32::from(matches!(self.alpha, Alpha::Mask(_))) * 2 + u32::from(self.two_sided)
+    }
+
     /// Whose shader is wanted for that.
     fn source(&self, way: Way) -> Source {
         match (self.surface, self.technique) {
@@ -807,6 +815,7 @@ impl Renderer {
             buffers,
             groups: Groups::default(),
             culling,
+            crowd: None,
             strokes,
             sheet,
             sheets: Slots::default(),
@@ -1496,8 +1505,53 @@ impl Renderer {
     pub fn destroy_target(&mut self, id: TargetId) -> Result<()> {
         let target = self.targets.remove(id.0).ok_or_else(|| missing("target", id.0))?;
         self.culling.forget(self.device.as_mut());
+        if let Some(crowd) = &mut self.crowd {
+            crowd.forget(self.device.as_mut());
+        }
         target.destroy(self.device.as_mut());
         Ok(())
+    }
+
+    /// Whether what is made of this can be drawn on members of a crowd: it hides what is behind it, and no function of an
+    /// author moves or paints it.
+    pub fn fits_crowd(&self, material: MaterialId) -> bool {
+        let own = self.materials.get(material.0);
+        own.is_some_and(|own| !own.alpha.transparent() && !own.after && own.surface.is_none())
+    }
+
+    /// Takes somebody into the crowd whom [`Frame::crowd`] moves. The graphics card keeps what he wears and holds and his
+    /// last poses, so that a frame only has to tell where he is and how far he has come. `rest` leads from the space of
+    /// his model at rest to that of each of his bones. None if he does not fit in, and then he has to be among
+    /// [`Frame::draws`].
+    pub fn add_member(&mut self, rest: &[Affine], parts: &[CrowdPart]) -> Result<Option<MemberId>> {
+        let mut about = vec![];
+        for part in parts {
+            let mesh = self.meshes.get(part.mesh.0).ok_or_else(|| missing("mesh", part.mesh.0))?;
+            let material = self.materials.get(part.material.0);
+            let material = material.ok_or_else(|| missing("material", part.material.0))?;
+            let hangs = part.hangs.is_none_or(|(joint, _)| (joint as usize) < rest.len());
+            let [first, count] = part.finest;
+            let fits = self.fits_crowd(part.material)
+                && hangs
+                && first.checked_add(count).is_some_and(|end| end <= parts.len())
+                && (!part.bends || mesh.joints as usize <= rest.len());
+            if !fits {
+                return Ok(None);
+            }
+            about.push((material.state(), mesh.index_count, &mesh.bounds));
+        }
+        let device = self.device.as_mut();
+        let crowd = match &mut self.crowd {
+            Some(crowd) => crowd,
+            none => none.insert(Crowd::new(device)?),
+        };
+        crowd.add(device, rest, parts, &about)
+    }
+
+    pub fn remove_member(&mut self, member: MemberId) {
+        if let Some(crowd) = &mut self.crowd {
+            crowd.remove(member);
+        }
     }
 
     /// Prepares a window for [`Self::show`]. With `synced`, a picture stays for at least one refresh
@@ -1639,6 +1693,7 @@ impl Renderer {
             self.groups.clear(self.device.as_mut());
             std::mem::replace(&mut self.buffers, new).destroy(self.device.as_mut());
         }
+        self.begin_crowd(frame)?;
         let shadow_map = self.draw_shadows(shaded.map(|(_, shadows)| shadows), &cascades)?;
         self.draw_lamp_maps()?;
         let sky = frame.sky_map.map(|map| self.prepare_sky(map.texture)).transpose()?;
@@ -1649,7 +1704,7 @@ impl Renderer {
         let shaded = shaded.map(|(index, shadows)| (index, shadows, &*cascades));
         let mut shown = None;
         if let Some((camera, view)) = mirror {
-            shown = Some(self.draw_mirror(id, frame, shadow_map, sky)?);
+            shown = Some(self.draw_mirror(id, frame, &view, (shadow_map, sky))?);
             let frame = Frame { camera, ..*frame };
             let route = Route { occlusion: false, temporal: false, after: false, ..route };
             let constants = constants(&frame, route, [view; 4], shaded, sky.is_some());
@@ -1971,6 +2026,77 @@ impl Renderer {
         first..self.steps.calls.len()
     }
 
+    /// Puts the people of the crowd where they belong, if there are any in this frame.
+    fn begin_crowd(&mut self, frame: &Frame) -> Result<()> {
+        let Some(crowd) = &mut self.crowd else { return Ok(()) };
+        crowd.is_drawn = frame.crowd.is_some() && !crowd.is_empty();
+        let Some(own) = frame.crowd.filter(|_| crowd.is_drawn) else { return Ok(()) };
+        let device = self.device.as_mut();
+        if std::mem::take(&mut crowd.has_moved) {
+            self.groups.clear(device);
+        }
+        crowd.begin(device, &own, frame.camera.position, &mut self.steps)
+    }
+
+    /// Adds the work that finds who of the crowd is in a view, and then the calls for them. `hidden` leaves out those whom
+    /// others hide in the picture of this target.
+    fn add_crowd_calls(
+        &mut self,
+        (lane, round): (Lane, Round),
+        view: &Mat4,
+        hidden: Option<TargetId>,
+        (groups, masks): ([Option<Bindings>; 2], Option<Bindings>),
+        choose: impl Fn(&MaterialEntry) -> Option<Pipeline>,
+    ) -> Result<()> {
+        let Some(crowd) = self.crowd.as_mut().filter(|crowd| crowd.is_drawn) else { return Ok(()) };
+        let tiles = hidden.and_then(|id| self.targets.get(id.0)?.tiles.as_ref());
+        let (device, lane) = (self.device.as_mut(), lane as usize);
+        crowd.look(device, lane, view, tiles, round, &mut self.steps)?;
+        self.repeat_crowd_calls((lane, round), (groups, masks), choose);
+        Ok(())
+    }
+
+    /// The calls alone, for a view that has been looked at already.
+    fn repeat_crowd_calls(
+        &mut self,
+        (lane, round): (usize, Round),
+        (groups, masks): ([Option<Bindings>; 2], Option<Bindings>),
+        choose: impl Fn(&MaterialEntry) -> Option<Pipeline>,
+    ) {
+        let Some(crowd) = self.crowd.as_ref().filter(|crowd| crowd.is_drawn) else { return };
+        let Some((order, numbers, mut place)) = crowd.draws(lane, round) else { return };
+        for batch in &crowd.drawn {
+            // `add_member` found both.
+            if let (Some(mesh), Some(material)) =
+                (self.meshes.get(batch.mesh.0), self.materials.get(batch.material.0))
+                && let Some(pipeline) = choose(material)
+            {
+                self.steps.calls.push(DrawCall {
+                    pipeline,
+                    bindings: bindings_of(groups, masks, material),
+                    streams: [Some(mesh.vertices), Some(order)],
+                    indices: Some((mesh.indices, mesh.wide)),
+                    count: mesh.index_count,
+                    first_instance: 0,
+                    instances: 0,
+                    arguments: Some((numbers, place)),
+                });
+            }
+            place += cull::NUMBERS;
+        }
+    }
+
+    /// The group of a shadow pass for the crowd.
+    fn crowd_shadow_group(&mut self, constants: Buffer) -> Result<Option<Bindings>> {
+        let Some(crowd) = self.crowd.as_ref().filter(|crowd| crowd.is_drawn) else {
+            return Ok(None);
+        };
+        let Instances { instances, joints, .. } = crowd.instances();
+        let resources = [constants, instances, joints].map(Resource::Buffer);
+        let pipeline = self.scene.any_shadow();
+        self.groups.get(self.device.as_mut(), pipeline, &resources).map(Some)
+    }
+
     /// Adds a pass for each cascade, and returns the image that holds them.
     fn draw_shadows(&mut self, shadows: Option<Shadows>, cascades: &[Cascade]) -> Result<Texture> {
         let Some(shadows) = shadows else { return Ok(self.blank_shadow) };
@@ -1998,10 +2124,18 @@ impl Renderer {
             let pipeline = self.scene.any_shadow();
             let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
             let groups = [Some(group), self.values_group(true)?];
-            let draws = self.add_calls(groups, |placed, material| {
+            let mut draws = self.add_calls(groups, |placed, material| {
                 let seen = placed.seen >> (layer + 1) & 1 != 0;
                 seen.then_some((material.pipelines.shadow, None))
             });
+            if let Some(group) = self.crowd_shadow_group(constants)? {
+                let view = Mat4::from_cols_array_2d(&cascade.view_projection);
+                let lane = Lane::CASCADES[layer as usize];
+                let groups = ([Some(group), None], None);
+                let shadow = |own: &MaterialEntry| own.casts_shadow.then_some(own.pipelines.shadow);
+                self.add_crowd_calls((lane, Round::First), &view, None, groups, shadow)?;
+                draws.end = self.steps.calls.len();
+            }
             self.steps.steps.push(Step::Draw {
                 name,
                 colors: vec![],
@@ -2133,11 +2267,23 @@ impl Renderer {
         first..self.steps.calls.len()
     }
 
+    /// Where the shaders find the draws of the frame.
+    fn instances(&self) -> Instances {
+        let FrameBuffers { instances, joints, places_before, joints_before, .. } = self.buffers;
+        Instances { instances, joints, places_before, joints_before }
+    }
+
+    /// The same for the crowd, if there is one in the frame.
+    fn crowd_instances(&self) -> Option<Instances> {
+        self.crowd.as_ref().filter(|crowd| crowd.is_drawn).map(Crowd::instances)
+    }
+
     /// The bindings that all draws of a pass share. `last` are the images that only what is drawn after the rest
     /// can read.
     fn scene_group(
         &mut self,
         constants: Buffer,
+        own: Instances,
         shadow_map: Texture,
         sky: Option<[Texture; 2]>,
         last: Option<[Texture; 3]>,
@@ -2147,11 +2293,11 @@ impl Renderer {
         let buffers = &self.buffers;
         let resources = [
             Resource::Buffer(constants),
-            Resource::Buffer(buffers.instances),
-            Resource::Buffer(buffers.joints),
+            Resource::Buffer(own.instances),
+            Resource::Buffer(own.joints),
             Resource::Buffer(buffers.lights),
-            Resource::Buffer(buffers.places_before),
-            Resource::Buffer(buffers.joints_before),
+            Resource::Buffer(own.places_before),
+            Resource::Buffer(own.joints_before),
             Resource::Texture(shadow_map),
             Resource::Sampler(Sampler::Shadow),
             Resource::Texture(sky_light),
@@ -2169,14 +2315,22 @@ impl Renderer {
         &mut self,
         id: TargetId,
         frame: &Frame,
-        shadow_map: Texture,
-        sky: Option<[Texture; 2]>,
+        view: &Mat4,
+        (shadow_map, sky): (Texture, Option<[Texture; 2]>),
     ) -> Result<Texture> {
-        let group = self.scene_group(self.buffers.mirror, shadow_map, sky, None)?;
+        let constants = self.buffers.mirror;
+        let group = self.scene_group(constants, self.instances(), shadow_map, sky, None)?;
         let groups = [Some(group), self.values_group(false)?];
         let mut draws = self.add_calls(groups, |placed, material| {
             (placed.seen & IN_MIRROR != 0).then(|| (material.pipelines.main[0], None))
         });
+        if let Some(own) = self.crowd_instances() {
+            let group = self.scene_group(constants, own, shadow_map, sky, None)?;
+            let main = |material: &MaterialEntry| Some(material.pipelines.main[0]);
+            let groups = ([Some(group), None], None);
+            self.add_crowd_calls((Lane::Mirror, Round::First), view, None, groups, main)?;
+            draws.end = self.steps.calls.len();
+        }
         if frame.sky_map.is_some_and(|map| map.visible) {
             self.steps.calls.push(whole_screen(self.scene.backdrop[0], Some(group)));
             draws.end += 1;
@@ -2249,8 +2403,13 @@ impl Renderer {
         (shadow_map, mirror, sky): (Texture, Option<Texture>, Option<[Texture; 2]>),
         (made, numbers, mut runner): (&Made, Buffer, Option<&mut Runner>),
     ) -> Result<[Range<usize>; 2]> {
-        let group = self.scene_group(self.buffers.constants, shadow_map, sky, None)?;
+        let constants = self.buffers.constants;
+        let group = self.scene_group(constants, self.instances(), shadow_map, sky, None)?;
         let groups = [Some(group), self.values_group(false)?];
+        let crowd = match self.crowd_instances() {
+            Some(own) => Some(self.scene_group(constants, own, shadow_map, sky, None)?),
+            None => None,
+        };
         let layered = usize::from(route.layered());
         let shown = frame.sky_map.is_some_and(|map| map.visible);
         let mut masks = None;
@@ -2259,7 +2418,7 @@ impl Renderer {
             let to = target.facts_attachments(self.device.as_mut())?;
             let facts = |material: &MaterialEntry| material.lit.and_then(|lit| lit.facts);
             let ((colors, depth), mut draws) =
-                self.draw_covers(id, view, groups, to, "surfaces", facts)?;
+                self.draw_covers(id, view, (groups, crowd), to, "surfaces", facts)?;
             if let Some(pipeline) = self.scene.backdrop_facts.filter(|_| shown) {
                 self.steps.calls.push(whole_screen(pipeline, Some(group)));
                 draws.end = self.steps.calls.len();
@@ -2275,15 +2434,21 @@ impl Renderer {
             }
             masks = Some(self.masks_group(id, made, numbers, runner.as_deref())?);
             let lit = |material: &MaterialEntry| material.lit.map(|lit| lit.main);
+            let eye = Lane::Eye as usize;
+            let first = self.steps.calls.len();
+            let crowd = ([crowd, None], masks);
             if self.culling.is_empty() {
                 self.add_masked_calls(groups, masks, |placed, material| {
                     lit(material).filter(|_| material.covers(placed)).map(|main| (main, None))
-                })
+                });
+                self.repeat_crowd_calls((eye, Round::First), crowd, lit);
             } else {
-                let first = self.add_culled_calls(groups, masks, lit, Round::First);
-                let second = self.add_culled_calls(groups, masks, lit, Round::Second);
-                first.start..second.end
+                for round in [Round::First, Round::Second] {
+                    self.add_culled_calls(groups, masks, lit, round);
+                    self.repeat_crowd_calls((eye, round), crowd, lit);
+                }
             }
+            first..self.steps.calls.len()
         } else {
             0..0
         };
@@ -2294,7 +2459,7 @@ impl Renderer {
             true => (to, opaque),
             false => {
                 let main = |material: &MaterialEntry| Some(material.pipelines.main[layered]);
-                self.draw_covers(id, view, groups, to, "scene", main)?
+                self.draw_covers(id, view, (groups, crowd), to, "scene", main)?
             }
         };
         if shown {
@@ -2324,7 +2489,7 @@ impl Renderer {
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let behind = target.image(self.device.as_mut(), Image::Behind)?;
         let last = Some([behind, seen_depth, mirror.unwrap_or(self.white)]);
-        let group = self.scene_group(self.buffers.constants, shadow_map, sky, last)?;
+        let group = self.scene_group(constants, self.instances(), shadow_map, sky, last)?;
         let after = self.add_masked_calls([Some(group), groups[1]], masks, |placed, material| {
             let wanted = placed.seen & 1 != 0 && material.after;
             wanted.then(|| match material.lit.filter(|_| route.facts) {
@@ -2341,17 +2506,20 @@ impl Renderer {
         &mut self,
         id: TargetId,
         view: &Mat4,
-        groups: [Option<Bindings>; 2],
+        (groups, crowd): ([Option<Bindings>; 2], Option<Bindings>),
         (mut colors, mut depth): SceneImages,
         name: &'static str,
         choose: impl Fn(&MaterialEntry) -> Option<Pipeline> + Copy,
     ) -> Result<(SceneImages, Range<usize>)> {
+        let crowd = ([crowd, None], None);
         if self.culling.is_empty() {
-            let draws = self.add_calls(groups, |placed, material| {
+            let mut draws = self.add_calls(groups, |placed, material| {
                 choose(material)
                     .filter(|_| material.covers(placed))
                     .map(|pipeline| (pipeline, None))
             });
+            self.add_crowd_calls((Lane::Eye, Round::First), view, None, crowd, choose)?;
+            draws.end = self.steps.calls.len();
             return Ok(((colors, depth), draws));
         }
         let device = self.device.as_mut();
@@ -2362,7 +2530,9 @@ impl Renderer {
             none => none.insert(Tiles::new(device, target.size)?),
         };
         self.culling.round(device, tiles, Round::First, None, &mut self.steps)?;
-        let draws = self.add_culled_calls(groups, None, choose, Round::First);
+        let mut draws = self.add_culled_calls(groups, None, choose, Round::First);
+        self.add_crowd_calls((Lane::Eye, Round::First), view, Some(id), crowd, choose)?;
+        draws.end = self.steps.calls.len();
         self.steps.steps.push(Step::Draw {
             name,
             colors: colors.clone(),
@@ -2378,7 +2548,9 @@ impl Renderer {
             let device = self.device.as_mut();
             self.culling.round(device, tiles, Round::Second, drawn, &mut self.steps)?;
         }
-        let draws = self.add_culled_calls(groups, None, choose, Round::Second);
+        let mut draws = self.add_culled_calls(groups, None, choose, Round::Second);
+        self.add_crowd_calls((Lane::Eye, Round::Second), view, Some(id), crowd, choose)?;
+        draws.end = self.steps.calls.len();
         Ok(((colors, depth), draws))
     }
 
@@ -2477,8 +2649,7 @@ fn sort_key(
     } else if joints.first as usize > frame.joints.len() {
         return Err(Error::Invalid(format!("{joints:?} of {} joints", frame.joints.len())));
     }
-    let state =
-        u32::from(matches!(material.alpha, Alpha::Mask(_))) * 2 + u32::from(material.two_sided);
+    let state = material.state();
     let (state, place) = match (material.alpha.transparent(), frame.order) {
         (false, _) => (state, 0),
         (true, TransparentOrder::AsGiven) => (u32::MAX, index),

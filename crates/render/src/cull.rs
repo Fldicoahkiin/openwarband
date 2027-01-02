@@ -95,6 +95,19 @@ impl Tiles {
         Ok(Self { buffer, levels, settings, view: None, size })
     }
 
+    /// World to clip space of the depth that they come from, the size of its picture with 1 behind it if there is any, and
+    /// where the tiles of each size begin with how many there are across and down.
+    pub fn told(&self) -> ([[f32; 4]; 4], [f32; 4], [[u32; 4]; LEVELS]) {
+        let [width, height] = self.size.map(|edge| edge as f32);
+        let is_there = if self.view.is_some() { 1.0 } else { 0.0 };
+        let view = self.view.unwrap_or_default().to_cols_array_2d();
+        (view, [width, height, is_there, 0.0], self.levels)
+    }
+
+    pub fn buffer(&self) -> Buffer {
+        self.buffer
+    }
+
     pub fn destroy(self, device: &mut dyn Device) {
         for buffer in self.settings.into_iter().chain([self.buffer]) {
             device.destroy_buffer(buffer);
@@ -170,7 +183,10 @@ pub(crate) enum Round {
 
 impl Culling {
     pub fn new(device: &mut dyn Device) -> Result<Self> {
-        let cull = Shader::parse("cull", &[include_str!("shaders/cull.wgsl")])?;
+        let cull = Shader::parse(
+            "cull",
+            &[include_str!("shaders/cull.wgsl"), include_str!("shaders/hidden.wgsl")],
+        )?;
         let tiles = Shader::parse("tiles", &[include_str!("shaders/tiles.wgsl")])?;
         let pipelines = Pipelines {
             look: device.create_compute(&cull, "look")?,
@@ -275,17 +291,9 @@ impl Culling {
         }
         let words = self.candidates.len() as u32 / 32 + 1;
         let batches = self.batches.len() as u32;
-        let settings = Settings {
-            view_projection: tiles.view.unwrap_or_default().to_cols_array_2d(),
-            picture: [
-                tiles.size[0] as f32,
-                tiles.size[1] as f32,
-                if tiles.view.is_some() { 1.0 } else { 0.0 },
-                0.0,
-            ],
-            counts: [self.candidates.len() as u32, batches, words, round as u32],
-            levels: tiles.levels,
-        };
+        let (view_projection, picture, levels) = tiles.told();
+        let counts = [self.candidates.len() as u32, batches, words, round as u32];
+        let settings = Settings { view_projection, picture, counts, levels };
         let values = buffers.settings[round as usize];
         device.write_buffer(values, bytemuck::bytes_of(&settings))?;
         let resources = [

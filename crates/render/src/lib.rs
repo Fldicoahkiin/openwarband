@@ -5,6 +5,7 @@
 
 mod bounds;
 mod cascades;
+mod crowd;
 mod cull;
 mod dds;
 mod frame;
@@ -21,6 +22,7 @@ mod versions;
 mod visuals;
 
 pub use cascades::Cascade;
+pub use crowd::{CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, MemberId, Stance};
 pub use cull::Culled;
 pub use dds::{Image, PixelFormat};
 pub use frame::{

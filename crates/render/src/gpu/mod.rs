@@ -402,8 +402,15 @@ pub(crate) fn check_dispatches(
     }
 }
 
+/// Frames submitted and not yet known to be finished.
+pub(crate) const FRAMES: usize = 2;
+
 pub(crate) trait Device {
     fn adapter(&self) -> &Adapter;
+
+    /// Which of the [`FRAMES`] the next submission belongs to. `write_buffer` changes what shaders read in that one, and the
+    /// others still find what was written for them.
+    fn slot(&self) -> usize;
 
     /// A buffer with `dynamic` set is written through `write_buffer`, up to once a frame.
     fn create_buffer(

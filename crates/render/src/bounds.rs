@@ -79,6 +79,11 @@ impl MeshBounds {
         Self { rest, joints: joints.collect() }
     }
 
+    /// For each joint that moves some vertices its number, and the middle and the radius of a sphere around them.
+    pub fn reaches(&self) -> impl Iterator<Item = (u32, Vec3, f32)> {
+        self.joints.iter().copied()
+    }
+
     /// The box around the mesh at a place, moved by joints if there are any.
     pub fn at(&self, place: &Affine, joints: &[Affine]) -> Bounds {
         let place = rows(place);

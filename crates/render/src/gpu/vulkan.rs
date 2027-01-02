@@ -2,9 +2,9 @@
 
 use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
-    DeviceOptions, Dispatch, DrawCall, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc, REPORT,
-    Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work, check_dispatches,
-    check_pass, spans,
+    DeviceOptions, Dispatch, DrawCall, FRAMES, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc,
+    REPORT, Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work,
+    check_dispatches, check_pass, spans,
 };
 use crate::{
     Error, Result,
@@ -29,8 +29,6 @@ mod screen;
 
 use screen::{Presenter, ScreenEntry};
 
-/// Frames submitted and not yet known to be finished.
-const FRAMES: usize = 2;
 const VALIDATION: &CStr = c"VK_LAYER_KHRONOS_validation";
 
 impl From<vk::Result> for Error {
@@ -777,10 +775,6 @@ impl Vulkan {
         Ok(())
     }
 
-    fn slot(&self) -> usize {
-        (self.count % FRAMES as u64) as usize
-    }
-
     /// Frees something the latest submission may still use, once it has finished.
     fn retire(&mut self, garbage: Garbage) {
         let last = (self.count.saturating_sub(1) % FRAMES as u64) as usize;
@@ -1200,8 +1194,14 @@ impl Vulkan {
             self.stamp(name);
         }
         let used = Access::SHADER_STORAGE_READ | Access::SHADER_STORAGE_WRITE;
+        // Whoever draws may read it in the shaders, as vertices, or as the numbers of a call.
+        let readers = Stage::VERTEX_INPUT
+            | Stage::VERTEX_SHADER
+            | Stage::FRAGMENT_SHADER
+            | Stage::DRAW_INDIRECT
+            | Stage::COPY;
         // The frame before may still draw with what is written here.
-        let mut from = Stage::VERTEX_INPUT | Stage::DRAW_INDIRECT | Stage::COPY;
+        let mut from = readers;
         for dispatch in dispatches {
             let entry = self.pipelines.get(dispatch.pipeline.0);
             let entry = entry.ok_or_else(|| missing("pipeline"))?;
@@ -1229,10 +1229,11 @@ impl Vulkan {
             }
         }
         self.barrier(
-            [Stage::COMPUTE_SHADER, Stage::VERTEX_INPUT | Stage::DRAW_INDIRECT | Stage::COPY],
+            [Stage::COMPUTE_SHADER, readers],
             [
                 Access::SHADER_STORAGE_WRITE,
-                Access::VERTEX_ATTRIBUTE_READ
+                Access::SHADER_STORAGE_READ
+                    | Access::VERTEX_ATTRIBUTE_READ
                     | Access::INDIRECT_COMMAND_READ
                     | Access::TRANSFER_READ,
             ],
@@ -1488,6 +1489,10 @@ impl Targets for Vulkan {
 impl Device for Vulkan {
     fn adapter(&self) -> &Adapter {
         &self.adapter
+    }
+
+    fn slot(&self) -> usize {
+        (self.count % FRAMES as u64) as usize
     }
 
     fn create_buffer(
