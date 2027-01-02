@@ -8,7 +8,7 @@ use crate::{
 use raw_window_handle::RawWindowHandle;
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{DXGI_STATUS_OCCLUDED, HWND},
         Graphics::{
             Direct3D11::ID3D11Texture2D,
             Dxgi::{Common::*, *},
