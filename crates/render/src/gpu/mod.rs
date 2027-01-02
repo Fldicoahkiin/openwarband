@@ -402,15 +402,22 @@ pub(crate) fn check_dispatches(
     }
 }
 
+/// What has become of a picture that was to be seen in a window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Yes,
+    /// The window cannot take it yet. It is to be given again.
+    Later,
+    /// Nobody can see the window now, and nothing waits for the screen.
+    Hidden,
+}
+
 /// Frames submitted and not yet known to be finished.
 pub(crate) const FRAMES: usize = 2;
 
-pub(crate) trait Device {
+/// One thread at a time has it.
+pub(crate) trait Device: Send {
     fn adapter(&self) -> &Adapter;
-
-    /// Which of the [`FRAMES`] the next submission belongs to. `write_buffer` changes what shaders read in that one, and the
-    /// others still find what was written for them.
-    fn slot(&self) -> usize;
 
     /// A buffer with `dynamic` set is written through `write_buffer`, up to once a frame.
     fn create_buffer(
@@ -422,6 +429,9 @@ pub(crate) trait Device {
     ) -> Result<Buffer>;
     /// Replaces the contents of a dynamic buffer from the next submission on.
     fn write_buffer(&mut self, buffer: Buffer, data: &[u8]) -> Result<()>;
+    /// Replaces the beginning of a buffer that is not dynamic from the next submission on. It is copied to where the
+    /// graphics card has it at hand, which pays for what shaders read more than once or in any order.
+    fn send_buffer(&mut self, buffer: Buffer, data: &[u8]) -> Result<()>;
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<Texture>;
     fn open_shared_texture(&mut self, handle: u64) -> Result<(Texture, [u32; 2], Format)>;
     fn shared_handle(&self, texture: Texture) -> Result<u64>;
@@ -444,11 +454,14 @@ pub(crate) trait Device {
     /// Waits until the frame before the last has finished, and frees what it used.
     fn begin(&mut self) -> Result<()>;
     /// `report` is a buffer whose first `REPORT` words `reported` gives once the work is done.
+    /// Whether `begin` would have to wait now.
+    fn is_behind(&self) -> Result<bool>;
     fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()>;
     fn wait(&mut self) -> Result<()>;
     fn create_screen(&mut self, desc: &ScreenDesc) -> Result<Screen>;
     /// Copies a target into a window, after everything that has been submitted.
-    fn show(&mut self, screen: Screen, texture: Texture) -> Result<()>;
+    /// With `waits`, it is never too early.
+    fn show(&mut self, screen: Screen, texture: Texture, waits: bool) -> Result<Shown>;
     fn destroy_screen(&mut self, screen: Screen);
     /// Tightly packed rows of the first mip level and layer.
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;

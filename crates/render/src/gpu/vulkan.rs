@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     Error, Result,
-    gpu::{Screen, ScreenDesc},
+    gpu::{Screen, ScreenDesc, Shown},
     shader::{Shader, Slot, SlotKind},
 };
 use ash::{ext, khr, vk};
@@ -775,6 +775,10 @@ impl Vulkan {
         Ok(())
     }
 
+    fn slot(&self) -> usize {
+        (self.count % FRAMES as u64) as usize
+    }
+
     /// Frees something the latest submission may still use, once it has finished.
     fn retire(&mut self, garbage: Garbage) {
         let last = (self.count.saturating_sub(1) % FRAMES as u64) as usize;
@@ -1004,7 +1008,18 @@ impl Vulkan {
     fn record_uploads(&mut self) {
         let slot = self.slot();
         let commands = self.frames[slot].commands;
-        for upload in std::mem::take(&mut self.uploads) {
+        let uploads = std::mem::take(&mut self.uploads);
+        if uploads.iter().any(|upload| matches!(upload.to, UploadTarget::Buffer(_))) {
+            // The frame before may still read what is replaced here.
+            use vk::{AccessFlags2 as Access, PipelineStageFlags2 as Stage};
+            let readers = Stage::VERTEX_INPUT
+                | Stage::VERTEX_SHADER
+                | Stage::FRAGMENT_SHADER
+                | Stage::COMPUTE_SHADER
+                | Stage::COPY;
+            self.barrier([readers, Stage::COPY], [Access::TRANSFER_WRITE, Access::TRANSFER_WRITE]);
+        }
+        for upload in uploads {
             // SAFETY: source and destination stay alive until this submission has finished, and
             // the regions were computed from the texture's own size.
             unsafe {
@@ -1491,10 +1506,6 @@ impl Device for Vulkan {
         &self.adapter
     }
 
-    fn slot(&self) -> usize {
-        (self.count % FRAMES as u64) as usize
-    }
-
     fn create_buffer(
         &mut self,
         kind: BufferKind,
@@ -1557,6 +1568,20 @@ impl Device for Vulkan {
         };
         entry.written = Some(count);
         fill(&mut entry.copies[entry.latest], 0, data)
+    }
+
+    fn send_buffer(&mut self, buffer: Buffer, data: &[u8]) -> Result<()> {
+        let entry = self.buffers.get(buffer.0).ok_or_else(|| missing("buffer"))?;
+        let [raw] = &entry.copies[..] else {
+            return Err(Error::Invalid("a dynamic buffer is written".into()));
+        };
+        if data.len() as u64 > entry.size {
+            return Err(Error::Invalid("write does not fit the buffer".into()));
+        }
+        let to = UploadTarget::Buffer(raw.buffer);
+        let (source, size) = self.staging(std::iter::once(data))?;
+        self.uploads.push(Upload { source, size, to });
+        Ok(())
     }
 
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<Texture> {
@@ -1976,6 +2001,12 @@ impl Device for Vulkan {
         Ok(())
     }
 
+    fn is_behind(&self) -> Result<bool> {
+        let frame = &self.frames[self.slot()];
+        // SAFETY: the fence is alive.
+        Ok(frame.submitted && !unsafe { self.device.get_fence_status(frame.fence)? })
+    }
+
     fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()> {
         self.run(|vulkan| {
             work.iter().zip(spans(work)).try_for_each(|(work, span)| match work {
@@ -2004,8 +2035,8 @@ impl Device for Vulkan {
         self.make_screen(desc)
     }
 
-    fn show(&mut self, screen: Screen, texture: Texture) -> Result<()> {
-        self.show_texture(screen, texture)
+    fn show(&mut self, screen: Screen, texture: Texture, waits: bool) -> Result<Shown> {
+        self.show_texture(screen, texture, waits)
     }
 
     fn destroy_screen(&mut self, screen: Screen) {

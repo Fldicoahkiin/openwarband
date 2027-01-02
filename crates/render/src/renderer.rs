@@ -13,8 +13,8 @@ use crate::{
     dds::{self, Image as Pixels},
     gpu::{
         self, Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format,
-        GROUPS, Pipeline, PipelineDesc, Resource, Sampler, Screen, ScreenDesc, Slots, Stream,
-        Texture, TextureDesc, VertexFormat, Work,
+        GROUPS, Pipeline, PipelineDesc, Resource, Sampler, Screen, ScreenDesc, Shown, Slots,
+        Stream, Texture, TextureDesc, VertexFormat, Work,
     },
     lamps::{self, Lamps},
     picture::{
@@ -843,6 +843,11 @@ impl Renderer {
         begin(self.device.as_mut(), &mut self.waited)
     }
 
+    /// Whether the next frame would have to wait for the graphics card, which is still at work on those before.
+    pub fn is_behind(&self) -> Result<bool> {
+        self.device.is_behind()
+    }
+
     pub fn adapter(&self) -> &Adapter {
         self.device.adapter()
     }
@@ -1590,11 +1595,20 @@ impl Renderer {
     /// Shows what a target holds, scaled to the window. The target is `Bgra8`, and the window may
     /// have changed its size.
     pub fn show(&mut self, screen: ScreenId, target: TargetId) -> Result<()> {
+        self.show_if(screen, target, true).map(|_| ())
+    }
+
+    /// The same without waiting, which may have to be done again.
+    pub fn try_show(&mut self, screen: ScreenId, target: TargetId) -> Result<Shown> {
+        self.show_if(screen, target, false)
+    }
+
+    fn show_if(&mut self, screen: ScreenId, target: TargetId, waits: bool) -> Result<Shown> {
         let entry = self.targets.get(target.0).ok_or_else(|| missing("target", target.0))?;
         if entry.format != TargetFormat::Bgra8 {
             return Err(Error::Invalid(format!("a window cannot show {:?}", entry.format)));
         }
-        self.device.show(Screen(screen.0), entry.texture)
+        self.device.show(Screen(screen.0), entry.texture, waits)
     }
 
     pub fn destroy_screen(&mut self, screen: ScreenId) {

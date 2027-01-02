@@ -8,7 +8,7 @@ use crate::{
     Affine, MaterialId, MeshId, Result,
     bounds::MeshBounds,
     cull::{NUMBERS, Round, Tiles},
-    gpu::{Buffer, BufferKind, Device, Dispatch, FRAMES, Pipeline, Resource},
+    gpu::{Buffer, BufferKind, Device, Dispatch, Pipeline, Resource},
     picture::{Groups, Steps},
     shader::Shader,
 };
@@ -63,7 +63,7 @@ pub struct CrowdPart {
 }
 
 /// A member for as long as he is there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemberId(pub(crate) u32);
 
 /// How a member stands in a frame.
@@ -348,16 +348,14 @@ struct Growing {
     capacity: usize,
     kind: BufferKind,
     stride: usize,
-    dynamic: bool,
-    /// The frames that still find what was there before.
-    old_in: [bool; FRAMES],
+    /// What the graphics card has is not what there is now.
+    is_old: bool,
 }
 
 impl Growing {
     fn new(device: &mut dyn Device, kind: BufferKind, stride: usize, first: usize) -> Result<Self> {
-        let dynamic = kind == BufferKind::Storage;
-        let buffer = device.create_buffer(kind, (stride * first) as u64, &[], dynamic)?;
-        Ok(Self { buffer, capacity: first, kind, stride, dynamic, old_in: [true; FRAMES] })
+        let buffer = device.create_buffer(kind, (stride * first) as u64, &[], false)?;
+        Ok(Self { buffer, capacity: first, kind, stride, is_old: true })
     }
 
     /// Makes room for so many. True if what was there is gone.
@@ -367,27 +365,22 @@ impl Growing {
         }
         let capacity = count.next_power_of_two();
         let size = (self.stride * capacity) as u64;
-        let new = device.create_buffer(self.kind, size, &[], self.dynamic)?;
+        let new = device.create_buffer(self.kind, size, &[], false)?;
         device.destroy_buffer(std::mem::replace(&mut self.buffer, new));
-        self.capacity = capacity;
-        self.old_in = [true; FRAMES];
+        (self.capacity, self.is_old) = (capacity, true);
         Ok(true)
     }
 
-    /// Writes a list that stays the same for many frames, where the frame does not find it yet.
+    /// Sends a list that stays the same for many frames, if it is not there yet.
     fn keep<T: Pod>(&mut self, device: &mut dyn Device, list: &[T]) -> Result<()> {
-        match std::mem::take(&mut self.old_in[device.slot()]) {
-            true => self.write(device, list),
-            false => Ok(()),
-        }
+        if std::mem::take(&mut self.is_old) { self.send(device, list) } else { Ok(()) }
     }
 
-    fn write<T: Pod>(&self, device: &mut dyn Device, list: &[T]) -> Result<()> {
+    fn send<T: Pod>(&self, device: &mut dyn Device, list: &[T]) -> Result<()> {
         if list.is_empty() {
-            Ok(())
-        } else {
-            device.write_buffer(self.buffer, bytemuck::cast_slice(list))
+            return Ok(());
         }
+        device.send_buffer(self.buffer, bytemuck::cast_slice(list))
     }
 }
 
@@ -539,16 +532,15 @@ impl Crowd {
         };
         let (affine, settings) = (size_of::<Affine>(), size_of::<Settings>() as u64);
         let settings = device.create_buffer(BufferKind::Uniform, settings, &[], true)?;
-        let mut given = |stride, first| Growing::new(device, BufferKind::Storage, stride, first);
-        let members = given(size_of::<Member>(), FIRST_MEMBERS)?;
-        let part_news = given(size_of::<PartNews>(), FIRST_PARTS)?;
-        let pose_news = given(size_of::<PoseNews>(), FIRST_MEMBERS)?;
-        let bones = given(size_of::<Bone>(), FIRST_MEMBERS * CROWD_JOINTS)?;
-        let rests = given(affine, 2 * CROWD_JOINTS)?;
-        let reaches = given(size_of::<Reach>(), 1024)?;
-        let list = given(4, FIRST_PARTS)?;
-        let batches = given(size_of::<BatchNumbers>(), 64)?;
         let mut work = |stride, first| Growing::new(device, BufferKind::Work, stride, first);
+        let members = work(size_of::<Member>(), FIRST_MEMBERS)?;
+        let part_news = work(size_of::<PartNews>(), FIRST_PARTS)?;
+        let pose_news = work(size_of::<PoseNews>(), FIRST_MEMBERS)?;
+        let bones = work(size_of::<Bone>(), FIRST_MEMBERS * CROWD_JOINTS)?;
+        let rests = work(affine, 2 * CROWD_JOINTS)?;
+        let reaches = work(size_of::<Reach>(), 1024)?;
+        let list = work(4, FIRST_PARTS)?;
+        let batches = work(size_of::<BatchNumbers>(), 64)?;
         let joints = affine * CROWD_JOINTS;
         let buffers = Buffers {
             settings,
@@ -630,9 +622,9 @@ impl Crowd {
             self.known.len() as u32 - 1
         });
         let bits = rest.iter().flat_map(|m| m.0.into_iter().flatten().map(f32::to_bits)).collect();
-        let (rests, old_in) = (&mut self.rests, &mut self.buffers.rests.old_in);
+        let (rests, is_old) = (&mut self.rests, &mut self.buffers.rests.is_old);
         let rest_first = *self.rests_of.entry(bits).or_insert_with(|| {
-            *old_in = [true; FRAMES];
+            *is_old = true;
             rests.extend(rest);
             (rests.len() - rest.len()) as u32
         });
@@ -700,9 +692,9 @@ impl Crowd {
 
     /// The spheres around what each joint of a mesh moves.
     fn reach_of(&mut self, mesh: MeshId, bounds: &MeshBounds) -> [u32; 2] {
-        let (reaches, old_in) = (&mut self.reaches, &mut self.buffers.reaches.old_in);
+        let (reaches, is_old) = (&mut self.reaches, &mut self.buffers.reaches.is_old);
         *self.reaches_of.entry(mesh).or_insert_with(|| {
-            *old_in = [true; FRAMES];
+            *is_old = true;
             let first = reaches.len() as u32;
             reaches.extend(bounds.reaches().map(|(joint, center, radius)| Reach {
                 center: center.into(),
@@ -815,10 +807,10 @@ impl Crowd {
             | own.list.fit(device, self.list.len())?
             | own.batches.fit(device, self.numbers.len())?;
         device.write_buffer(own.settings, bytemuck::bytes_of(&settings))?;
-        own.members.write(device, &self.members)?;
-        own.part_news.write(device, &part_news)?;
-        own.pose_news.write(device, &pose_news)?;
-        own.bones.write(device, &self.bones)?;
+        own.members.send(device, &self.members)?;
+        own.part_news.send(device, &part_news)?;
+        own.pose_news.send(device, &pose_news)?;
+        own.bones.send(device, &self.bones)?;
         own.rests.keep(device, &self.rests)?;
         own.reaches.keep(device, &self.reaches)?;
         own.list.keep(device, &self.list)?;
@@ -991,8 +983,8 @@ impl Crowd {
             self.drawn.push((*batch, true));
             self.list.extend(parts);
         }
-        self.buffers.list.old_in = [true; FRAMES];
-        self.buffers.batches.old_in = [true; FRAMES];
+        self.buffers.list.is_old = true;
+        self.buffers.batches.is_old = true;
     }
 
     /// Adds the work that finds what a view sees: its number, world to clip space, and the tiles for what is hidden.

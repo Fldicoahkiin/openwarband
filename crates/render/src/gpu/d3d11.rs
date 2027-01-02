@@ -11,14 +11,14 @@ use super::{
 };
 use crate::{
     Error, Result,
-    gpu::{Screen, ScreenDesc},
+    gpu::{Screen, ScreenDesc, Shown},
     shader::{Shader, Slot, SlotKind},
 };
 use naga::ShaderStage;
 use std::collections::HashMap;
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HMODULE, S_FALSE, S_OK},
+        Foundation::{HANDLE, HMODULE, S_FALSE},
         Graphics::{
             Direct3D::{
                 D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -447,26 +447,36 @@ impl Direct3d11 {
 
     /// The result of a query, once the graphics card has it.
     fn answer<T: Default>(&self, query: &ID3D11Query) -> Result<T> {
-        let size = size_of::<T>() as u32;
         loop {
-            let mut answer = T::default();
-            // SAFETY: callers ask for the type that belongs to the kind of query.
-            let status = unsafe {
-                let get = Interface::vtable(&self.context).GetData;
-                get(
-                    Interface::as_raw(&self.context),
-                    Interface::as_raw(query),
-                    (&raw mut answer).cast(),
-                    size,
-                    0,
-                )
-            };
-            match status {
-                S_OK => return Ok(answer),
-                S_FALSE => std::thread::yield_now(),
-                error => error.ok()?,
+            match self.answered(query)? {
+                Some(answer) => return Ok(answer),
+                None => std::thread::yield_now(),
             }
         }
+    }
+
+    /// The same if the graphics card has it already.
+    fn answered<T: Default>(&self, query: &ID3D11Query) -> Result<Option<T>> {
+        let mut answer = T::default();
+        // SAFETY: callers ask for the type that belongs to the kind of query.
+        let status = unsafe {
+            let get = Interface::vtable(&self.context).GetData;
+            get(
+                Interface::as_raw(&self.context),
+                Interface::as_raw(query),
+                (&raw mut answer).cast(),
+                size_of::<T>() as u32,
+                0,
+            )
+        };
+        match status {
+            S_FALSE => Ok(None),
+            status => Ok(status.ok().map(|()| Some(answer))?),
+        }
+    }
+
+    fn slot(&self) -> usize {
+        (self.count % FRAMES as u64) as usize
     }
 
     /// Waits for a submission, and reads its report and the times of its passes.
@@ -815,10 +825,6 @@ impl Device for Direct3d11 {
         &self.adapter
     }
 
-    fn slot(&self) -> usize {
-        (self.count % FRAMES as u64) as usize
-    }
-
     fn create_buffer(
         &mut self,
         kind: BufferKind,
@@ -913,6 +919,21 @@ impl Device for Direct3d11 {
             self.context.Map(&entry.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))?;
             std::ptr::copy_nonoverlapping(data.as_ptr(), mapped.pData.cast(), data.len());
             self.context.Unmap(&entry.buffer, 0);
+        }
+        Ok(())
+    }
+
+    fn send_buffer(&mut self, buffer: Buffer, data: &[u8]) -> Result<()> {
+        let entry = self.buffers.get(buffer.0).ok_or_else(|| missing("buffer"))?;
+        if data.len() as u64 > entry.size {
+            return Err(Error::Invalid("write does not fit the buffer".into()));
+        }
+        let right = data.len() as u32;
+        let part = D3D11_BOX { left: 0, top: 0, front: 0, right, bottom: 1, back: 1 };
+        // SAFETY: the box is as long as `data`, and lies within the buffer.
+        unsafe {
+            let from = data.as_ptr().cast();
+            self.context.UpdateSubresource(&entry.buffer, 0, Some(&part), from, 0, 0);
         }
         Ok(())
     }
@@ -1244,6 +1265,11 @@ impl Device for Direct3d11 {
         self.finish(self.slot())
     }
 
+    fn is_behind(&self) -> Result<bool> {
+        let frame = &self.frames[self.slot()];
+        Ok(frame.submitted && self.answered::<BOOL>(&frame.done)?.is_none())
+    }
+
     fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()> {
         let slot = self.slot();
         self.frames[slot].passes.clear();
@@ -1280,8 +1306,8 @@ impl Device for Direct3d11 {
         self.make_screen(desc)
     }
 
-    fn show(&mut self, screen: Screen, texture: Texture) -> Result<()> {
-        self.show_texture(screen, texture)
+    fn show(&mut self, screen: Screen, texture: Texture, waits: bool) -> Result<Shown> {
+        self.show_texture(screen, texture, waits)
     }
 
     fn destroy_screen(&mut self, screen: Screen) {

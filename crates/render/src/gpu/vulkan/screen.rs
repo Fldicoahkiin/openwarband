@@ -6,7 +6,7 @@
 use super::{Access, COPY_FROM, Texture, UNUSED, Vulkan, failed, image_barrier, missing, settled};
 use crate::{
     Error, Result,
-    gpu::{Screen, ScreenDesc},
+    gpu::{Screen, ScreenDesc, Shown},
 };
 use ash::{khr, vk};
 use std::ffi::{CStr, c_char};
@@ -263,17 +263,28 @@ impl Vulkan {
         unsafe { swapchains.create_swapchain(&info, None) }.map_err(failed("vkCreateSwapchainKHR"))
     }
 
-    pub(super) fn show_texture(&mut self, screen: Screen, texture: Texture) -> Result<()> {
+    pub(super) fn show_texture(
+        &mut self,
+        screen: Screen,
+        texture: Texture,
+        waits: bool,
+    ) -> Result<Shown> {
         let entry = self.screens.get_mut(screen.0).and_then(Option::take);
         let mut entry = entry.ok_or_else(|| missing("screen"))?;
-        let result = self.copy_to_screen(&mut entry, texture);
+        let result = self.copy_to_screen(&mut entry, texture, waits);
         if let Some(place) = self.screens.get_mut(screen.0) {
             *place = Some(entry);
         }
         result
     }
 
-    fn copy_to_screen(&mut self, entry: &mut ScreenEntry, texture: Texture) -> Result<()> {
+    fn copy_to_screen(
+        &mut self,
+        entry: &mut ScreenEntry,
+        texture: Texture,
+        waits: bool,
+    ) -> Result<Shown> {
+        let patience = if waits { u64::MAX } else { 0 };
         let picture = self.textures.get(texture.0).ok_or_else(|| missing("texture"))?;
         let (image, size, last) = (picture.image, picture.size, picture.last);
         if entry.asked != size || entry.swapchain == vk::SwapchainKHR::null() {
@@ -286,7 +297,10 @@ impl Vulkan {
         unsafe {
             if entry.copies[which].submitted {
                 let fence = [entry.copies[which].fence];
-                device.wait_for_fences(&fence, true, u64::MAX)?;
+                match device.wait_for_fences(&fence, true, patience) {
+                    Err(vk::Result::TIMEOUT) => return Ok(Shown::Later),
+                    other => other?,
+                }
                 device.reset_fences(&fence)?;
                 entry.copies[which].submitted = false;
             }
@@ -296,11 +310,11 @@ impl Vulkan {
             let mut index = None;
             for _ in 0..2 {
                 if entry.swapchain == vk::SwapchainKHR::null() {
-                    return Ok(());
+                    return Ok(Shown::Hidden);
                 }
                 let next = swapchains.acquire_next_image(
                     entry.swapchain,
-                    u64::MAX,
+                    patience,
                     acquired,
                     vk::Fence::null(),
                 );
@@ -309,13 +323,14 @@ impl Vulkan {
                         index = Some(next);
                         break;
                     }
+                    Err(vk::Result::NOT_READY | vk::Result::TIMEOUT) => return Ok(Shown::Later),
                     // The window has changed.
                     Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => self.fit_screen(entry, size)?,
                     Err(error) => return Err(failed("vkAcquireNextImageKHR")(error)),
                 }
             }
             // It keeps changing. The next picture will do.
-            let Some(index) = index else { return Ok(()) };
+            let Some(index) = index else { return Ok(Shown::Yes) };
             let onto = entry.images[index as usize];
             let written = entry.written[index as usize];
 
@@ -382,10 +397,10 @@ impl Vulkan {
                 .image_indices(&indices);
             match swapchains.queue_present(self.queue, &present) {
                 // Where the window only could be served better, it stays as it is.
-                Ok(_) => Ok(()),
+                Ok(_) => Ok(Shown::Yes),
                 Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                     entry.asked = [0; 2];
-                    Ok(())
+                    Ok(Shown::Yes)
                 }
                 Err(error) => Err(failed("vkQueuePresentKHR")(error)),
             }

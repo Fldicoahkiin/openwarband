@@ -3,7 +3,7 @@
 use super::{Direct3d11, Texture, missing};
 use crate::{
     Error, Result,
-    gpu::{Screen, ScreenDesc},
+    gpu::{Screen, ScreenDesc, Shown},
 };
 use raw_window_handle::RawWindowHandle;
 use windows::{
@@ -23,6 +23,8 @@ pub(super) struct ScreenEntry {
     synced: bool,
     /// Pictures need not wait for the screen.
     tearing: bool,
+    /// A picture is in the chain that the window could not take yet.
+    full: bool,
 }
 
 impl ScreenEntry {
@@ -69,12 +71,18 @@ impl Direct3d11 {
             let chain = factory.CreateSwapChainForHwnd(&self.device, window, &info, None, None)?;
             // The program decides what Alt and Enter do.
             factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER)?;
-            let entry = ScreenEntry { chain, size: desc.size, synced: desc.synced, tearing };
+            let entry =
+                ScreenEntry { chain, size: desc.size, synced: desc.synced, tearing, full: false };
             Ok(Screen(self.screens.insert(entry)))
         }
     }
 
-    pub(super) fn show_texture(&mut self, screen: Screen, texture: Texture) -> Result<()> {
+    pub(super) fn show_texture(
+        &mut self,
+        screen: Screen,
+        texture: Texture,
+        waits: bool,
+    ) -> Result<Shown> {
         let picture = self.textures.get(texture.0).ok_or_else(|| missing("texture"))?;
         let entry = self.screens.get_mut(screen.0).ok_or_else(|| missing("screen"))?;
         // SAFETY: both images have the same size and format, and nothing else holds the buffers of
@@ -85,13 +93,24 @@ impl Direct3d11 {
                 let format = DXGI_FORMAT_B8G8R8A8_UNORM;
                 entry.chain.ResizeBuffers(3, width, height, format, entry.flags())?;
                 entry.size = picture.size;
+                entry.full = false;
             }
-            let onto: ID3D11Texture2D = entry.chain.GetBuffer(0)?;
-            self.context.CopyResource(&onto, &picture.texture);
-            drop(onto);
-            let flags = if entry.tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
-            entry.chain.Present(u32::from(entry.synced), flags).ok()?;
+            if waits || !entry.full {
+                let onto: ID3D11Texture2D = entry.chain.GetBuffer(0)?;
+                self.context.CopyResource(&onto, &picture.texture);
+            }
+            let mut flags =
+                if entry.tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
+            if !waits {
+                flags |= DXGI_PRESENT_DO_NOT_WAIT;
+            }
+            let shown = entry.chain.Present(u32::from(entry.synced), flags);
+            entry.full = shown == DXGI_ERROR_WAS_STILL_DRAWING;
+            Ok(match shown {
+                _ if entry.full => Shown::Later,
+                DXGI_STATUS_OCCLUDED => Shown::Hidden,
+                shown => shown.ok().map(|()| Shown::Yes)?,
+            })
         }
-        Ok(())
     }
 }
