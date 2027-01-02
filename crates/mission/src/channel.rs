@@ -4,21 +4,22 @@ use crate::actions::{Action, Actions, Master, Part, PartFlags};
 use openwarband_table::{Origin, Parameter, say};
 
 /// Those of this part of the engine.
-///
-/// The original has numbers from 0 to 255 for how slowly an action comes in, and does not say of what. That
-/// each of them is a thirtieth of a second, and that it comes in evenly, is inferred.
 pub static PARAMETERS: [Parameter; 1] = [Parameter::number(
     "action.blend",
-    0.0333,
+    0.1,
     [0.0, 1.0],
-    Origin::Unknown,
+    Origin::Program,
     || {
         say!(
-            "The seconds that each step of `arf_blend_in_` takes. A new action is mixed with the pose before it for that long.",
-            "`arf_blend_in_` 每一级是多少秒。新动作和换之前的姿势混合这么久。"
+            "The seconds that each step of `arf_blend_in_` takes, at the usual speed. A new action is mixed with the pose before it for that long.",
+            "`arf_blend_in_` 每一级是多少秒，按平常的速度算。新动作和换之前的姿势混合这么久。"
         )
     },
 )];
+
+/// Steps of `arf_blend_in_` for an action that does not say any, and seconds that come to all of them.
+const NOT_SAID: f32 = 15.0;
+const AT_LEAST: f32 = 0.01;
 
 /// What somebody holds, as far as it decides which part of an action he runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,7 +159,9 @@ impl Channel {
         }
         let part = choose(&action.parts, start.held, start.choice);
         let runs = &action.parts[part];
-        let instantly = action.master.has(Master::START_INSTANTLY) || self.action.is_none();
+        // The number is one more than the name of the flag says.
+        let steps = runs.flags.blend().checked_sub(1).map_or(NOT_SAID, |steps| steps as f32);
+        let blend = steps * start.blend / start.speed.max(1e-3) + AT_LEAST;
         *self = Self {
             action: Some(number),
             part: part as u8,
@@ -166,7 +169,7 @@ impl Channel {
             progress: 0.0,
             duration: runs.seconds / start.speed.max(1e-3),
             time: 0.0,
-            blend: if instantly { 0.0 } else { runs.flags.blend() as f32 * start.blend },
+            blend: if action.master.has(Master::START_INSTANTLY) { 0.0 } else { blend },
             shows: None,
         };
         true
@@ -239,9 +242,9 @@ impl Channel {
 
     /// The next one of the list goes on from where the one before it has ended, so nothing is mixed.
     fn begin(&mut self, actions: &Actions, number: u16, after: f32) {
-        let start = Start { blend: 0.0, forced: true, ..Start::default() };
+        let start = Start { forced: true, ..Start::default() };
         if self.start(actions, number, &start) {
-            self.time = after;
+            (self.time, self.blend) = (after, 0.0);
             self.progress = (after / self.duration.max(1e-3)).min(1.0);
         }
     }

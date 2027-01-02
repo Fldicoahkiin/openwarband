@@ -18,7 +18,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
-| `action.blend` | 0.0333 | 0, 1 | not compared with the original yet | The seconds that each step of `arf_blend_in_` takes. A new action is mixed with the pose before it for that long. |
+| `action.blend` | 0.1 | 0, 1 | fixed in the program of the original | The seconds that each step of `arf_blend_in_` takes, at the usual speed. A new action is mixed with the pose before it for that long. |
 
 <a id="agent"></a>
 ## `agent`

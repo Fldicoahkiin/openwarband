@@ -135,6 +135,27 @@ fn what_runs_once_leaves_the_channel_or_goes_on_to_the_next() {
 }
 
 #[test]
+fn a_movement_comes_in_as_slowly_as_its_flags_say() {
+    let comes = |before: &str, name: &str, speed: f32| {
+        let mut one = One::new();
+        one.start(before);
+        one.start_so(name, &Start { speed, ..Start::default() });
+        let steps = (0..).take_while(|_| {
+            one.go(STEP);
+            one.channel.share() < 1.0
+        });
+        steps.count() as f32 * STEP
+    };
+    let near =
+        |own: f32, wanted: f32| assert!((own - wanted).abs() < 2.0 * STEP, "{own}, not {wanted}");
+    // `arf_blend_in_6` takes 0.6 seconds, and with a faster weapon less.
+    near(comes("stand", "ready_cut", 1.0), 0.61);
+    near(comes("stand", "ready_cut", 2.0), 0.31);
+    // Without such a flag it takes 1.5 seconds.
+    near(comes("run_forward", "stand", 1.0), 1.51);
+}
+
+#[test]
 fn a_faster_weapon_takes_less_time() {
     let mut one = One::new();
     one.start_so("release_cut", &Start { speed: 1.2, ..Start::default() });
@@ -219,7 +240,10 @@ fn the_upper_body_goes_up_and_down_with_the_look() {
     let actions = actions();
     let start = |name: &str| {
         let mut channel = Channel::default();
-        channel.start(&actions, actions.find(name).unwrap(), &Start::default());
+        // Nothing of the pose before is left after a moment.
+        let start = Start { blend: 0.0, ..Start::default() };
+        channel.start(&actions, actions.find(name).unwrap(), &start);
+        channel.advance(&actions, &Paces::default(), 2.0 * STEP);
         channel
     };
     // The clips are not there, so the bones stay as they are at rest.
