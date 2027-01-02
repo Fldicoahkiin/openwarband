@@ -618,7 +618,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--performance off` | Writes nothing over the game about how fast it runs. `rate` leaves the pictures a second, `all` [tells everything](#performance) |
 | `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments. At the end it says how low and how far the bodies of plugins have been, and which of them fell out of the scene, when, and whether they came back. At every full hour it clears the garbage of Lua away, and says how much memory Lua, the engine and the graphics driver have |
 | `--headless 2 --blind` | Needs no graphics card either, and leaves out the scenes of the game. Everything else runs as usual. For testing plugins |
-| `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
+| `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took, and each pass of the graphics card |
 | `--hour 22`, `--grass 0.5`, `--module Native` | For the scene: the hour of the day, how much grass grows, and the module that it is from |
 | `--solid` | Shows [what stops people](places.md#what-stops-people) in the scene instead of the scene, in plain colours |
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | Takes the pictures from there, whatever plugins say |

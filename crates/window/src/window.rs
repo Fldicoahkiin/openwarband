@@ -368,7 +368,11 @@ impl From<Sender<Signal>> for Pad {
 
 /// How long the parts of a picture took, and the work between two steps.
 #[derive(Default)]
-struct Times([Spread; 6]);
+struct Times {
+    parts: [Spread; 6],
+    /// What the graphics card did in each pass, in the order in which they came first.
+    passes: Vec<(&'static str, Spread)>,
+}
 
 impl Times {
     fn parts() -> [Words; 6] {
@@ -383,26 +387,48 @@ impl Times {
     }
 
     fn played(&mut self, time: Duration) {
-        self.0[0].add(time);
+        self.parts[0].add(time);
     }
 
     /// The times of a picture, beginning with how long it took to draw it.
     fn painted(&mut self, times: [Duration; 5]) {
-        self.0[1..].iter_mut().zip(times).for_each(|(spread, time)| spread.add(time));
+        self.parts[1..].iter_mut().zip(times).for_each(|(spread, time)| spread.add(time));
+    }
+
+    /// The times of the passes of a picture. Those with the same name count as one.
+    fn passed(&mut self, passes: &[(&'static str, f32)]) {
+        for (at, (name, _)) in passes.iter().enumerate() {
+            let same = |(other, _): &&(&str, f32)| other == name;
+            if passes[..at].iter().any(|pass| same(&pass)) {
+                continue;
+            }
+            let all: f32 = passes[at..].iter().filter(same).map(|(_, ms)| ms).sum();
+            let own = self.passes.iter().position(|(other, _)| other == name);
+            let own = own.unwrap_or_else(|| {
+                self.passes.push((name, Spread::default()));
+                self.passes.len() - 1
+            });
+            self.passes[own].1.add(Duration::from_secs_f32(all.max(0.0) / 1e3));
+        }
     }
 
     fn print(&self) {
-        let count = self.0[1].count();
+        let count = self.parts[1].count();
         let head = say!(
             "{count} pictures. Milliseconds: middle, 99 of 100, most",
             "{count} 张画面。毫秒：中位数、一百张里九十九张以内、最长"
         );
         println!("{head}");
-        for (name, spread) in Self::parts().into_iter().zip(&self.0) {
+        let print = |space: &str, name: &dyn std::fmt::Display, spread: &Spread| {
             let times = [spread.within(0.5), spread.within(0.99), spread.most()];
             let [a, b, c] = times.map(|time| time.as_secs_f64() * 1e3);
-            println!("    {name}: {a:.3} {b:.3} {c:.3}");
-        }
+            println!("    {space}{name}: {a:.3} {b:.3} {c:.3}");
+        };
+        Self::parts().iter().zip(&self.parts).for_each(|(name, spread)| print("", name, spread));
+        let head =
+            say!("passes of the graphics card, by what they are for", "显卡的每一遍，按用途");
+        println!("    {head}");
+        self.passes.iter().for_each(|(name, spread)| print("    ", name, spread));
     }
 }
 
@@ -687,6 +713,7 @@ fn play_one(
             let [card, strokes] = draw::card(&own.passes);
             let next = own.at - before;
             times.painted([own.drawing, own.waiting, next, card, strokes]);
+            times.passed(&own.passes);
             let Painted { drawing, waiting, .. } = own;
             performance.add(next, Parts { drawing, waiting, card });
             before = own.at;

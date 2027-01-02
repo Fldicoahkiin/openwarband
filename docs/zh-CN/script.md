@@ -619,7 +619,7 @@ openwarband-window --game C:\Warband --module Native            # 打开模组�
 | `--performance off` | 游戏上面不写运行情况。`rate` 只留每秒多少帧，`all` [全部写出](#performance) |
 | `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图。结束时写出插件里的身体最低和最远到过哪里，有没有掉出场景、第几步掉出去、有没有回来。每满一小时回收一次 Lua 的垃圾，写出 Lua、引擎和显卡驱动各占多少内存 |
 | `--headless 2 --blind` | 连显卡也不用，跳过游戏的场景，其余都照常跑。测试插件时用 |
-| `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
+| `--close-after 8` | 八秒后关窗，并写出每帧用了多久，以及显卡的每一遍各用了多久 |
 | `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
 | `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#what-stops-people) |
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | 不管插件怎么说，画面都从这里看 |
