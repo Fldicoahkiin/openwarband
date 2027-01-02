@@ -145,24 +145,26 @@ fn he_looks_around_more_often_the_better_soldiers_are() {
 }
 
 #[test]
-fn the_limit_for_all_who_look_around_changes_nothing_for_sixty_people() {
-    let goes = |looks: usize| {
+fn nothing_limits_how_many_a_thousand_people_look_at() {
+    let goes = |people: usize, looks: usize| {
         let mut mission = mission();
         mission.thinking.looks = looks;
-        for n in 0..60 {
-            let (team, place) = (n % 2, (n / 2) as f32);
-            let at = Vec3::new(place * 1.5 - 20.0, if team == 0 { 0.0 } else { 12.0 }, 0.0);
+        for n in 0..people {
+            let (team, place) = ((n % 2) as i32, n / 2);
+            let side = if team == 0 { -1.0 } else { 1.0 };
+            let along = 5.0 + side * (6.0 + (place / 50) as f32);
+            let at = Vec3::new((place % 50) as f32 - 25.0, along, 0.0);
             come(&mut mission, team, at, if team == 0 { 0.0 } else { PI }, &[SWORD]);
         }
-        // All are hidden from each other for a while, and look at each other all the time. Then the wall is gone.
-        go(&mut mission, &Wall::default(), 3.0);
+        // A wall hides all of them from each other, so that they look at each other all the time. Then it is gone.
+        go(&mut mission, &Wall::default(), 0.5);
         assert!(mission.agents.minds.iter().all(|mind| !mind.alarmed));
-        go(&mut mission, &Level, 3.0);
+        go(&mut mission, &Level, 0.5);
         mission.thinking.looks = 0;
         mission
     };
-    // They look at 1800 heads if all of them do so in the same step.
-    assert!(goes(2000) == goes(usize::MAX) && goes(2000) != goes(100));
+    assert!(goes(1000, 1) == goes(1000, usize::MAX));
+    assert!(goes(1002, 1) != goes(1002, usize::MAX));
 }
 
 #[test]

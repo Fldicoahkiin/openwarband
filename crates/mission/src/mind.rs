@@ -121,8 +121,8 @@ pub static THINKING: [Parameter; 16] = [
     }),
     Parameter::whole("ai.looks", 2000.0, [1.0, 1e6], Origin::Engine, || {
         say!(
-            "At how many heads all who are not alarmed look in a step, to find an enemy. Whoever does not get done goes on in the next one. The original has no such limit. With 60 people or fewer it never counts, and with more only as long as many of them are hidden from each other.",
-            "还没有警觉的人找敌人时，一步里总共看多少个头。没看完的下一步接着看。原版没有这个上限。60 人以内它不起作用；人再多，也只在很多人互相看不见的时候才起作用。"
+            "At how many heads all who are not alarmed look in a step, to find an enemy, if more than 1000 people are there. Whoever does not get done goes on in the next one. The original has no such limit, and there is none here either with up to 1000.",
+            "人数超过 1000 时，还没有警觉的人找敌人，一步里总共看多少个头。没看完的下一步接着看。原版没有这个上限，1000 人以内这里也没有。"
         )
     }),
     Parameter::whole("ai.row", 10.0, [1.0, 1000.0], Origin::Unknown, || {
@@ -327,6 +327,10 @@ const MIDDLE: f32 = 1.6;
 /// Seconds after which he looks around again: at least, how many more by chance, by his level, and for each step that
 /// soldiers are worse: `reduce_combat_ai`.
 const LOOKS: [f32; 4] = [0.05, 0.03, 0.2, 0.02];
+/// As many people as the original has in a battle. Up to that, everybody looks at all whom he may see.
+const USUAL: usize = 1000;
+/// Heads that somebody looks at before he finds out whether he has seen one of them.
+const MOST_AT_ONCE: usize = 512;
 /// So many squares of the ground count as much as one head for those who look around.
 const SQUARES: usize = 64;
 
@@ -504,7 +508,11 @@ impl Mission {
         let (mut alarmed, others): (Vec<AgentId>, Vec<AgentId>) =
             quiet.iter().copied().partition(|id| is_due(self, *id) && hears(*id));
         // Only looking for enemies takes long. Whoever does not get done goes on in the next step.
-        let (mut left, mut heads) = (self.thinking.looks, HashMap::new());
+        let is_there =
+            |id: &AgentId| self.agents.kinds[*id] == Kind::Human && self.agents.is_alive(*id);
+        let is_usual = self.agents.iter().filter(is_there).nth(USUAL).is_none();
+        let mut left = if is_usual { usize::MAX } else { self.thinking.looks };
+        let mut heads = vec![None; self.agents.len()];
         let first = others.partition_point(|id| *id < self.looks_next);
         for &id in others[first..].iter().chain(&others[..first]) {
             let before = self.agents.thoughts[id].looked.unwrap_or(0);
@@ -547,7 +555,7 @@ impl Mission {
         (field, squares): (&Field, &[usize]),
         ground: &dyn Ground,
         left: &mut usize,
-        heads: &mut HashMap<AgentId, Vec3>,
+        heads: &mut [Option<Vec3>],
     ) -> Looked {
         let at = self.agents.frame(id).at;
         *left = left.saturating_sub(squares.len() / SQUARES);
@@ -569,25 +577,31 @@ impl Mission {
         });
         order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let people = order.iter().flat_map(|(_, n)| &field.squares[*n].people);
-        let mut looked = 0;
-        for &(other, place) in people {
-            let is_enemy = other != id && self.relation(id, other) < 0;
-            if !is_enemy
-                || place.distance(at) > SEES
-                || !eyes.may_face(place + Vec3::Z * MIDDLE, REACHES)
-            {
-                continue;
+        let may_see = |(other, place): &&(AgentId, Vec3)| {
+            *other != id
+                && self.relation(id, *other) < 0
+                && place.distance(at) <= SEES
+                && eyes.may_face(*place + Vec3::Z * MIDDLE, REACHES)
+        };
+        let mut people = people.filter(may_see).map(|(other, _)| *other).skip(before).peekable();
+        // Mostly the first one is there to be seen. Otherwise all cores look at more and more of them.
+        let (mut looked, mut count) = (before, 1);
+        while people.peek().is_some() {
+            let some: Vec<AgentId> = people.by_ref().take(count.min(*left)).collect();
+            if some.is_empty() {
+                return Looked::SoFar(looked);
             }
-            looked += 1;
-            if looked <= before {
-                continue;
+            (looked, *left) = (looked + some.len(), *left - some.len());
+            count = (count * 8).min(MOST_AT_ONCE);
+            let new: Vec<AgentId> =
+                some.iter().copied().filter(|other| heads[*other].is_none()).collect();
+            for (other, head) in new.iter().zip(each(&new, |other| self.head(*other))) {
+                heads[*other] = Some(head);
             }
-            if *left == 0 {
-                return Looked::SoFar(looked - 1);
-            }
-            *left -= 1;
-            let head = *heads.entry(other).or_insert_with(|| self.head(other));
-            if eyes.face(head) && ground.touches(eyes.at, head).is_none() {
+            let heads = some.iter().filter_map(|other| heads[*other]);
+            let lines: Vec<[Vec3; 2]> =
+                heads.filter(|head| eyes.face(*head)).map(|head| [eyes.at, head]).collect();
+            if ground.touch_all(&lines).iter().any(Option::is_none) {
                 return Looked::Enemy;
             }
         }
