@@ -2,7 +2,7 @@
 
 [README](../README.md) · **Design** · [Picture](rendering.md) · [Places](places.md) · [Surfaces](surfaces.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
 
-`openwarband-render` is a renderer library. You describe what each frame shows, and it draws that into an image of yours, on Vulkan or Direct3D 11. It opens no window, runs no message loop and starts no thread, so it works in a program of its own and inside another program's process. The smallest example in Rust is in [Contributing](../CONTRIBUTING.md#library), and one in C is [`frame.c`](../crates/capi/examples/frame.c).
+`openwarband-render` is a renderer library. You describe what each frame shows, and it draws that into an image of yours, on Vulkan or Direct3D 11. It opens no window and runs no message loop, so it works in a program of its own and inside another program's process. The smallest example in Rust is in [Contributing](../CONTRIBUTING.md#library), and one in C is [`frame.c`](../crates/capi/examples/frame.c).
 
 The library knows nothing about Warband. `openwarband-stage` hands it the [places](places.md) and people of the game, `openwarband-surface` reads the [surfaces](surfaces.md) of authors, and `openwarband-capi` is the library for C. The other crates are listed in the [rules for code](../CONTRIBUTING.md#code).
 
@@ -13,6 +13,7 @@ The library knows nothing about Warband. `openwarband-stage` hands it the [place
 - [C interface](#c-interface)
 - [One frame](#one-frame)
 - [Leaving out what cannot be seen](#leaving-out-what-cannot-be-seen)
+- [A crowd](#crowd)
 - [Light and material](#light-and-material)
 - [Effects](#effects)
 - [Extending](#extending)
@@ -122,6 +123,7 @@ Then for each frame, one `Frame` value:
 | `previous`, `index` | Transforms and joints of the frame before, and a number that goes up by one |
 | `mirror` | Height of level water or another mirror |
 | `visuals` | The steps of a [visual pack](visuals.md) with their values, shadows of lamps, and how many of the first draws never move. Without it, the picture is the same to the last bit as before there was such a field |
+| `crowd` | [People](#crowd) whom the graphics card puts together |
 | `occlusion_culling` | Whether to leave out [what others hide](#leaving-out-what-cannot-be-seen) |
 
 A draw names its joints as a first index and a count, so the parts of one character can share one set of matrices. A skeleton has up to 65,536 joints, and a draw with more is an error. The list needs no order: draws that share a mesh and a material become one instanced call. It costs least to arrange when it keeps its order from frame to frame.
@@ -144,7 +146,7 @@ A left-handed host converts by negating one axis of its transforms, camera axes 
 <a id="resources"></a>
 ## Resources
 
-Every call comes from one thread. `render` returns after submitting; `read` and `wait` block until the GPU is done.
+One thread at a time uses a renderer, and in Rust it can be handed from one to another. With many draws it gets a frame ready on all cores, in the pool of `rayon`. `render` returns after submitting; `read` and `wait` block until the GPU is done. Whoever shares a renderer asks `is_behind` before `render` and calls `try_show` in the place of `show`, and then never keeps it while he waits for the card or the screen.
 
 Creating a resource copies its data to memory the GPU can read, and the uploads go out with the next frame, so loading can be spread over as many frames as you like. Up to two frames are in flight. Buffers that change every frame keep one copy per frame in flight, and a write replaces the whole contents. A destroyed resource stays alive until the frames that may use it have finished.
 
@@ -168,7 +170,7 @@ A shared Direct3D 11 target is a `D3D11_RESOURCE_MISC_SHARED` texture. The rende
 | Layout | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in |
 | Errors | A function returns 0 or a code. `last_error` has the text |
 | Panics | Caught at the boundary and returned as `OPENWARBAND_ERROR_INTERNAL`. The renderer can then only be destroyed |
-| Threads | Calls from another thread than the creator's return an error. The library starts none |
+| Threads | Calls from another thread than the creator's return an error. With many draws, `render` uses a pool of threads of its own |
 | Runtime | The Visual C++ runtime is linked in. The library needs nothing but Windows |
 
 C has static and dynamic meshes, textures from files or memory, every effect, both ways to share a Direct3D 11 target, images of a frame's layers, and timings. Only Rust has `create_screen`, `show`, sheets and `render_over`. Fields of materials that are still missing are in [what is still being built](#limits-today).
@@ -232,6 +234,17 @@ The two rounds cost 0.3 ms of the card, and 0.1 ms of the thread with Vulkan and
 
 <a id="steady"></a>
 **Turn on `DeviceOptions::steady` when pictures are compared.** Direct3D 11 drivers draw with a shader while they go on improving it, and then swap it. The two may round the last bit another way: in the first picture on a Radeon, one pixel of 518,400 differed by 1 of 255. With `steady` the driver does not do that, and the calling thread takes about 1.4 times as long, so leave it off for playing. Vulkan compiles everything before it draws and does not need it.
+
+<a id="crowd"></a>
+## A crowd
+
+Ten thousand people with all that they wear are more draws than a processor gets ready in time. `add_member` leaves one of them to the graphics card: each part in all its levels of detail, and the bone that it hangs from. After that, `Frame::crowd` only says where everybody is, between which two poses and how far, and which of his pieces are not to be seen. A pose is sent once, with 20 bytes for a bone.
+
+Compute shaders blend the poses, put the parts where they belong, choose the level of detail, and list what the camera, each cascade and the mirror see. The order stays the same, so a frame is the same picture every time. The turn of a bone is rounded to 1/32,767, which comes to less than 0.05 mm at the end of an arm.
+
+What blends, what is drawn after the rest, and what a function of an author moves or paints cannot be part of it. `add_member` then gives nothing, and the caller draws the person as before. Shadows of lamps only know ordinary draws.
+
+A mesh that only a few people have, such as a face, is left out as long as nobody who wears it is near enough to be drawn with it. Each mesh is a draw call in each view, however few people it shows.
 
 <a id="light-and-material"></a>
 ## Light and material

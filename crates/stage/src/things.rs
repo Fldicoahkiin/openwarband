@@ -45,6 +45,8 @@ pub struct Moved {
     pub thing: usize,
     /// Nothing if it is not seen.
     pub seen: Option<(Model, Affine3A)>,
+    /// Where it was in the picture before, if that matters.
+    pub from: Option<Affine3A>,
     /// The level of detail that it is always drawn at, from 1 on, or 0.
     pub level: u8,
 }
@@ -63,7 +65,7 @@ pub(crate) struct Things {
     /// Things that are not drawn where the file has them.
     pub hidden: HashSet<usize>,
     /// Each with the level of detail that it is always drawn at, or 0.
-    pub shown: Vec<(usize, Affine3A, u8)>,
+    pub shown: Vec<(usize, Affine3A, u8, Option<Affine3A>)>,
 }
 
 impl Things {
@@ -180,11 +182,11 @@ impl Stage<'_> {
         let things = &mut content.things;
         things.hidden.clear();
         things.shown.clear();
-        for Moved { thing, seen, level } in moved {
+        for Moved { thing, seen, from, level } in moved {
             things.hidden.insert(thing);
             let known =
                 |model: &Model| things.models.get(model).copied().or_else(|| things.like(model));
-            let model = seen.and_then(|(model, place)| Some((known(&model)?, place, level)));
+            let model = seen.and_then(|(model, place)| Some((known(&model)?, place, level, from)));
             things.shown.extend(model);
         }
     }

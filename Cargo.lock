@@ -3223,6 +3223,7 @@ dependencies = [
  "openwarband-table",
  "openwarband-version",
  "openwarband-words",
+ "parking_lot",
  "png",
  "rmcp",
  "serde",

@@ -45,6 +45,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 /// A module that is played.
@@ -510,7 +511,39 @@ impl<'a> Session<'a> {
         self.ears.hear(&mut self.play.plugins.world_mut(), seconds)
     }
 
+    /// Draws the moment that lies `part` of the way from the step before to the last one.
     pub fn draw(&mut self, part: f64) -> Result<()> {
+        self.prepare()?;
+        let step = self.play.clock().steps();
+        self.drawer.draw(&self.play.plugins.world(), step, part)?;
+        self.look_after();
+        Ok(())
+    }
+
+    /// Lets the painter draw everything on its way to the last step, which takes `span`.
+    pub(crate) fn tell(&mut self, span: Duration) -> Result<()> {
+        self.prepare()?;
+        let step = self.play.clock().steps();
+        self.drawer.tell(&self.play.plugins.world(), step, span)?;
+        self.look_after();
+        Ok(())
+    }
+
+    /// Draws the last step, by the game or as the painter does.
+    #[cfg(test)]
+    pub(crate) fn draw_step(&mut self, as_told: bool) -> Result<()> {
+        if !as_told {
+            return self.draw(1.0);
+        }
+        self.prepare()?;
+        let step = self.play.clock().steps();
+        self.drawer.draw_as_told(&self.play.plugins.world(), step)?;
+        self.look_after();
+        Ok(())
+    }
+
+    /// Brings everything that is to be seen up to what it is now.
+    fn prepare(&mut self) -> Result<()> {
         {
             let mut world = self.play.plugins.world_mut();
             let patient = self.drawer.surfaces.patient;
@@ -532,12 +565,14 @@ impl<'a> Session<'a> {
         self.follow_people(self.drawer.surfaces.patient)?;
         self.drawn = true;
         self.follow_map();
-        let step = self.play.clock().steps();
-        self.drawer.draw(&self.play.plugins.world(), step, part)?;
+        Ok(())
+    }
+
+    /// Lets the game know what it needs to know of a picture.
+    fn look_after(&mut self) {
         let [eye, _] = self.drawer.eye();
         self.play.plugins.world_mut().seen_from(eye);
         self.run_errands();
-        Ok(())
     }
 
     /// Does what scripts want of the computer of the player. The picture that is there now is what they see of it.

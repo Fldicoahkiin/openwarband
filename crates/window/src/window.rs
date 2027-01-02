@@ -4,8 +4,9 @@
 use crate::{
     bench::Bench,
     costs::Spread,
-    keys,
+    draw, keys,
     over::Over,
+    painter::Painted,
     performance::{self, Parts, Performance},
     session::{Session, Setup},
     watch::Watch,
@@ -342,7 +343,7 @@ impl From<Sender<Signal>> for Pad {
     }
 }
 
-/// How long the parts of a picture took.
+/// How long the parts of a picture took, and the work between two steps.
 #[derive(Default)]
 struct Times([Spread; 6]);
 
@@ -358,12 +359,17 @@ impl Times {
         ]
     }
 
-    fn add(&mut self, times: [Duration; 6]) {
-        self.0.iter_mut().zip(times).for_each(|(spread, time)| spread.add(time));
+    fn played(&mut self, time: Duration) {
+        self.0[0].add(time);
+    }
+
+    /// The times of a picture, beginning with how long it took to draw it.
+    fn painted(&mut self, times: [Duration; 5]) {
+        self.0[1..].iter_mut().zip(times).for_each(|(spread, time)| spread.add(time));
     }
 
     fn print(&self) {
-        let count = self.0[0].count();
+        let count = self.0[1].count();
         let head = say!(
             "{count} pictures. Milliseconds: middle, 99 of 100, most",
             "{count} 张画面。毫秒：中位数、一百张里九十九张以内、最长"
@@ -379,6 +385,8 @@ impl Times {
 
 /// Steps of an agent that are made up for in one picture.
 const MOST_STEPS: u64 = 6;
+/// Steps of the game after which the painter gets to know how everything is, if it is behind.
+const AT_ONCE: u64 = 2;
 /// A game that has run for this long has got going.
 const GOING: Duration = Duration::from_secs(1);
 
@@ -449,6 +457,8 @@ fn play_one(
     // The first picture takes the driver a while. Time begins after it.
     session.draw(0.0)?;
     session.drawer.pixels()?;
+    let period = rate.map(|rate| Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0)));
+    session.drawer.let_paint(period)?;
     let start = Instant::now();
     let ticks = |at: Instant| Ticks::from(at.saturating_duration_since(start));
     let mut agent = opening.map(|opening| session.open(&opening)).transpose()?;
@@ -461,13 +471,13 @@ fn play_one(
     // Simulated time is this much behind the clock. It is ahead after an agent has played a
     // recording.
     let mut lost = 0i64;
+    // Time that has gone by, and whose steps are still to come.
+    let mut behind = Ticks::default();
     let mut last = Ticks::default();
-    let period = rate.map(|rate| Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0)));
-    let mut next = start;
     let mut looked = start;
     let mut watch = Watch::default();
     let mut trouble = None;
-    let mut told = String::new();
+    let mut titled = String::new();
     let mut settled = false;
     let mut times = Times::default();
     let mut before = start;
@@ -480,17 +490,27 @@ fn play_one(
         let length = Ticks(ticks(now).0 - last.0);
         last = ticks(now);
         owed.0 += length.0;
+        behind.0 += length.0;
         let free = agent.as_mut().map(|agent| follow(&mut session, agent, &mut owed));
         let free = free.transpose()?.unwrap_or(true);
         held.store(!free, Ordering::Relaxed);
         // The game waits for whoever changes the scene as well.
         let free = free && !bench.on;
+        // However long the program or the computer has slept, it is a moment.
+        let slept = behind.0.saturating_sub(openwarband_play::MOST_STEPS * Ticks::STEP.0);
+        lost += slept as i64;
+        behind.0 -= slept;
+        let length = Ticks(behind.0.min(AT_ONCE * Ticks::STEP.0));
+        behind.0 -= length.0;
         let due = match free {
             true => session.play.advance(length),
-            false => Due { steps: 0, part: session.part, lost: Ticks::default() },
+            false => Due { steps: 0, part: 1.0, lost: Ticks::default() },
         };
-        lost += due.lost.0 as i64;
+        // The painter finds what lies between two steps by itself, and everything else is as it is at the last one.
+        let ahead = due.part;
+        let due = Due { part: 1.0, ..due };
         if !free {
+            behind.0 = 0;
             lost = last.0 as i64 - session.play.clock().now().0 as i64;
         }
         let (mut quit, mut back, mut turns) = (false, false, false);
@@ -590,32 +610,33 @@ fn play_one(
         session.report(agent.as_mut());
         session.drawer.resize(size)?;
         session.edit_by_hand(&mut bench, length.seconds());
-        let played = Instant::now();
-        let drawn = session.draw(due.part);
-        let drew = Instant::now();
-        match drawn.and_then(|()| session.drawer.show()) {
-            Ok(()) => {
-                let showed = Instant::now();
-                let [card, strokes] = session.drawer.card();
-                let next = now - before;
-                times.add([played - now, drew - played, showed - drew, next, card, strokes]);
-                let waited = session.drawer.waited();
-                let drawing = (drew - played).saturating_sub(waited);
-                let parts =
-                    Parts { game: played - now, drawing, waiting: waited + (showed - drew), card };
-                performance.add(next, parts);
-                before = now;
-            }
-            // The picture before stays. A model may be half written, for example.
-            Err(error) => {
-                let text = format!("{error:#}");
-                if trouble.as_ref() != Some(&text) {
-                    eprintln!("no picture: {text}");
-                    trouble = Some(text);
-                }
-                // Nothing else holds the loop back now.
-                std::thread::sleep(Duration::from_millis(10));
-            }
+        // Nothing of the game has changed between two steps. Whoever changes the scene sees what he does at once.
+        let told = if due.steps > 0 || !free {
+            let span = Ticks(due.steps.max(1) * Ticks::STEP.0).seconds();
+            session.tell(Duration::from_secs_f64(span))
+        } else {
+            Ok(())
+        };
+        let (painted, failed) = session.drawer.painted();
+        session.drawer.end_turn();
+        if due.steps > 0 {
+            times.played(now.elapsed());
+            performance.played(now.elapsed(), due.steps);
+        }
+        for own in painted {
+            let [card, strokes] = draw::card(&own.passes);
+            let next = own.at - before;
+            times.painted([own.drawing, own.waiting, next, card, strokes]);
+            let Painted { drawing, waiting, .. } = own;
+            performance.add(next, Parts { drawing, waiting, card });
+            before = own.at;
+        }
+        // The picture before stays. A model may be half written, for example.
+        if let Some(text) = told.err().map(|error| format!("{error:#}")).or(failed)
+            && trouble.as_ref() != Some(&text)
+        {
+            eprintln!("no picture: {text}");
+            trouble = Some(text);
         }
         if now.duration_since(looked) > Duration::from_millis(500) {
             looked = now;
@@ -624,7 +645,7 @@ fn play_one(
             }
         }
         let said = bench.said(session.editing.as_ref());
-        if performance.renew(now, &mut session)? || said != told {
+        if performance.renew(now, &mut session)? || said != titled {
             let trouble = session.stopped().or_else(|| session.trouble.clone());
             let trouble = trouble.map(|trouble| format!(" · {trouble}")).unwrap_or_default();
             let who = match held.load(Ordering::Relaxed) {
@@ -633,19 +654,17 @@ fn play_one(
             };
             let (title, rate) = (performance::title(&session), performance.rate);
             window.set_title(&format!("{title} · {rate:.0} FPS{who}{said}{trouble}"));
-            told.clone_from(&said);
+            titled.clone_from(&said);
         }
-        match period {
-            Some(period) => {
-                next = (next + period).max(Instant::now());
-                std::thread::sleep(next.saturating_duration_since(Instant::now()));
-            }
-            // A window that nobody sees does not wait for the screen.
-            None if now.elapsed() < Duration::from_millis(1) => {
-                std::thread::sleep(Duration::from_millis(4));
-            }
-            None => {}
-        }
+        session.drawer.end_turn();
+        let step = Ticks::STEP.seconds();
+        let rest = match free {
+            true if behind.0 > 0 => 0.0,
+            true => (1.0 - ahead) * step,
+            false => step,
+        };
+        let rest = Duration::from_secs_f64(rest).saturating_sub(now.elapsed());
+        std::thread::sleep(rest);
     }
 }
 

@@ -7,9 +7,9 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | Function | Does | Changes the game | [For agents](ai-tools.md#call) |
 |---|---|---|---|
 | [`plugin.on_step(f)`](#plugin-on-step) | Calls `f(step)` 60 times a second, whatever the number of pictures | yes |  |
-| [`plugin.on_frame(f)`](#plugin-on-frame) | Calls `f(frame)` before each picture | yes |  |
+| [`plugin.on_frame(f)`](#plugin-on-frame) | Calls `f(frame)` after the steps that are due and before they are shown, about 60 times a second | yes |  |
 | [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | Calls `f()` before the first step of a scene | yes |  |
-| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | Calls `f()` before each picture | yes |  |
+| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | Calls `f()` at the same moments as [`plugin | yes |  |
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | Asks for the ground below a place |  | yes |
 | [`plugin.scene.surface(x, y, z[, reach])`](#plugin-scene-surface) | Asks what the ground below a place looks like, so that dust and splinters fit it |  | yes |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | Asks how far a capsule can go in a straight line |  | yes |
@@ -46,7 +46,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.parameters()`](#plugin-parameters) | Lists the [parameters](parameters |  | yes |
 | [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | Finds everybody whom a ball touches |  | yes |
 | [`plugin.shapes()`](#plugin-shapes) | A place for triangles that are written anew all the time | yes |  |
-| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to the next picture, drawn in this order | yes |  |
+| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to what is shown until the next `on_frame`, drawn in this order | yes |  |
 | [`shapes:remove()`](#shapes-remove) | Removes the triangles and the place for them | yes |  |
 | [`plugin.view()`](#plugin-view) | Tells where the camera is |  | yes |
 | [`plugin.set_view([view])`](#plugin-set-view) | Points the camera, until the next call | yes |  |
@@ -82,7 +82,7 @@ Calls `f(step)` 60 times a second, whatever the number of pictures. Everything t
 <a id="plugin-on-frame"></a>
 ## `plugin.on_frame(f)`
 
-Calls `f(frame)` before each picture. For what is only looked at: the camera, trails, sparks.
+Calls `f(frame)` after the steps that are due and before they are shown, about 60 times a second. The engine makes the pictures in between. For what is only looked at: the camera, trails, sparks.
 
 <a id="plugin-on-mission-start"></a>
 ## `plugin.on_mission_start(f)`
@@ -92,7 +92,7 @@ Calls `f()` before the first step of a scene.
 <a id="plugin-on-mission-frame"></a>
 ## `plugin.on_mission_frame(f)`
 
-Calls `f()` before each picture. The name that both engines know.
+Calls `f()` at the same moments as [`plugin.on_frame`](#plugin-on-frame). The name that both engines know.
 
 <a id="plugin-scene-ground"></a>
 ## `plugin.scene.ground(x, y, z, reach)`
@@ -527,7 +527,7 @@ Gives `shapes`.
 <a id="shapes-triangles"></a>
 ## `shapes:triangles(vertices[, options])`
 
-Adds triangles to the next picture, drawn in this order. They are gone after it, so `on_frame` is the place to write them.
+Adds triangles to what is shown until the next `on_frame`, drawn in this order. After that they are gone, so `on_frame` is the place to write them.
 
 | | | |
 |---|---|---|
@@ -556,7 +556,7 @@ Gives a table. In `on_step`, it is the view that the step before gave, or else t
 <a id="plugin-set-view"></a>
 ## `plugin.set_view([view])`
 
-Points the camera, until the next call. A view that is given in `on_frame` is for that picture as it is. Views that are given in `on_step` are joined like bones for the pictures between two steps.
+Points the camera, until the next call. For the pictures in between, views are joined like bones.
 
 | | | |
 |---|---|---|
@@ -834,9 +834,9 @@ What `f` receives in `plugin.on_frame`.
 | | | |
 |---|---|---|
 | `time` | number | The moment that the picture shows, in seconds. |
-| `length` | number | Seconds since the picture before. After a pause, only the time that the game makes up for: 0.12 at most. |
-| `part` | number | From 0 to 1, where the picture lies between the step before the last and the last. |
-| `mouse` | table | How far the mouse has moved since the picture before: `x` to the right and `y` down, in counts of its sensor. The number of pictures decides how this is split up, so it is only for what does not change the course of the game. [Otherwise](script.md#events) use the events of `on_step`. |
+| `length` | number | Seconds since the call before. After a pause, only the time that the game makes up for: 0.12 at most. |
+| `part` | number | From 0 to 1, where that moment lies between the step before the last and the last. It is 1 in a window. |
+| `mouse` | table | How far the mouse has moved since the call before: `x` to the right and `y` down, in counts of its sensor. The number of calls decides how this is split up, so it is only for what does not change the course of the game. [Otherwise](script.md#events) use the events of `on_step`. |
 
 <a id="event"></a>
 ## `event`

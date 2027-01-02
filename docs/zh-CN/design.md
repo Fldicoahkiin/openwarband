@@ -2,7 +2,7 @@
 
 [README](../../README.zh-CN.md) · **设计** · [画面](rendering.md) · [场景](places.md) · [表面](surfaces.md) · [来源](provenance.md) · [English](../design.md)
 
-`openwarband-render` 是一个渲染库。你每帧描述要画什么，它用 Vulkan 或 Direct3D 11 画进你的一张图。它不开窗口、不占消息循环、不建线程，独立的程序和别人的进程都能用。Rust 的最小例子在[参与开发](../../CONTRIBUTING.zh-CN.md#library)，C 的在 [`frame.c`](../../crates/capi/examples/frame.c)。
+`openwarband-render` 是一个渲染库。你每帧描述要画什么，它用 Vulkan 或 Direct3D 11 画进你的一张图。它不开窗口、不占消息循环，独立的程序和别人的进程都能用。Rust 的最小例子在[参与开发](../../CONTRIBUTING.zh-CN.md#library)，C 的在 [`frame.c`](../../crates/capi/examples/frame.c)。
 
 渲染库不知道战团的存在。`openwarband-stage` 把游戏里的[场景](places.md)和人物交给它，`openwarband-surface` 读取作者写的[表面](surfaces.md)，`openwarband-capi` 是给 C 用的库。其他包见[代码的规矩](../../CONTRIBUTING.zh-CN.md#code)。
 
@@ -13,6 +13,7 @@
 - [C 接口](#c-interface)
 - [一帧](#one-frame)
 - [去掉看不见的](#leaving-out-what-cannot-be-seen)
+- [一群人](#crowd)
 - [光照和材质](#light-and-material)
 - [效果](#effects)
 - [扩展](#extending)
@@ -122,6 +123,7 @@ naga 的输出有两处由 `shader.rs` 改写或拒绝，所以 naga 的版本�
 | `previous`、`index` | 上一帧的变换和骨骼矩阵，以及每帧加一的编号 |
 | `mirror` | 水面或别的水平镜面的高度 |
 | `visuals` | [画面包](visuals.md)的步骤和它们的数值，灯的影子，以及前多少个绘制项从不移动。不给时，画面和没有这一项时逐位相同 |
+| `crowd` | 由显卡拼装的[一群人](#crowd) |
 | `occlusion_culling` | 是否去掉[被挡住的](#leaving-out-what-cannot-be-seen)绘制项 |
 
 绘制项用起始下标和数量指明自己的骨骼矩阵，同一个人的各个部件可以共用一份。一副骨架最多 65,536 根骨头，绘制项给得更多会报错。列表不需要排序，网格和材质都相同的绘制项会合并成一次实例化调用。前后两帧顺序不变时，整理它最省时间。
@@ -144,7 +146,7 @@ naga 的输出有两处由 `shader.rs` 改写或拒绝，所以 naga 的版本�
 <a id="resources"></a>
 ## 资源
 
-所有调用都来自同一个线程。`render` 提交后就返回，`read` 和 `wait` 会等到显卡完成。
+同一时刻只有一个线程使用渲染器，在 Rust 里可以从一个线程交给另一个。绘制项很多时，它用 `rayon` 的线程池在所有核心上准备一帧。`render` 提交后就返回，`read` 和 `wait` 会等到显卡完成。几个线程轮流用它时，先问 `is_behind` 再调用 `render`，用 `try_show` 代替 `show`，等显卡和等屏幕的时候就不会占着它。
 
 建资源时，数据先复制到显卡能读的内存，上传随下一帧一起提交，所以加载可以分摊到任意多帧。最多有两帧同时在显卡上。每帧都变的缓冲为每一帧各留一份，写入会替换全部内容。被销毁的资源会保留到可能用到它的帧都完成。
 
@@ -168,7 +170,7 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 | 布局 | 只有定长整数、浮点数和指针。选项和开关都是 `uint32_t`，传入时检查 |
 | 错误 | 函数返回 0 或错误码，`last_error` 给出文字 |
 | panic | 在边界上接住，返回 `OPENWARBAND_ERROR_INTERNAL`，之后这个渲染器只能销毁 |
-| 线程 | 从别的线程调用会返回错误。库自己不建线程 |
+| 线程 | 从别的线程调用会返回错误。绘制项很多时，`render` 用自己的一组线程准备 |
 | 运行库 | Visual C++ 运行库已经链接在里面，只需要 Windows |
 
 静态和动态网格、文件或内存里的贴图、每项效果、两种共享 Direct3D 11 目标图的方式、读出一帧的各层图像和耗时，C 里都能用。`create_screen`、`show`、平面图和 `render_over` 只有 Rust 里有，还缺的材质字段见[还在做的](#limits-today)。
@@ -232,6 +234,17 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 
 <a id="steady"></a>
 **要比较画面时打开 `DeviceOptions::steady`。** Direct3D 11 的驱动会先用上一个着色器，同时继续优化它，优化好了再换上，两个版本的最后一位可能不同：一块 Radeon 画出的第一张图里，518,400 个像素有一个差 1（满分 255）。打开以后驱动不再这样做，调用线程用的时间约是原来的 1.4 倍，所以不要在游玩时打开。Vulkan 在画之前就编译完，没有这个问题。
+
+<a id="crowd"></a>
+## 一群人
+
+一万个人连同身上的东西，绘制项多到处理器来不及准备。`add_member` 把其中一个人交给显卡：每个部件的各级细节，以及它挂在哪根骨头上。之后 `Frame::crowd` 只说每个人在哪里，在哪两副姿势之间，走到几成，哪些部件不画。一副姿势只送一次，每根骨头 20 字节。
+
+计算着色器混合姿势，摆放部件，选细节级别，再列出镜头、每层阴影和镜面各看得到什么。先后次序不变，所以同一帧每次画出来都一样。骨头的转向取整到 1/32767，到手臂末端差不到 0.05 毫米。
+
+半透明的、排在最后画的、由作者的函数移动或上色的，不能放进去。这时 `add_member` 不给出编号，调用方照旧画这个人。灯的影子只认普通的绘制项。
+
+只有几个人用的网格，例如一张脸，在用它的人走近到要画它以前不列入。每种网格在每个视角里都是一次绘制调用，不管画出几个人。
 
 <a id="light-and-material"></a>
 ## 光照和材质

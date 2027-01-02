@@ -818,10 +818,14 @@ impl Loaded {
             let material = finished(material, &self.textures, &self.ready, &catalog.rules);
             self.materials.push(renderer.create_material(&material)?);
         }
-        Ok(self.reading.is_empty()
-            && self.making.is_empty()
-            && catalog.late.is_empty()
-            && self.materials.len() == catalog.materials.len())
+        Ok(!self.is_behind(catalog))
+    }
+
+    /// Whether the catalog has something that is not here yet.
+    pub(crate) fn is_behind(&self, catalog: &Catalog) -> bool {
+        !(self.reading.is_empty() && self.making.is_empty() && catalog.late.is_empty())
+            || self.textures.len() < catalog.textures.len()
+            || self.materials.len() < catalog.materials.len()
     }
 
     /// Lets the graphics card translate the rules for materials of packs. It does that when the first material needs

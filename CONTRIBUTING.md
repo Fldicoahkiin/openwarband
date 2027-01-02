@@ -89,7 +89,7 @@ cargo run --release -- compare one.png another.png --diff difference.png
 <a id="library"></a>
 ## Using the renderer in your own program
 
-The renderer is a library of its own. It opens no window, runs no message loop and starts no threads.
+The renderer is a library of its own. It opens no window and runs no message loop.
 
 ```rust
 let mut renderer = Renderer::new(&DeviceOptions::default())?;

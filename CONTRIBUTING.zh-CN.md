@@ -89,7 +89,7 @@ cargo run --release -- compare one.png another.png --diff difference.png
 <a id="library"></a>
 ## 把渲染器装进自己的程序
 
-渲染器是一个单独的库，不开窗口、不占消息循环、不建线程。
+渲染器是一个单独的库，不开窗口、不占消息循环。
 
 ```rust
 let mut renderer = Renderer::new(&DeviceOptions::default())?;

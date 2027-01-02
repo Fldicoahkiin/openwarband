@@ -99,8 +99,6 @@ fn worked() -> Option<Duration> {
 /// How long the parts of a picture took.
 #[derive(Clone, Copy, Default)]
 pub struct Parts {
-    /// Steps, plugins and scripts.
-    pub game: Duration,
     pub drawing: Duration,
     /// For the graphics card and for the screen.
     pub waiting: Duration,
@@ -115,6 +113,8 @@ pub struct Performance {
     /// What has been added up since `since`.
     sum: Parts,
     count: u32,
+    /// Work on steps, with plugins and scripts, and how many steps that were.
+    played: (Duration, u64),
     since: Instant,
     steps: u64,
     worked: Option<Duration>,
@@ -130,6 +130,7 @@ impl Performance {
             times: VecDeque::with_capacity(KEPT),
             sum: Parts::default(),
             count: 0,
+            played: (Duration::ZERO, 0),
             since: now,
             steps: 0,
             worked: worked(),
@@ -145,11 +146,16 @@ impl Performance {
             self.times.pop_front();
         }
         self.times.push_back(after.as_secs_f32() * 1e3);
-        self.sum.game += parts.game;
         self.sum.drawing += parts.drawing;
         self.sum.waiting += parts.waiting;
         self.sum.card += parts.card;
         self.count += 1;
+    }
+
+    /// Takes in so many steps, which took so long together with what comes before a picture.
+    pub fn played(&mut self, time: Duration, steps: u64) {
+        self.played.0 += time;
+        self.played.1 += steps;
     }
 
     /// Of a hundred pictures ninety-nine come at least this fast, in pictures a second.
@@ -179,9 +185,10 @@ impl Performance {
     fn counted(&mut self, now: Instant, steps: u64) -> Data {
         let passed = (now - self.since).as_secs_f64().max(1e-6);
         self.rate = f64::from(self.count) / passed;
-        let each = |sum: Duration| {
-            Datum::Text(format!("{:.1}", sum.as_secs_f64() * 1e3 / f64::from(self.count.max(1))))
+        let share = |sum: Duration, count: u64| {
+            Datum::Text(format!("{:.1}", sum.as_secs_f64() * 1e3 / count.max(1) as f64))
         };
+        let each = |sum: Duration| share(sum, self.count.into());
         // A new game counts its steps from the start.
         let stepped = steps.saturating_sub(self.steps) as f64 / passed;
         let worked = worked();
@@ -196,7 +203,7 @@ impl Performance {
             ("ms", Datum::Text(format!("{:.1}", 1e3 / self.rate.max(1e-3)))),
             ("speed", Datum::Text(format!("{:.0}", stepped / STEPS * 100.0))),
             ("steps", Datum::Text(format!("{stepped:.0}"))),
-            ("game", each(self.sum.game)),
+            ("game", share(self.played.0, self.played.1)),
             ("drawing", each(self.sum.drawing)),
             ("waiting", each(self.sum.waiting)),
             ("card", each(self.sum.card)),
@@ -205,6 +212,7 @@ impl Performance {
             ("bars", self.bars()),
         ];
         (self.sum, self.count, self.since) = (Parts::default(), 0, now);
+        self.played = (Duration::ZERO, 0);
         (self.steps, self.worked) = (steps, worked);
         data.map(|(name, datum)| (name.to_owned(), datum)).into()
     }
@@ -335,8 +343,8 @@ mod tests {
         let start = Instant::now();
         let mut performance = Performance::new(start);
         for ms in pictures {
-            let game = Duration::from_millis(ms / 2);
-            performance.add(Duration::from_millis(*ms), Parts { game, ..Parts::default() });
+            performance.played(Duration::from_millis(ms / 2), 1);
+            performance.add(Duration::from_millis(*ms), Parts::default());
         }
         (performance, start + Duration::from_millis(pictures.iter().sum()))
     }

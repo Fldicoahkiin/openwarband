@@ -213,7 +213,7 @@ What [`plugin.body`](script-api.md#plugin-body), [`plugin.person`](script-api.md
 
 In a model file the material has the name that it got in the modeling program. In a model that is a table, a part says `material = "stone"`.
 
-A number beyond its limits counts as the nearest that is allowed. Values that are set in `on_step` go in a straight line between two steps, like bones. In `on_frame`, they are for that picture as they are.
+A number beyond its limits counts as the nearest that is allowed. For the pictures in between, values go in a straight line, like bones.
 
 <a id="saving"></a>
 ## Changing a file while the game runs

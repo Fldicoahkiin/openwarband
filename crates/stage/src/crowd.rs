@@ -4,7 +4,7 @@ use crate::{
     resources::Loaded,
     stage::{Anchor, COARSER, Dressed, Eye, TINY},
 };
-use glam::{Affine3A, Quat};
+use glam::{Affine3A, Quat, Vec4};
 use openwarband_render::{
     Affine, Bone, CROWD_JOINTS, CROWD_PIECES, CrowdBones, CrowdFrame, CrowdPart, Renderer, Stance,
 };
@@ -74,6 +74,7 @@ pub(crate) fn join(renderer: &mut Renderer, person: &mut Dressed, loaded: &Loade
     if person.member.is_none() {
         person.pieces.iter_mut().for_each(|piece| piece.on_card = false);
     }
+    person.is_whole = person.pieces.iter().all(|piece| piece.on_card);
 }
 
 /// For each level of detail, of which the numbers are given, the sizes at which it is drawn, and the levels for which it
@@ -87,34 +88,82 @@ fn ranges(numbers: &[usize]) -> impl Iterator<Item = ([f32; 2], [u8; 2])> {
     })
 }
 
+/// Between two transforms that are close to each other.
+pub(crate) fn mix(from: &Affine, to: &Affine, share: f32) -> Affine {
+    if from == to {
+        return *to;
+    }
+    let row = |n: usize| Vec4::from_array(from.0[n]).lerp(Vec4::from_array(to.0[n]), share);
+    Affine([0, 1, 2].map(|n| row(n).to_array()))
+}
+
+/// People whom one core takes at a time.
+const AT_ONCE: usize = 256;
+
 /// Those of a picture whom the graphics card puts together.
 #[derive(Default)]
 pub(crate) struct Gathered {
     /// Whose eye sees them.
     eye: Option<Eye>,
     stances: Vec<Stance>,
-    /// For each of them the poses between which he is.
+    /// For each of them the poses between which he is, and how far he had come from the one to the other in the moment
+    /// before.
     poses: Vec<[Arc<Vec<Affine3A>>; 2]>,
+    shares: Vec<f32>,
 }
 
 impl Gathered {
     pub fn gather(&mut self, people: &[Dressed], eye: Option<Eye>) {
         self.eye = eye;
-        let found = people.par_iter().with_min_len(64).filter_map(|person| {
-            let (member, given) = (person.member?, person.given.as_ref()?);
-            let now = given.now.as_ref()?;
-            let stance = Stance {
-                member,
-                place: now.place.into(),
-                place_before: given.before.as_ref().unwrap_or(now).place.into(),
-                poses: given.names,
-                share: now.share,
-                hidden: given.hidden.unwrap_or(0),
-                level: now.level,
-            };
-            Some((stance, now.poses.clone()))
+        let found = people.par_chunks(AT_ONCE).map(|some| {
+            let mut own = Self::default();
+            own.stances.reserve(some.len());
+            own.poses.reserve(some.len());
+            some.iter().for_each(|person| own.take(person));
+            own
         });
-        (self.stances, self.poses) = found.unzip();
+        let found: Vec<Self> = found.collect();
+        self.clear();
+        for mut some in found {
+            self.stances.append(&mut some.stances);
+            self.poses.append(&mut some.poses);
+            self.shares.append(&mut some.shares);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.stances.clear();
+        self.poses.clear();
+        self.shares.clear();
+    }
+
+    /// Takes somebody in, if he is to be seen and the graphics card puts him together.
+    fn take(&mut self, person: &Dressed) {
+        let (Some(member), Some(given)) = (person.member, &person.given) else { return };
+        let Some(now) = &given.now else { return };
+        self.stances.push(Stance {
+            member,
+            place: now.place.into(),
+            place_before: given.before.as_ref().unwrap_or(now).place.into(),
+            poses: given.names,
+            share: now.share,
+            hidden: given.hidden.unwrap_or(0),
+            level: now.level,
+        });
+        self.poses.push(now.poses.clone());
+        self.shares.push(given.share_before());
+    }
+
+    /// Everybody on the way from the moment before to this one: so much of it now, and in the picture before.
+    pub fn between(&self, [now, was]: [f32; 2], out: &mut Vec<Stance>) {
+        let all = self.stances.par_iter().zip(&self.shares).with_min_len(AT_ONCE);
+        let stances = all.map(|(own, share)| Stance {
+            place: mix(&own.place_before, &own.place, now),
+            place_before: mix(&own.place_before, &own.place, was),
+            share: share * (1.0 - now) + own.share * now,
+            ..*own
+        });
+        stances.collect_into_vec(out);
     }
 
     pub fn frame(&self) -> Option<CrowdFrame<'_>> {
@@ -146,10 +195,37 @@ mod tests {
         scene::{Army, Person, Scene, View},
         stage::{Figure, Stage, Stand},
     };
+    use glam::Vec3;
     use openwarband_assets::Library;
-    use openwarband_render::{Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
+    use openwarband_render::{Api, DeviceOptions, MemberId, TargetDesc, TargetFormat};
     use openwarband_table::{By, Parameters};
     use openwarband_visuals::PARAMETERS;
+
+    #[test]
+    fn a_picture_between_two_moments_shows_everybody_between_his_places() {
+        let at = |x: f32| Affine::from(Affine3A::from_translation(Vec3::X * x));
+        let stance = Stance {
+            member: MemberId::default(),
+            place: at(2.0),
+            place_before: at(1.0),
+            poses: [4, 5],
+            share: 0.75,
+            hidden: 0,
+            level: 0,
+        };
+        let gathered = Gathered {
+            eye: None,
+            stances: vec![stance; 3],
+            poses: vec![Default::default(); 3],
+            shares: vec![0.5; 3],
+        };
+        let mut out = vec![];
+        // The picture before lay in the moment before this one.
+        gathered.between([0.5, -0.5], &mut out);
+        let Stance { place, place_before, share, poses, .. } = out[2];
+        assert_eq!((out.len(), place, place_before), (3, at(1.5), at(0.5)));
+        assert_eq!((share, poses), (0.625, [4, 5]));
+    }
 
     #[test]
     fn each_level_is_drawn_from_where_the_next_one_ends() {

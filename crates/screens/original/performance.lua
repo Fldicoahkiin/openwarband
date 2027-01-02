@@ -21,7 +21,7 @@ return {
 
 		{ "box", flow = "down", step = 15, at = { 2, 4 }, size = { 320, 135 },
 			{ "text", text = { en = "Game at {speed}% · {steps} steps a second", zh = "游戏速度 {speed}% · 每秒 {steps} 步" }, align = "left", scale = 0.7, colour = 0xFFFFFF, single = true },
-			{ "text", text = { en = "CPU: game {game} · drawing {drawing} · waiting {waiting} ms", zh = "处理器：游戏 {game} · 画 {drawing} · 等待 {waiting} 毫秒" }, align = "left", scale = 0.7, colour = 0xFFFFFF, single = true },
+			{ "text", text = { en = "CPU: step {game} · picture {drawing} · waiting {waiting} ms", zh = "处理器：每步 {game} · 每张画 {drawing} · 等待 {waiting} 毫秒" }, align = "left", scale = 0.7, colour = 0xFFFFFF, single = true },
 			{ "text", text = { en = "Cores busy: {cores} of {all_cores} · GPU {card} ms", zh = "用了 {cores} 个核心，共 {all_cores} 个 · 显卡 {card} 毫秒" }, align = "left", scale = 0.7, colour = 0xFFFFFF, single = true },
 			{ "text", text = { en = "Drawn: {draws} of {all_draws} · {triangles} triangles", zh = "画了 {draws} 个，共 {all_draws} 个 · {triangles} 个三角形" }, align = "left", scale = 0.7, colour = 0xFFFFFF, single = true },
 			{ "text", when = { has_mission = 1 }, text = { en = "People {people} of {all_people} · horses {horses} · missiles {missiles}", zh = "活着 {people} 人，共 {all_people} 人 · 马 {horses} · 投射物 {missiles}" }, align = "left", scale = 0.7, colour = 0xFFFFFF, single = true },

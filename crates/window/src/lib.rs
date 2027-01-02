@@ -14,6 +14,7 @@ mod memory;
 pub mod models;
 pub mod over;
 mod pad;
+mod painter;
 pub mod people;
 mod performance;
 pub mod pictures;

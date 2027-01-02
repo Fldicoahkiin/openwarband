@@ -3,7 +3,7 @@
 use crate::{
     air::{Air, Waves},
     army,
-    crowd::Gathered,
+    crowd::{Gathered, mix},
     day,
     flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
@@ -23,8 +23,8 @@ use openwarband_assets::{
 use openwarband_remaster::Packs;
 use openwarband_render::{
     self as render, Affine, Camera, CrowdFrame, Draw, EVERY_LIGHT, Frame, JointRange, Light,
-    MaterialId, MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, TargetId,
-    TextureSource, TextureUse,
+    MaterialId, MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, Stance,
+    TargetId, TextureSource, TextureUse,
 };
 use openwarband_table::Parameters;
 use rayon::prelude::*;
@@ -244,6 +244,19 @@ pub(crate) struct Given {
 }
 
 impl Given {
+    /// How far he had come from the first pose of `now` to the second one in the picture before.
+    pub fn share_before(&self) -> f32 {
+        let (Some(now), Some(before)) = (&self.now, &self.before) else {
+            return self.now.as_ref().map_or(0.0, |now| now.share);
+        };
+        let is_same = |n: usize| Arc::ptr_eq(&now.poses[n], &before.poses[n]);
+        match () {
+            () if is_same(0) && is_same(1) => before.share,
+            // He has come to the end of the way to the one where this one begins.
+            () => 0.0,
+        }
+    }
+
     /// Takes the next place, for somebody with so many bones. One with another number of them does not fit him.
     /// `stand` changes the one from before the last picture into the next one, unless there is none.
     fn take(&mut self, stand: impl FnOnce(&mut Stand) -> bool, bones: usize) {
@@ -278,6 +291,8 @@ pub(crate) struct Dressed<'a> {
     pub given: Option<Given>,
     /// Who he is among those whom the graphics card puts together.
     pub member: Option<MemberId>,
+    /// It does so with everything on him.
+    pub is_whole: bool,
     /// See [`Person::puts_away`].
     puts_away: bool,
     /// The number that somebody else has given him, and those of his items.
@@ -290,7 +305,7 @@ impl Dressed<'_> {
     /// graphics card does so for all whom it can.
     fn is_by_hand(&self, on_card: bool) -> bool {
         let is_away = self.given.as_ref().is_some_and(|given| given.now.is_none());
-        !is_away && self.pieces.iter().any(|piece| !(on_card && piece.on_card))
+        !is_away && !(on_card && self.is_whole)
     }
 
     /// How many joints he has in a picture.
@@ -388,7 +403,8 @@ pub struct Content<'a> {
     people: Vec<Dressed<'a>>,
     /// What can fly, and each of those that do.
     missiles: Vec<Vec<(MeshId, MaterialId)>>,
-    flying: Vec<(usize, Affine3A)>,
+    /// Where each is, and where it was in the picture before if that is known.
+    flying: Vec<(usize, Affine3A, Option<Affine3A>)>,
     pub(crate) things: Things,
     clips: Clips,
     statics: Vec<Static>,
@@ -429,7 +445,54 @@ pub struct Moment {
     pub(crate) crowd: Gathered,
 }
 
+/// A moment on the way from the one before.
+#[derive(Default)]
+pub struct Between {
+    pub draws: Vec<Draw>,
+    pub joints: Vec<Affine>,
+    /// Where the same draws and joints were in the picture before.
+    pub transforms_before: Vec<Affine>,
+    pub joints_before: Vec<Affine>,
+    stances: Vec<Stance>,
+}
+
 impl Moment {
+    /// Lets go of what others could still use, before somebody gets its lists for another moment.
+    pub fn let_go(&mut self) {
+        self.crowd.clear();
+    }
+
+    /// What there is to see so much of the way from the moment before to this one, if the picture before was at the second
+    /// share. That one is below 0 if it showed something before that moment.
+    pub fn between(&self, [now, was]: [f32; 2], out: &mut Between) {
+        let Between { draws, joints, transforms_before, joints_before, stances } = out;
+        draws.clone_from(&self.draws);
+        transforms_before.clear();
+        transforms_before.extend(self.draws.iter().map(|draw| draw.transform));
+        // Without a picture before, everything stands where it is.
+        let knows = self.transforms_before.len() == self.draws.len();
+        let moving = if knows { self.still..self.draws.len() } else { 0..0 };
+        let from = &self.transforms_before[moving.clone()];
+        let all = draws[moving.clone()].iter_mut().zip(&mut transforms_before[moving]);
+        for ((draw, before), from) in all.zip(from) {
+            let to = draw.transform;
+            (draw.transform, *before) = (mix(from, &to, now), mix(from, &to, was));
+        }
+        let from = |n: usize| self.joints_before.get(n).unwrap_or(&self.joints[n]);
+        let places =
+            |share: f32| self.joints.iter().enumerate().map(move |(n, to)| mix(from(n), to, share));
+        joints.clear();
+        joints.extend(places(now));
+        joints_before.clear();
+        joints_before.extend(places(was));
+        self.crowd.between([now, was], stances);
+    }
+
+    /// The same of those whom the graphics card puts together.
+    pub fn crowd_between<'m>(&'m self, between: &'m Between) -> Option<CrowdFrame<'m>> {
+        self.crowd().map(|crowd| CrowdFrame { stances: &between.stances, ..crowd })
+    }
+
     /// Those whom the graphics card puts together.
     pub fn crowd(&self) -> Option<CrowdFrame<'_>> {
         self.crowd.frame()
@@ -670,6 +733,7 @@ impl<'a> Content<'a> {
             pieces,
             given: None,
             member: None,
+            is_whole: false,
             puts_away,
             number: 0,
             places: vec![],
@@ -868,18 +932,22 @@ impl<'a> Content<'a> {
             }
         }
         moment.still = moment.draws.len();
-        for (model, place, forced) in &self.things.shown {
+        // Where things that are on the move were before.
+        let mut came: Vec<(usize, Affine)> = vec![];
+        for (model, place, forced, from) in &self.things.shown {
             let sphere = |&(mesh, _): &(MeshId, MaterialId)| (*place, mesh);
             let Some(parts) = level(&self.things.levels[*model], view, *forced, sphere) else {
                 continue;
             };
             for &(mesh, material) in parts {
+                came.extend(from.map(|from| (moment.draws.len(), from.into())));
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
                 moment.only_light.push(EVERY_LIGHT);
             }
         }
         if before.is_some() {
-            moment.transforms_before = moment.draws.iter().map(|draw| draw.transform).collect();
+            moment.transforms_before.extend(moment.draws.iter().map(|draw| draw.transform));
+            came.into_iter().for_each(|(at, from)| moment.transforms_before[at] = from);
         }
         moving.extend(water.into_iter().flatten().map(|(draw, was)| (draw, EVERY_LIGHT, was)));
         for (draw, light, was) in moving {
@@ -888,11 +956,12 @@ impl<'a> Content<'a> {
             moment.transforms_before.extend(was);
         }
         self.gather(&mut moment, (time, before), view, on_card);
-        for (kind, place) in &self.flying {
+        for (kind, place, from) in &self.flying {
             for &(mesh, material) in self.missiles.get(*kind).into_iter().flatten() {
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
-                // They are too thin and too fast for anybody to see where they were before.
-                moment.transforms_before.extend(before.map(|_| Affine::from(*place)));
+                // They are too thin and too fast for anybody to see where they were before, unless somebody asks.
+                let from = from.unwrap_or(*place);
+                moment.transforms_before.extend(before.map(|_| Affine::from(from)));
             }
         }
         moment
@@ -908,7 +977,7 @@ impl<'a> Content<'a> {
     ) {
         let joints = |squad: &[Dressed]| squad.iter().map(|own| own.joints(on_card)).sum::<u32>();
         let counts: Vec<usize> =
-            self.people.chunks(SQUAD).map(|squad| joints(squad) as usize).collect();
+            self.people.par_chunks(SQUAD).map(|squad| joints(squad) as usize).collect();
         let all = counts.iter().sum();
         // What is there from the picture before is written over.
         moment.joints.resize(all, Affine::IDENTITY);
@@ -1383,6 +1452,12 @@ impl<'a> Stage<'a> {
         self.content.is_fetching_missile(item)
     }
 
+    /// Whether [`Self::supply`] has anything to do.
+    pub fn is_short(&self) -> bool {
+        !(self.gone.is_empty() && self.waiting.is_empty() && self.idle.len() <= MOST_IDLE)
+            || self.loaded.is_behind(&self.content.catalog)
+    }
+
     /// Gets what those who wait are made of, and lets those be seen who have everything. `until` is when the
     /// calling thread has to be back. Without it, all of them are waited for. True once nobody waits.
     pub fn supply(&mut self, renderer: &mut Renderer, until: Option<Instant>) -> Result<bool> {
@@ -1441,8 +1516,9 @@ impl<'a> Stage<'a> {
         });
     }
 
-    /// Shows these missiles, by the numbers of [`Self::bring_missile`]. They point along their Y.
-    pub fn fly(&mut self, missiles: impl IntoIterator<Item = (usize, Affine3A)>) {
+    /// Shows these missiles, by the numbers of [`Self::bring_missile`]. They point along their Y. Each has its place, and
+    /// where it was in the picture before if that matters.
+    pub fn fly(&mut self, missiles: impl IntoIterator<Item = (usize, Affine3A, Option<Affine3A>)>) {
         self.content.flying.clear();
         self.content.flying.extend(missiles);
     }

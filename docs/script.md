@@ -96,14 +96,16 @@ A plugin with a `changes.lua` changes items, troops, scripts and the other table
 
 ```lua
 plugin.on_step(function(step) end)     -- 60 times a second
-plugin.on_frame(function(frame) end)   -- before each picture
+plugin.on_frame(function(frame) end)   -- after the steps, before they are shown
 ```
 
-All steps that are due for a picture run first, then `on_frame`, then the picture is drawn. At 15 pictures a second that is four steps for each, at 144 often none. Six steps for one picture are the most. If a computer is slower than that, the game slows down instead of falling further behind.
+The game and the pictures each have a thread. That of the game runs the steps that are due, calls `on_frame`, and hands over how everything is at that moment. That of the pictures does not wait for the next step: it makes pictures between the last two moments as time goes by, as many a second as the graphics card and the screen allow.
+
+Usually it is one step at a time. A computer that cannot keep up runs two at a time, and what it is behind by more than six steps is let go: the game slows down instead of falling further behind.
 
 `step.time` is the moment at which the step **ends**, in seconds: 1/60 in the first step. What a step gives, such as bones, holds for that moment.
 
-A picture lies between the step before the last and the last, because nobody knows yet what comes after. `frame.part` says where: 0 is the step before, 1 is the last step. `frame.time` is the moment that it shows, so it is up to 1/60 of a second behind `step.time`.
+`frame.time` is the moment that is handed over. In a window that is the moment of the last step, and `frame.part` is 1. Pictures that are made without a window at a rate of their own can lie between the step before the last and the last, and `frame.part` says where: 0 is the step before, 1 is the last step.
 
 What decides the course of the game belongs into `on_step`. Trails, sparks and a shaking camera belong into `on_frame`.
 
@@ -338,12 +340,9 @@ plugin.set_view(nil)              -- the engine takes over again
 
 All angles are radians. `yaw` 0 looks towards +Y and grows to the left, `pitch` 0 is level and grows upwards, and `fov` reaches from the lower to the upper edge of the picture.
 
-| Set in | Pictures show |
-|---|---|
-| `on_frame` | Exactly this view |
-| `on_step` | A view between those of the last two steps, joined like bones |
+For the pictures in between, views are joined like bones. One that moves by more than 6 metres or turns by more than 60 degrees is a cut, and nothing is shown in between.
 
-In `on_step`, `plugin.view()` gives the view that the step before has set. If it set none, it gives the last one from `on_frame`, which depends on the number of pictures.
+In `on_step`, `plugin.view()` gives the view that the step before has set. If it set none, it gives the last one from `on_frame`.
 
 While no script sets a view, the engine's own camera follows the first body and turns with the mouse.
 
@@ -357,7 +356,7 @@ plugin.on_frame(function(frame)
 end)
 ```
 
-They are for one picture. What the next one should show has to be given again, so they belong into `on_frame`. They are drawn in the order in which they are given. Colours are as in a paint program, alpha is a share, all from 0 to 1. One `shapes` holds up to 250,000 corners.
+They are shown until the next `on_frame`. What is to stay after that has to be given again, so they belong into `on_frame`. They are drawn in the order in which they are given. Colours are as in a paint program, alpha is a share, all from 0 to 1. One `shapes` holds up to 250,000 corners.
 
 | `blend` | What it does | Option |
 |---|---|---|
@@ -653,10 +652,10 @@ The title of the window names the engine with its version, the module, what draw
 | FPS, 1% low | Pictures a second, and how fast the slowest in a hundred still come. If the second number is far below the first, the game stutters |
 | The bars | The last 150 pictures, each as high as it took. The line is at 60 pictures a second |
 | Game speed | At 100% there are 60 steps a second. Below that the computer cannot keep up, and the game goes on in slow motion |
-| CPU | Milliseconds of a picture for steps, plugins and scripts, for getting the drawing ready, and for waiting: for the graphics card and for the screen. If most of it is waiting, the graphics card is what holds the game back |
+| CPU | Milliseconds for a step with its plugins and scripts, for drawing a picture, and how long a picture waits for the graphics card and for the screen. With more than 16.7 for a step the game slows down |
 | Cores busy | How many processor cores worked at the same time, on average |
 | GPU | Milliseconds that the graphics card worked on a picture |
-| Drawn | The draws that the camera or a light saw, of all in the scene, and the triangles of all passes |
+| Drawn | The draws that the camera or a light saw, of all in the scene, and the triangles of all passes. Soldiers that the graphics card puts together are not among them |
 | People, horses, missiles | Those that are alive, and what is flying. Only in a scene with a mission |
 | Memory | What the program holds, and the part of it that plugins hold in Lua |
 | The last two lines | The scene and where the camera is in it, the version, the module, the graphics card and the size of the picture |

@@ -16,8 +16,8 @@ use std::{
 /// Who has been dressed so far in the scene that is there.
 #[derive(Default)]
 pub struct People {
-    /// By the number of the agent, how he looked then.
-    looks: HashMap<usize, u64>,
+    /// By the number of the agent, how he looked then. Nothing for one who is not there.
+    looks: Vec<Option<u64>>,
     /// What has been painted for shields and coats.
     painted: HashMap<(i64, i64), Option<MaterialId>>,
     has_begun: bool,
@@ -40,15 +40,17 @@ impl People {
         if drawer.stage_mut().is_none() {
             return Ok(());
         }
-        let now: Vec<(usize, u64)> = host.world().outfits().collect();
-        let there: HashSet<usize> = now.iter().map(|(agent, _)| *agent).collect();
-        let gone: Vec<usize> =
-            self.looks.keys().filter(|agent| !there.contains(agent)).copied().collect();
-        for agent in gone {
-            self.looks.remove(&agent);
-            drawer.stage_mut().into_iter().for_each(|stage| stage.dismiss(agent));
+        let now = host.world().outfits();
+        let most = now.iter().map(|(agent, _)| agent + 1).max().unwrap_or(0);
+        let mut there = vec![false; self.looks.len().max(most)];
+        self.looks.resize(there.len(), None);
+        now.iter().for_each(|(agent, _)| there[*agent] = true);
+        for (agent, looks) in self.looks.iter_mut().enumerate().filter(|(own, _)| !there[*own]) {
+            if looks.take().is_some() {
+                drawer.stage_mut().into_iter().for_each(|stage| stage.dismiss(agent));
+            }
         }
-        let is_new = |(agent, looks): &(usize, u64)| self.looks.get(agent) != Some(looks);
+        let is_new = |(agent, looks): &(usize, u64)| self.looks[*agent] != Some(*looks);
         let mut new: Vec<_> = now.into_iter().filter(is_new).collect();
         if !new.is_empty() {
             // Whoever is near is seen first.
@@ -69,13 +71,13 @@ impl People {
             for (agent, looks) in new {
                 let soldier = host.world().soldier(agent);
                 // Whoever nobody can dress fights all the same, and is not tried again.
-                self.looks.insert(agent, looks);
+                self.looks[agent] = Some(looks);
                 let dressed =
                     soldier.map_or(Ok(true), |own| self.dress(host, drawer, game, own, until));
                 match dressed {
                     Ok(true) => {}
                     // Not everything that he has on is ready, and he is tried again with the next picture.
-                    Ok(false) => _ = self.looks.remove(&agent),
+                    Ok(false) => self.looks[agent] = None,
                     Err(error) => println!("agent {agent}: {error:#}"),
                 }
                 if until.is_some_and(|until| Instant::now() >= until) {
@@ -106,7 +108,7 @@ impl People {
             stage.read_ahead_things(&things);
         }
         things.iter().for_each(|thing| drawer.bring_thing(thing));
-        drawer.supply((!patient).then(|| Instant::now() + SHARE))
+        drawer.supply((!patient).then_some(SHARE))
     }
 
     fn dress<'a>(

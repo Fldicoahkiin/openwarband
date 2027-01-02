@@ -3,7 +3,7 @@
 //! Their shaders are made on threads of their own, which takes about a second for Direct3D 11. The model is
 //! drawn with what it had until then: the surface as it was before its file was saved, or its material.
 
-use crate::draw::Piece;
+use crate::{draw::Piece, painter::Turn};
 use openwarband_play::{BodyId, ModelId, Wearer, World};
 use openwarband_render::{
     Api, BodyValues, Job, Material, MaterialId, Renderer, SurfaceCode, SurfaceFile, SurfaceId,
@@ -53,6 +53,23 @@ pub(crate) struct Painted {
 }
 
 impl Painted {
+    /// So much of the way from the picture before to this one, and where the one that was drawn last stood.
+    pub fn between(&self, shares: [f32; 2]) -> Self {
+        let mix = |from: f32, to: f32, share: f32| from * (1.0 - share) + to * share;
+        let [to, from] = self.time;
+        let values = self.values.iter().map(|own| {
+            let [now, before] = shares.map(|share| {
+                let all = own.before.iter().zip(&own.now);
+                let four = |(from, to): (&[f32; 4], &[f32; 4])| {
+                    [0, 1, 2, 3].map(|n| mix(from[n], to[n], share))
+                };
+                all.map(four).collect()
+            });
+            Values { draw: own.draw, seed: own.seed, now, before }
+        });
+        Self { values: values.collect(), time: shares.map(|share| mix(from, to, share)) }
+    }
+
     pub fn values(&self) -> Vec<BodyValues<'_>> {
         let values = self.values.iter().map(|own| BodyValues {
             draw: own.draw,
@@ -133,7 +150,7 @@ impl Surfaces {
     }
 
     /// A surface on the graphics card, if it is ready.
-    fn ready(&mut self, renderer: &mut Renderer, file: &Arc<SurfaceFile>) -> Option<SurfaceId> {
+    fn ready(&mut self, turn: &mut Turn, file: &Arc<SurfaceFile>) -> Option<SurfaceId> {
         let api = self.api;
         let known = self
             .known
@@ -150,7 +167,7 @@ impl Surfaces {
         };
         let why = match made {
             Some(Ok(code)) => {
-                let id = renderer.create_surface(code);
+                let id = turn.renderer().create_surface(code);
                 known.state = State::Ready(id);
                 return Some(id);
             }
@@ -165,7 +182,7 @@ impl Surfaces {
     /// The material for a piece of a model, which is the `draw`-th of the picture and is called `name`.
     pub fn material(
         &mut self,
-        renderer: &mut Renderer,
+        turn: &mut Turn,
         world: &World,
         wearer: Wearer,
         piece: &Piece,
@@ -180,12 +197,12 @@ impl Surfaces {
         let old = self.shown.get(&name).map(|shown| shown.file.clone());
         let old = old.filter(|old| !Arc::ptr_eq(old, &worn.file));
         for file in [Some(worn.file.clone()), old].into_iter().flatten() {
-            let Some(surface) = self.ready(renderer, &file) else { continue };
+            let Some(surface) = self.ready(turn, &file) else { continue };
             let material = match self.painted.get(&(piece.material, surface)) {
                 Some(material) => *material,
                 None => {
                     let look = Material { surface: Some(surface), ..piece.look };
-                    match renderer.create_material(&look) {
+                    match turn.renderer().create_material(&look) {
                         Ok(material) => {
                             self.painted.insert((piece.material, surface), material);
                             material
@@ -220,7 +237,7 @@ impl Surfaces {
     }
 
     /// After a picture. Lets go of surfaces that nothing has any more.
-    pub fn end(&mut self, renderer: &mut Renderer) -> openwarband_render::Result<()> {
+    pub fn end(&mut self, turn: &mut Turn) -> openwarband_render::Result<()> {
         self.shown = std::mem::take(&mut self.showing);
         let gone: Vec<Known> = self
             .known
@@ -230,9 +247,9 @@ impl Surfaces {
         for known in gone {
             if let State::Ready(id) = known.state {
                 for (_, material) in self.painted.extract_if(|(_, surface), _| *surface == id) {
-                    renderer.destroy_material(material)?;
+                    turn.renderer().destroy_material(material)?;
                 }
-                renderer.destroy_surface(id)?;
+                turn.renderer().destroy_surface(id)?;
             }
         }
         Ok(())

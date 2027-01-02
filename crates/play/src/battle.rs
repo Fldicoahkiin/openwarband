@@ -630,20 +630,20 @@ impl World {
     }
 
     /// Everybody in the mission, with a number that is another one as soon as he looks different.
-    pub fn outfits(&self) -> impl Iterator<Item = (AgentId, u64)> {
-        let mission = self.mission();
-        mission.into_iter().flat_map(|mission| {
-            let agents = &mission.agents;
-            agents.iter().map(|agent| {
-                let mut hasher = DefaultHasher::new();
-                let origin = &agents.origins[agent];
-                (origin.troop, origin.dna, agents.kinds[agent] == Kind::Horse).hash(&mut hasher);
-                for (place, item) in agents.gear[agent].items.iter().enumerate() {
-                    item.map(|item| (place, item.kind)).hash(&mut hasher);
-                }
-                frames(mission, agent).for_each(|frame| frame.hash(&mut hasher));
-                (agent, hasher.finish())
-            })
+    pub fn outfits(&self) -> Vec<(AgentId, u64)> {
+        let Some(mission) = self.mission() else { return vec![] };
+        let agents = &mission.agents;
+        let there: Vec<AgentId> = agents.iter().collect();
+        openwarband_mission::each(&there, |agent| {
+            let agent = *agent;
+            let mut hasher = DefaultHasher::new();
+            let origin = &agents.origins[agent];
+            (origin.troop, origin.dna, agents.kinds[agent] == Kind::Horse).hash(&mut hasher);
+            for (place, item) in agents.gear[agent].items.iter().enumerate() {
+                item.map(|item| (place, item.kind)).hash(&mut hasher);
+            }
+            frames(mission, agent).for_each(|frame| frame.hash(&mut hasher));
+            (agent, hasher.finish())
         })
     }
 

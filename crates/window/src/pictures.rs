@@ -1,5 +1,6 @@
 //! Pictures on particles, from their files to the renderer.
 
+use crate::painter::Turn;
 use anyhow::{Result, bail, ensure};
 use openwarband_effects::Sprite;
 use openwarband_model::{Image, ImageData, Pixels, PixelsFormat, Room};
@@ -153,9 +154,9 @@ pub struct Hung {
 
 impl Hung {
     /// The texture for a sprite. Plain triangles have none.
-    pub fn texture(
+    pub(crate) fn texture(
         &mut self,
-        renderer: &mut Renderer,
+        turn: &mut Turn,
         pictures: &Pictures,
         sprite: &Sprite,
     ) -> Result<Option<TextureId>> {
@@ -166,7 +167,7 @@ impl Hung {
                 None => {
                     let picture = openwarband_effects::puffs();
                     let levels = Levels::new(picture.size, picture.pixels, TextureUse::Color)?;
-                    let id = levels.upload(renderer, TextureUse::Color)?;
+                    let id = levels.upload(turn.renderer(), TextureUse::Color)?;
                     self.own = Some(id);
                     Some(id)
                 }
@@ -178,9 +179,9 @@ impl Hung {
                 {
                     return Ok(Some(*id));
                 }
-                let id = levels.upload(renderer, TextureUse::Color)?;
+                let id = levels.upload(turn.renderer(), TextureUse::Color)?;
                 if let Some((_, old)) = self.files.insert(path.to_path_buf(), (levels, id)) {
-                    renderer.destroy_texture(old)?;
+                    turn.renderer().destroy_texture(old)?;
                 }
                 Some(id)
             }

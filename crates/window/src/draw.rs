@@ -4,6 +4,7 @@ use crate::{
     editing::Portrait,
     map::{Atlas, Labels, making},
     models::{Library, Loaded},
+    painter::{Easel, Painted, Turn},
     pictures::{Hung, Levels, Pictures},
     sight,
     sketch::Sketch,
@@ -19,12 +20,12 @@ use openwarband_model::Room;
 use openwarband_play::{Batch, Blend, BodyId, Figure, Parameters, Point, Wearer, World};
 use openwarband_remaster::Packs;
 use openwarband_render::{
-    Affine, Api, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
-    LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, ScreenId, Shadows,
+    Adapter, Affine, Api, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange,
+    Light, LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, Shadows,
     SheetId, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
     TextureSource, TextureUse, TransparentOrder, Vertex,
 };
-use openwarband_screens::{Paintings, Shelf as _};
+use openwarband_screens::{Drawn, Paint, Paintings, Shelf as _};
 use openwarband_script::Folder;
 use openwarband_stage::{
     Looks, Sprites,
@@ -75,38 +76,80 @@ struct Screens<'a> {
     game: &'a openwarband_assets::Library,
     pictures: shelf::Pictures,
     sheet: SheetId,
+    /// What lies on each sheet, if nothing on it changes by itself.
+    laid: HashMap<SheetId, Drawn>,
 }
 
 impl Screens<'_> {
     /// Puts what is open onto the sheet.
     fn lay(
         &mut self,
-        renderer: &mut Renderer,
+        turn: &mut Turn,
         open: &openwarband_screens::Screens,
         size: [u32; 2],
     ) -> Result<()> {
-        self.lay_on(self.sheet, renderer, open, size)
+        self.lay_on(self.sheet, turn, open, size)
     }
 
     fn lay_on(
         &mut self,
         sheet: SheetId,
+        turn: &mut Turn,
+        open: &openwarband_screens::Screens,
+        size: [u32; 2],
+    ) -> Result<()> {
+        let drawn = self.drawn(open, size);
+        if self.laid.get(&sheet) == Some(&drawn) {
+            return Ok(());
+        }
+        self.put(sheet, turn.renderer(), open, &drawn)?;
+        // Somebody may paint another tableau in the place of one.
+        if !drawn.runs.iter().any(|(paint, _)| matches!(paint, Paint::Tableau(..))) {
+            self.laid.insert(sheet, drawn);
+        }
+        Ok(())
+    }
+
+    /// The same for somebody who waits and has the renderer already.
+    fn lay_now(
+        &mut self,
         renderer: &mut Renderer,
         open: &openwarband_screens::Screens,
         size: [u32; 2],
     ) -> Result<()> {
-        let Self { shelf, game, pictures, .. } = self;
+        let drawn = self.drawn(open, size);
+        self.put(self.sheet, renderer, open, &drawn)
+    }
+
+    fn drawn(&mut self, open: &openwarband_screens::Screens, size: [u32; 2]) -> Drawn {
         let size = size.map(|edge| edge as f32);
-        let draw = || openwarband_screens::draw(open, &**shelf, size);
-        let mut drawn = draw();
+        let draw = || openwarband_screens::draw(open, &*self.shelf, size);
+        let drawn = draw();
         // Meshes that are seen for the first time are looked up in between.
-        if shelf.supply(game) {
-            drawn = draw();
-        }
+        if self.shelf.supply(self.game) { draw() } else { drawn }
+    }
+
+    fn put(
+        &mut self,
+        sheet: SheetId,
+        renderer: &mut Renderer,
+        open: &openwarband_screens::Screens,
+        drawn: &Drawn,
+    ) -> Result<()> {
+        self.laid.remove(&sheet);
+        let Self { shelf, game, pictures, .. } = self;
         let studio = Studio { library: game, shelf, paintings: &open.paintings };
-        let (pieces, runs) = pictures.sheet(renderer, &studio, &drawn);
+        let (pieces, runs) = pictures.sheet(renderer, &studio, drawn);
         Ok(renderer.update_sheet(sheet, &pieces, &runs)?)
     }
+}
+
+/// The sum of all passes, and of those with the triangles of scripts.
+pub(crate) fn card(passes: &[(&'static str, f32)]) -> [Duration; 2] {
+    ["", "strokes"].map(|only| {
+        let some = passes.iter().filter(|(name, _)| name.contains(only));
+        Duration::from_secs_f32(some.map(|(_, time)| time).sum::<f32>() / 1e3)
+    })
 }
 
 /// A camera for a picture in which there is nothing to see but sheets.
@@ -128,10 +171,10 @@ const BETWEEN: Duration = Duration::from_millis(100);
 const READ: f32 = 0.3;
 
 pub struct Drawer<'a> {
-    renderer: Renderer,
-    target: TargetId,
+    /// The renderer with what it paints on. Another thread paints with it in between, once there is a window.
+    turn: Turn,
+    adapter: Adapter,
     size: [u32; 2],
-    screen: Option<ScreenId>,
     pub library: Library,
     pub pictures: Pictures,
     pub(crate) surfaces: Surfaces,
@@ -156,11 +199,14 @@ pub struct Drawer<'a> {
     /// What the last picture came to, and how long it waited for the graphics card.
     drawn: [u64; 3],
     waited: Duration,
+    /// Milliseconds that each of its passes has taken, as far as the card tells.
+    passes: Vec<(&'static str, f32)>,
     /// What can fly there, by the names of the items.
     missiles: HashMap<String, usize>,
     still: Option<View>,
-    /// The moment that the last picture showed.
+    /// The moment that the last picture showed, and its camera.
     shown: Option<f32>,
+    camera: Option<Camera>,
     /// The same as surfaces count it, which goes on between two steps.
     beat: f32,
     files: HashMap<PathBuf, (Rc<Loaded>, Pieces)>,
@@ -245,7 +291,7 @@ impl<'a> Drawer<'a> {
                 BatchKind::Mix => (&mut effects, StrokeKind::Mix { soft: metres }),
                 BatchKind::Add => (&mut effects, StrokeKind::Add { soft: metres }),
             };
-            let picture = self.hung.texture(&mut self.renderer, &self.pictures, &batch.sprite)?;
+            let picture = self.hung.texture(&mut self.turn, &self.pictures, &batch.sprite)?;
             let corners = batch.corners.iter().map(openwarband_stage::corner).collect();
             list.push(Sprites { kind, picture, corners });
         }
@@ -255,7 +301,7 @@ impl<'a> Drawer<'a> {
         if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
             out.extend(map.chart.flames(camera, time));
             if let Some(Screens { shelf, pictures, .. }) = &mut self.screens
-                && let Some(font) = pictures.font(&mut self.renderer, shelf)
+                && let Some(font) = pictures.font(self.turn.renderer(), shelf)
             {
                 let corners = map.names(world, camera, part, shelf.font());
                 out.push(Sprites { kind: StrokeKind::Letters, picture: Some(font), corners });
@@ -270,11 +316,11 @@ impl<'a> Drawer<'a> {
     pub fn new(options: &DeviceOptions, size: [u32; 2], still: Option<View>) -> Result<Self> {
         let mut renderer = Renderer::new(options)?;
         let target = Self::target(&mut renderer, size)?;
+        let adapter = renderer.adapter().clone();
         Ok(Self {
-            renderer,
-            target,
+            turn: Turn::new(Easel { renderer, target, screen: None }),
+            adapter,
             size,
-            screen: None,
             library: Library::default(),
             pictures: Pictures::default(),
             surfaces: Surfaces::new(options.api),
@@ -291,9 +337,11 @@ impl<'a> Drawer<'a> {
             has_top: false,
             drawn: [0; 3],
             waited: Duration::ZERO,
+            passes: vec![],
             missiles: HashMap::new(),
             still,
             shown: None,
+            camera: None,
             beat: 0.0,
             files: HashMap::new(),
             figures: HashMap::new(),
@@ -311,8 +359,8 @@ impl<'a> Drawer<'a> {
 
     /// Draws the screens of a module from here on.
     pub fn show_screens(&mut self, shelf: Rc<GameShelf>, game: &'a openwarband_assets::Library) {
-        let (sheet, pictures) = (self.renderer.create_sheet(), shelf::Pictures::default());
-        self.screens = Some(Screens { shelf, game, pictures, sheet });
+        let (sheet, pictures) = (self.turn.renderer().create_sheet(), shelf::Pictures::default());
+        self.screens = Some(Screens { shelf, game, pictures, sheet, laid: HashMap::new() });
     }
 
     pub fn has_screens(&self) -> bool {
@@ -325,15 +373,15 @@ impl<'a> Drawer<'a> {
         let open = open.zip(self.screens.as_mut());
         self.has_top = open.is_some();
         let Some((open, screens)) = open else { return Ok(()) };
-        let sheet = *self.top.get_or_insert_with(|| self.renderer.create_sheet());
-        screens.lay_on(sheet, &mut self.renderer, open, self.size)
+        let sheet = *self.top.get_or_insert_with(|| self.turn.renderer().create_sheet());
+        screens.lay_on(sheet, &mut self.turn, open, self.size)
     }
 
     /// Puts what the module shows at this moment onto its sheet.
     fn lay_screens(&mut self, world: &World) -> Result<()> {
         match (&mut self.screens, &world.module) {
             (Some(screens), Some(module)) => {
-                screens.lay(&mut self.renderer, &module.machine.screens, self.size)
+                screens.lay(&mut self.turn, &module.machine.screens, self.size)
             }
             _ => Ok(()),
         }
@@ -349,7 +397,7 @@ impl<'a> Drawer<'a> {
             return Ok(None);
         };
         let studio = Studio { library: game, shelf, paintings };
-        studio.pixels(&mut self.renderer, pictures, key)
+        studio.pixels(self.turn.renderer(), pictures, key)
     }
 
     /// Shows the map of the campaign, or the place again.
@@ -362,7 +410,7 @@ impl<'a> Drawer<'a> {
     /// Lets go of the map, so that it is loaded again when somebody wants to see it.
     pub fn forget_map(&mut self) -> Result<()> {
         match self.map.take() {
-            Some(map) => Ok(map.chart.destroy(&mut self.renderer)?),
+            Some(map) => Ok(map.chart.destroy(self.turn.renderer())?),
             None => Ok(()),
         }
     }
@@ -386,9 +434,9 @@ impl<'a> Drawer<'a> {
             return Ok(false);
         }
         if let Some(map) = self.map.take() {
-            map.chart.destroy(&mut self.renderer)?;
+            map.chart.destroy(self.turn.renderer())?;
         }
-        let chart = Chart::load(&mut self.renderer, game, module, packs(), making)?;
+        let chart = Chart::load(self.turn.renderer(), game, module, packs(), making)?;
         println!("the map: {:?}", chart.load_report());
         self.map = Some(Atlas::new(chart));
         self.index = 0;
@@ -404,9 +452,10 @@ impl<'a> Drawer<'a> {
         let paintings = &module.machine.screens.paintings;
         let studio = Studio { library: game, shelf, paintings };
         let labels = Labels { shelf: &**shelf, size: self.size.map(|edge| edge as f32) };
-        let (pieces, runs) = pictures.sheet(&mut self.renderer, &studio, &map.told(world, &labels));
-        let sheet = *self.names.get_or_insert_with(|| self.renderer.create_sheet());
-        Ok(self.renderer.update_sheet(sheet, &pieces, &runs)?)
+        let (pieces, runs) =
+            pictures.sheet(self.turn.renderer(), &studio, &map.told(world, &labels));
+        let sheet = *self.names.get_or_insert_with(|| self.turn.renderer().create_sheet());
+        Ok(self.turn.renderer().update_sheet(sheet, &pieces, &runs)?)
     }
 
     /// Puts up a place of the game, in its own light.
@@ -417,7 +466,8 @@ impl<'a> Drawer<'a> {
     /// The same with more in it.
     pub fn enter_with(&mut self, content: Content<'a>, scene: &Scene) -> Result<()> {
         self.leave()?;
-        let Self { renderer, screens, waiting, screen, target, size, .. } = self;
+        let Self { turn, screens, waiting, size, .. } = self;
+        let Easel { renderer, target, screen } = turn.take();
         // Somebody who waits sees how it goes.
         let mut waits = waiting.as_mut().zip(screens.as_mut()).zip(*screen);
         let per_frame = waits.as_ref().map_or(Duration::MAX, |_| BETWEEN);
@@ -425,7 +475,7 @@ impl<'a> Drawer<'a> {
             Stage::load(renderer, content, scene, Pace { per_frame }, |renderer, share| {
                 let Some(((waiting, screens), screen)) = &mut waits else { return Ok(()) };
                 let seen = waiting.at(READ + (1.0 - READ) * share);
-                screens.lay(renderer, seen, *size)?;
+                screens.lay_now(renderer, seen, *size)?;
                 over_nothing(renderer, *target, screens.sheet)?;
                 Ok(renderer.show(*screen, *target)?)
             })?;
@@ -443,9 +493,10 @@ impl<'a> Drawer<'a> {
     /// Shows how much of a place is read, before the graphics card gets any of it. That is a share of the whole.
     /// Without a window nobody waits.
     pub(crate) fn wait(&mut self, share: f32) -> Result<()> {
-        let Self { renderer, screens, waiting, screen, target, size, .. } = self;
+        let Self { turn, screens, waiting, size, .. } = self;
+        let Easel { renderer, target, screen } = turn.take();
         if let (Some(waiting), Some(screens), Some(screen)) = (waiting, screens, *screen) {
-            screens.lay(renderer, waiting.at(READ * share), *size)?;
+            screens.lay_now(renderer, waiting.at(READ * share), *size)?;
             over_nothing(renderer, *target, screens.sheet)?;
             renderer.show(screen, *target)?;
         }
@@ -480,10 +531,12 @@ impl<'a> Drawer<'a> {
         }
     }
 
-    /// Gets what those who have come are made of, see [`Stage::supply`].
-    pub(crate) fn supply(&mut self, until: Option<Instant>) -> Result<()> {
-        if let Some(stage) = &mut self.stage {
-            stage.supply(&mut self.renderer, until)?;
+    /// Gets what those who have come are made of, see [`Stage::supply`]. That may take so long, or as long as it takes.
+    pub(crate) fn supply(&mut self, share: Option<Duration>) -> Result<()> {
+        if let Some(stage) = self.stage.as_mut().filter(|stage| stage.is_short()) {
+            let renderer = self.turn.renderer();
+            // From here on. Until now the painter may have had it.
+            stage.supply(renderer, share.map(|share| Instant::now() + share))?;
         }
         Ok(())
     }
@@ -505,29 +558,30 @@ impl<'a> Drawer<'a> {
 
     pub fn leave(&mut self) -> Result<()> {
         self.index = 0;
+        self.turn.forget();
         self.missiles.clear();
         let Some(mut stage) = self.stage.take() else { return Ok(()) };
         self.worn = std::mem::take(&mut stage.visuals);
-        stage.destroy(&mut self.renderer)
+        stage.destroy(self.turn.renderer())
     }
 
     /// Puts a visual pack on, in place of the one from before.
     pub(crate) fn wear(&mut self, folder: &Path, read: visuals::Read) -> Result<()> {
         self.followed = None;
         let visuals = self.stage.as_mut().map_or(&mut self.worn, |stage| &mut stage.visuals);
-        visuals.put(&mut self.renderer, folder, read)
+        visuals.put(self.turn.renderer(), folder, read)
     }
 
     /// Takes the visual pack off.
     pub(crate) fn take_off(&mut self) -> Result<()> {
         self.followed = None;
         let visuals = self.stage.as_mut().map_or(&mut self.worn, |stage| &mut stage.visuals);
-        visuals.remove(&mut self.renderer)
+        visuals.remove(self.turn.renderer())
     }
 
     /// Milliseconds that each pass of the last picture has taken, as far as the card tells.
     pub(crate) fn pass_times(&self) -> &[(&'static str, f32)] {
-        self.renderer.gpu_times()
+        &self.passes
     }
 
     /// The name of the scene that is there.
@@ -544,7 +598,7 @@ impl<'a> Drawer<'a> {
         self.followed = Some(changes);
         stage.follow(&world.parameters);
         if stage.visuals.any() {
-            self.renderer.prepare_visuals(visuals::on_threads)?;
+            self.turn.renderer().prepare_visuals(visuals::on_threads)?;
         }
         Ok(())
     }
@@ -603,8 +657,8 @@ impl<'a> Drawer<'a> {
             background: [0.84, 0.87, 0.9, 1.0],
             ..Scene::default()
         };
-        let mut stage = Stage::new(&mut self.renderer, game, &scene)?;
-        let target = Self::target(&mut self.renderer, size)?;
+        let mut stage = Stage::new(self.turn.renderer(), game, &scene)?;
+        let target = Self::target(self.turn.renderer(), size)?;
         let mut pictures = vec![];
         for (i, thing) in things.iter().enumerate() {
             let [x, y, z] = thing.size.map(|v| v.max(0.02));
@@ -620,12 +674,12 @@ impl<'a> Drawer<'a> {
                 far: far + radius * 40.0,
             };
             for index in 0..4 {
-                stage.render(&mut self.renderer, target, index, 0.0, None)?;
+                stage.render(self.turn.renderer(), target, index, 0.0, None)?;
             }
-            pictures.push(self.renderer.read(target)?);
+            pictures.push(self.turn.renderer().read(target)?);
         }
-        self.renderer.destroy_target(target)?;
-        stage.destroy(&mut self.renderer)?;
+        self.turn.renderer().destroy_target(target)?;
+        stage.destroy(self.turn.renderer())?;
         Ok(pictures)
     }
 
@@ -635,13 +689,12 @@ impl<'a> Drawer<'a> {
     }
 
     pub fn adapter(&self) -> String {
-        format!("{:?}", self.renderer.adapter())
+        format!("{:?}", self.adapter)
     }
 
     /// The name of the graphics card, and what it is spoken to with.
     pub fn card_and_api(&self) -> (&str, Api) {
-        let adapter = self.renderer.adapter();
-        (&adapter.name, adapter.api)
+        (&self.adapter.name, self.adapter.api)
     }
 
     /// The draws of the last picture that the camera or a light saw, all its draws, and the triangles of all
@@ -657,8 +710,9 @@ impl<'a> Drawer<'a> {
 
     pub fn resize(&mut self, size: [u32; 2]) -> Result<()> {
         if size != self.size && size[0] > 0 && size[1] > 0 {
-            self.renderer.destroy_target(self.target)?;
-            self.target = Self::target(&mut self.renderer, size)?;
+            let Easel { renderer, target, .. } = self.turn.take();
+            renderer.destroy_target(*target)?;
+            *target = Self::target(renderer, size)?;
             self.size = size;
             self.index = 0;
         }
@@ -714,7 +768,7 @@ impl<'a> Drawer<'a> {
         if let Some((_, pieces)) = known.filter(|(old, _)| Rc::ptr_eq(old, &loaded)) {
             return Ok(pieces.clone());
         }
-        let pieces = Self::upload(&mut self.renderer, &loaded)?;
+        let pieces = Self::upload(self.turn.renderer(), &loaded)?;
         if let Some((_, old)) = self.files.insert(path.to_owned(), (loaded, pieces.clone())) {
             self.destroy(&old)?;
         }
@@ -723,9 +777,9 @@ impl<'a> Drawer<'a> {
 
     fn destroy(&mut self, pieces: &[Piece]) -> Result<()> {
         for piece in pieces {
-            self.renderer.destroy_mesh(piece.mesh)?;
-            self.surfaces.forget(&mut self.renderer, piece.material)?;
-            self.renderer.destroy_material(piece.material)?;
+            self.turn.renderer().destroy_mesh(piece.mesh)?;
+            self.surfaces.forget(self.turn.renderer(), piece.material)?;
+            self.turn.renderer().destroy_material(piece.material)?;
         }
         Ok(())
     }
@@ -777,8 +831,8 @@ impl<'a> Drawer<'a> {
         let indices: Vec<u32> = (0..vertices.len() as u32).collect();
         let data = MeshData { vertices, indices: Indices::U32(&indices), dynamic: false };
         Ok(Piece {
-            mesh: self.renderer.create_mesh(&data)?,
-            material: self.renderer.create_material(material)?,
+            mesh: self.turn.renderer().create_mesh(&data)?,
+            material: self.turn.renderer().create_material(material)?,
             look: *material,
             name: None,
             tied: None,
@@ -806,27 +860,72 @@ impl<'a> Drawer<'a> {
         }
         for (at, piece) in (first..).zip(pieces) {
             let which = (list.names[at], at as u32);
-            let renderer = &mut self.renderer;
+            let turn = &mut self.turn;
             let surfaces = &mut self.surfaces;
-            list.draws[at].material =
-                surfaces.material(renderer, world, wearer, piece, which, when);
+            list.draws[at].material = surfaces.material(turn, world, wearer, piece, which, when);
         }
     }
 
     /// Draws the moment that lies `part` of the way from the step before `step` to `step`.
     pub fn draw(&mut self, world: &World, step: u64, part: f64) -> Result<()> {
-        let sketch = self.sketch(world, step, part)?;
-        let report = sketch.draw(&mut self.renderer, self.target)?;
+        let sketch = self.sketch(world, (step, part), false)?;
+        let Easel { renderer, target, .. } = self.turn.take();
+        let report = sketch.draw(renderer, *target)?;
+        self.passes.clear();
+        self.passes.extend(renderer.gpu_times());
         let triangles = report.passes.iter().map(|pass| pass.triangles).sum();
         self.drawn = [report.visible as u64, report.draws as u64, triangles];
         self.waited = report.waited;
         self.moment = sketch.moment;
-        self.surfaces.end(&mut self.renderer)?;
+        self.surfaces.end(&mut self.turn)?;
         Ok(())
     }
 
-    /// What there is to see at that moment.
-    fn sketch(&mut self, world: &World, step: u64, part: f64) -> Result<Sketch> {
+    /// Lets another thread draw from here on what it is told, and show it in the window. With `period`, pictures are at
+    /// least so far apart.
+    pub(crate) fn let_paint(&mut self, period: Option<Duration>) -> Result<()> {
+        self.turn.let_paint(period)
+    }
+
+    /// Tells the painter how everything is at this step, to which it gets in the time `span`.
+    pub(crate) fn tell(&mut self, world: &World, step: u64, span: Duration) -> Result<()> {
+        let sketch = self.sketch(world, (step, 1.0), true)?;
+        self.moment = self.turn.tell(sketch, span).unwrap_or_default();
+        self.surfaces.end(&mut self.turn)?;
+        Ok(())
+    }
+
+    /// Lets the painter go on, after everything that needed the renderer.
+    pub(crate) fn end_turn(&mut self) {
+        self.turn.end();
+    }
+
+    /// What has been painted since the last time, and why there was nothing in the end.
+    pub(crate) fn painted(&mut self) -> (Vec<Painted>, Option<String>) {
+        let (painted, trouble) = self.turn.painted();
+        if let Some(last) = painted.last() {
+            self.passes.clone_from(&last.passes);
+            (self.drawn, self.waited) = (last.drawn, last.waiting);
+        }
+        (painted, trouble)
+    }
+
+    /// Draws the step as the painter does once it gets there.
+    #[cfg(test)]
+    pub(crate) fn draw_as_told(&mut self, world: &World, step: u64) -> Result<()> {
+        let index = self.index;
+        let sketch = self.sketch(world, (step, 1.0), true)?;
+        let Easel { renderer, target, .. } = self.turn.take();
+        let (shares, mut between) = ([1.0, 0.0], Default::default());
+        let frame = sketch.between(shares, index, &mut between);
+        sketch.draw_between(renderer, *target, (&frame, shares), &between)?;
+        self.surfaces.end(&mut self.turn)?;
+        Ok(())
+    }
+
+    /// What there is to see at that moment. If it `is_told` to the painter, that one gets to know where everything was
+    /// before.
+    fn sketch(&mut self, world: &World, (step, part): (u64, f64), is_told: bool) -> Result<Sketch> {
         self.follow(world)?;
         let time = step as f32 / 60.0;
         let before = self.shown.filter(|_| self.index > 0);
@@ -863,11 +962,16 @@ impl<'a> Drawer<'a> {
                 (own.level, own.hidden) = crowd.drawn_as(agent);
                 true
             });
-            let missiles = world.missiles(part);
-            stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
-            let moved = world.things(part).map(|own| Moved {
+            // The painter shows them on their way from the step before.
+            let begun = |place: Affine3A| is_told.then_some(place);
+            let missiles = world.missiles(part).zip(world.missiles(0.0));
+            stage.fly(missiles.filter_map(|(own, before)| {
+                Some((*self.missiles.get(own.item)?, own.place, begun(before.place)))
+            }));
+            let moved = world.things(part).zip(world.things(0.0)).map(|(own, before)| Moved {
                 thing: own.thing,
                 seen: model_of(&own).map(|model| (model, own.place)),
+                from: begun(before.place),
                 level: own.level,
             });
             stage.arrange(moved);
@@ -880,11 +984,13 @@ impl<'a> Drawer<'a> {
             self.sight.follow(stage, world, (&camera, time));
         }
         if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
-            map.follow(&mut self.renderer, world, (step, part), time, camera.position.into())?;
+            map.follow(self.turn.renderer(), world, (step, part), time, camera.position.into())?;
         }
         let map = self.map.as_ref().filter(|_| self.on_map);
         // Otherwise it costs as much as the picture itself, for nothing.
-        let asks_before = map.is_some() || self.stage.as_ref().is_none_or(Stage::asks_before);
+        let looks_back = map.is_some() || self.stage.as_ref().is_none_or(Stage::asks_before);
+        // The painter begins where everything was before.
+        let asks_before = looks_back || is_told;
         let mut moment = match (map, &self.stage) {
             (Some(map), _) => map.chart.moment(time, before),
             (None, Some(stage)) if !self.on_map => {
@@ -966,7 +1072,7 @@ impl<'a> Drawer<'a> {
             _ => plain_frame(camera, &moment, self.index, time, before),
         };
         let mut sketch = Sketch::new(&frame);
-        let veil = self.sight.veil(&mut self.renderer, world, self.size)?;
+        let veil = self.sight.veil(&mut self.turn, world, self.size)?;
         // Menus lie over the names on the map.
         let names = self.names.filter(|_| self.on_map);
         let screens = self.screens.iter().map(|screens| screens.sheet);
@@ -993,6 +1099,8 @@ impl<'a> Drawer<'a> {
                 self.destroy(&pieces)?;
             }
         }
+        sketch.before = self.camera.replace(camera).zip(before);
+        sketch.looks_back = looks_back;
         (sketch.moment, sketch.painted) = (moment, painted);
         (sketch.sprites, sketch.sheets) = (sprites, sheets);
         Ok(sketch)
@@ -1006,37 +1114,36 @@ impl<'a> Drawer<'a> {
         synced: bool,
     ) -> Result<()> {
         // SAFETY: as the caller promises.
-        self.screen = Some(unsafe { self.renderer.create_screen(window, self.size, synced)? });
+        let screen = unsafe { self.turn.renderer().create_screen(window, self.size, synced)? };
+        self.turn.take().screen = Some(screen);
         Ok(())
     }
 
     /// Shows the last picture in the window.
     pub fn show(&mut self) -> Result<()> {
-        if let Some(screen) = self.screen {
-            self.renderer.show(screen, self.target)?;
+        let Easel { renderer, target, screen } = self.turn.take();
+        if let Some(screen) = screen {
+            renderer.show(*screen, *target)?;
         }
         Ok(())
     }
 
     /// Rows from the top, blue first.
     pub fn pixels(&mut self) -> Result<Vec<u8>> {
-        Ok(self.renderer.read(self.target)?)
+        let Easel { renderer, target, .. } = self.turn.take();
+        Ok(renderer.read(*target)?)
     }
 
     /// How long the graphics card worked on the latest picture that it has finished, and on the
     /// triangles of scripts in it.
     pub fn card(&self) -> [Duration; 2] {
-        let sum = |only: &str| {
-            let passes = self.renderer.gpu_times().iter().filter(|(name, _)| name.contains(only));
-            Duration::from_secs_f32(passes.map(|(_, time)| time).sum::<f32>() / 1e3)
-        };
-        [sum(""), sum("strokes")]
+        card(&self.passes)
     }
 
     /// Prints what the driver has found, if it was asked to look.
     pub fn report(&mut self) {
-        if self.renderer.adapter().validation {
-            let messages = self.renderer.messages();
+        if self.adapter.validation {
+            let messages = self.turn.renderer().messages();
             println!("the driver has {} complaints", messages.len());
             messages.iter().for_each(|message| println!("{message}"));
         }

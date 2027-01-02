@@ -1,11 +1,12 @@
 //! What the scripts of a module do to the picture of a mission: particles, lamps, the weather, and a colour that covers
 //! everything.
 
+use crate::painter::Turn;
 use anyhow::Result;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use openwarband_assets::{Library, PropLight};
 use openwarband_play::{Holder, Hung, Position, Weather, World};
-use openwarband_render::{Camera, Light, Piece, Renderer, Run, SheetId, SheetKind};
+use openwarband_render::{Camera, Light, Piece, Run, SheetId, SheetKind};
 use openwarband_stage::{
     Added, Flow,
     air::{Air, LowFog, Waves, Wind},
@@ -147,7 +148,7 @@ impl Shown {
     /// The sheet that lies over the picture, if a script covers it with a colour.
     pub fn veil(
         &mut self,
-        renderer: &mut Renderer,
+        turn: &mut Turn,
         world: &World,
         size: [u32; 2],
     ) -> Result<Option<SheetId>> {
@@ -155,13 +156,14 @@ impl Shown {
         if tint[3] <= 0.0 {
             return Ok(None);
         }
-        let (sheet, shown) = self.veil.unwrap_or_else(|| (renderer.create_sheet(), [0.0; 4]));
+        let (sheet, shown) =
+            self.veil.unwrap_or_else(|| (turn.renderer().create_sheet(), [0.0; 4]));
         if tint != shown {
             let [width, height] = size.map(|edge| edge as f32);
             let color = tint.map(|share| (share * 255.0).round() as u8);
             let piece = Piece::upright([0.0, 0.0, width, height], [0.0; 4], color);
             let run = Run { kind: SheetKind::Picture, picture: None, count: 1 };
-            renderer.update_sheet(sheet, &[piece], &[run])?;
+            turn.renderer().update_sheet(sheet, &[piece], &[run])?;
         }
         self.veil = Some((sheet, tint));
         Ok(Some(sheet))

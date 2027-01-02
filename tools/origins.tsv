@@ -1116,6 +1116,7 @@ stage/army.rs	STEEPEST	own demo
 stage/army.rs	muster	own demo	
 stage/army.rs	soldier	own demo	
 stage/army.rs	throw	own demo	
+stage/crowd.rs	AT_ONCE	own share	
 stage/day.rs	BACK	open scene_weather#light	0.33
 stage/day.rs	GLOW	program scene_weather#light	0.2
 stage/day.rs	ROOM	program scene_weather#light	0.03 0.02

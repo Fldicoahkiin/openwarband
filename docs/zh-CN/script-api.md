@@ -7,9 +7,9 @@
 | 函数 | 作用 | 改变游戏 | [AI 能调用](ai-tools.md#call) |
 |---|---|---|---|
 | [`plugin.on_step(f)`](#plugin-on-step) | 每秒调用 60 次 `f(step)`，和画面有多少帧无关 | 是 |  |
-| [`plugin.on_frame(f)`](#plugin-on-frame) | 每次出图前调用 `f(frame)` | 是 |  |
+| [`plugin.on_frame(f)`](#plugin-on-frame) | 走完该走的步、交给画面之前调用 `f(frame)`，每秒大约 60 次，其间的画面由引擎补出 | 是 |  |
 | [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | 每个场景的第一步之前调用 `f()` | 是 |  |
-| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 每次出图前调用 `f()` | 是 |  |
+| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 和 [`plugin | 是 |  |
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  | 是 |
 | [`plugin.scene.surface(x, y, z[, reach])`](#plugin-scene-surface) | 问一个位置下面的地面看上去是什么，尘土和碎屑就能和它相配 |  | 是 |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  | 是 |
@@ -46,7 +46,7 @@
 | [`plugin.parameters()`](#plugin-parameters) | 列出引擎的[参数](parameters |  | 是 |
 | [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | 找出一个球碰到的所有人 |  | 是 |
 | [`plugin.shapes()`](#plugin-shapes) | 用来放每次新写的三角形 | 是 |  |
-| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给下一张画面加上三角形，按给出的顺序画 | 是 |  |
+| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给画面加上三角形，按给出的顺序画，显示到下一次 `on_frame` | 是 |  |
 | [`shapes:remove()`](#shapes-remove) | 连同放三角形的地方一起拿掉 | 是 |  |
 | [`plugin.view()`](#plugin-view) | 取得镜头现在的位置和方向 |  | 是 |
 | [`plugin.set_view([view])`](#plugin-set-view) | 摆放镜头，直到下一次调用 | 是 |  |
@@ -82,7 +82,7 @@
 <a id="plugin-on-frame"></a>
 ## `plugin.on_frame(f)`
 
-每次出图前调用 `f(frame)`。只影响观看的东西写在这里：镜头、拖尾、火花。
+走完该走的步、交给画面之前调用 `f(frame)`，每秒大约 60 次，其间的画面由引擎补出。只影响观看的东西写在这里：镜头、拖尾、火花。
 
 <a id="plugin-on-mission-start"></a>
 ## `plugin.on_mission_start(f)`
@@ -92,7 +92,7 @@
 <a id="plugin-on-mission-frame"></a>
 ## `plugin.on_mission_frame(f)`
 
-每次出图前调用 `f()`。两个引擎共用的写法。
+和 [`plugin.on_frame`](#plugin-on-frame) 在同样的时刻调用 `f()`。两个引擎共用的写法。
 
 <a id="plugin-scene-ground"></a>
 ## `plugin.scene.ground(x, y, z, reach)`
@@ -527,7 +527,7 @@
 <a id="shapes-triangles"></a>
 ## `shapes:triangles(vertices[, options])`
 
-给下一张画面加上三角形，按给出的顺序画。画完就没有了，所以要在 `on_frame` 里写。
+给画面加上三角形，按给出的顺序画，显示到下一次 `on_frame`。之后就没有了，所以要在 `on_frame` 里写。
 
 | | | |
 |---|---|---|
@@ -556,7 +556,7 @@
 <a id="plugin-set-view"></a>
 ## `plugin.set_view([view])`
 
-摆放镜头，直到下一次调用。`on_frame` 里给的原样用于这一帧；`on_step` 里给的，两步之间的画面像骨头一样由引擎补出。
+摆放镜头，直到下一次调用。两次之间的画面，镜头像骨头一样由引擎补出。
 
 | | | |
 |---|---|---|
@@ -834,9 +834,9 @@
 | | | |
 |---|---|---|
 | `time` | 数字 | 画面显示的时刻，秒。 |
-| `length` | 数字 | 离上一次出图多少秒。停顿以后，只算游戏补上的那段时间，最多 0.12。 |
-| `part` | 数字 | 0 到 1，画面落在上一步和这一步之间的哪里。 |
-| `mouse` | 表 | 上一帧以来鼠标移动了多少：`x` 向右，`y` 向下，是鼠标自己的计数。每帧分到多少取决于帧数，所以只用在不影响玩法的地方。[影响玩法的](script.md#events)用 `on_step` 里的事件。 |
+| `length` | 数字 | 离上一次调用多少秒。停顿以后，只算游戏补上的那段时间，最多 0.12。 |
+| `part` | 数字 | 0 到 1，那个时刻落在上一步和这一步之间的哪里。在窗口里是 1。 |
+| `mouse` | 表 | 上次调用以来鼠标移动了多少：`x` 向右，`y` 向下，是鼠标自己的计数。每次分到多少取决于调用的次数，所以只用在不影响玩法的地方。[影响玩法的](script.md#events)用 `on_step` 里的事件。 |
 
 <a id="event"></a>
 ## `event`
