@@ -1227,6 +1227,7 @@ stage/stage.rs	TINY	open missing	0.0015
 stage/stage.rs	WAVES_A_SECOND	open scene_weather#rain	15.0
 stage/stage.rs	linear	public sRGB	255 255.0 0.04045 12.92 0.055 1.055 2.4 16 8
 stage/stage.rs	looks	own picture	
+stage/stage.rs	moment_in	own share	
 stage/stage.rs	number_of	file header_operations.py	6 7 22 23
 stage/stage.rs	reach	own picture	
 stage/tableau.rs	AWAY	open tableaus#size	200.0

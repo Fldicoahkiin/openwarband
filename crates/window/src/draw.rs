@@ -170,6 +170,8 @@ pub struct Drawer<'a> {
     screens: Option<Screens<'a>>,
     /// Where the last picture was taken from, and which way.
     eye: [Vec3; 2],
+    /// What was drawn in the last picture, for its lists.
+    moment: Moment,
     /// What goes over the next picture, such as the marks of somebody who changes the scene.
     pub over: Vec<Sprites>,
     seen: HashMap<BodyId, Seen>,
@@ -296,6 +298,7 @@ impl<'a> Drawer<'a> {
             figures: HashMap::new(),
             yard: None,
             screens: None,
+            moment: Moment::default(),
             over: vec![],
             eye: [Vec3::ZERO, Vec3::Y],
             seen: HashMap::new(),
@@ -871,7 +874,8 @@ impl<'a> Drawer<'a> {
         let mut moment = match (map, &self.stage) {
             (Some(map), _) => map.chart.moment(time, before),
             (None, Some(stage)) if !self.on_map => {
-                stage.moment(&camera, time, before.filter(|_| asks_before))
+                let before = before.filter(|_| asks_before);
+                stage.moment_in(std::mem::take(&mut self.moment), &camera, time, before)
             }
             _ => Moment::default(),
         };
@@ -964,6 +968,7 @@ impl<'a> Drawer<'a> {
         self.drawn = [report.visible as u64, report.draws as u64, triangles];
         self.waited = report.waited;
         drop(values);
+        self.moment = moment;
         self.surfaces.end(&mut self.renderer)?;
         self.beat = beat;
         self.index += 1;

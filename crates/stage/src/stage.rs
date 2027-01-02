@@ -357,15 +357,6 @@ pub struct Moment {
     pub joints_before: Vec<Affine>,
 }
 
-impl Moment {
-    fn append(&mut self, other: Self) {
-        self.draws.extend(other.draws);
-        self.joints.extend(other.joints);
-        self.transforms_before.extend(other.transforms_before);
-        self.joints_before.extend(other.joints_before);
-    }
-}
-
 /// The eye, and what decides on how large things look to it.
 #[derive(Clone, Copy)]
 pub struct Eye {
@@ -716,7 +707,21 @@ impl<'a> Content<'a> {
     /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
     /// left out, and everything has its finest level.
     pub fn moment(&self, time: f32, before: Option<f32>, view: Option<(Eye, &[Sphere])>) -> Moment {
-        let mut moment = Moment::default();
+        self.moment_in(Moment::default(), time, before, view)
+    }
+
+    /// The same in the lists of another moment that nobody needs any more. Those of a crowd are large, and the system
+    /// takes its time to give out so much memory for each picture.
+    pub fn moment_in(
+        &self,
+        mut moment: Moment,
+        time: f32,
+        before: Option<f32>,
+        view: Option<(Eye, &[Sphere])>,
+    ) -> Moment {
+        moment.draws.clear();
+        moment.only_light.clear();
+        moment.transforms_before.clear();
         let waves = self.place.as_ref().map_or(&[][..], |place| &place.waves);
         let wave = (time.max(0.0) * WAVES_A_SECOND) as usize % waves.len().max(1);
         let wave = waves.get(wave).copied().unwrap_or(MaterialId(0));
@@ -776,17 +781,7 @@ impl<'a> Content<'a> {
             moment.only_light.push(light);
             moment.transforms_before.extend(was);
         }
-        let mut first = 0;
-        let squads = self.people.chunks(SQUAD).map(|squad| {
-            let own = first;
-            first += squad.iter().map(Dressed::joints).sum::<u32>();
-            (squad, own)
-        });
-        let squads: Vec<_> = squads.collect();
-        let squads = squads.into_par_iter();
-        let squads: Vec<Moment> =
-            squads.map(|(squad, first)| crowd(squad, first, time, before, view)).collect();
-        squads.into_iter().for_each(|squad| moment.append(squad));
+        self.gather(&mut moment, time, before, view);
         for (kind, place) in &self.flying {
             for &(mesh, material) in self.missiles.get(*kind).into_iter().flatten() {
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
@@ -795,6 +790,46 @@ impl<'a> Content<'a> {
             }
         }
         moment
+    }
+
+    /// Adds the people. Each core takes some of them at a time.
+    fn gather(
+        &self,
+        moment: &mut Moment,
+        time: f32,
+        before: Option<f32>,
+        view: Option<(Eye, &[Sphere])>,
+    ) {
+        let counts: Vec<usize> = (self.people.chunks(SQUAD))
+            .map(|squad| squad.iter().map(Dressed::joints).sum::<u32>() as usize)
+            .collect();
+        let all = counts.iter().sum();
+        // What is there from the picture before is written over.
+        moment.joints.resize(all, Affine::IDENTITY);
+        moment.joints_before.resize(if before.is_some() { all } else { 0 }, Affine::IDENTITY);
+        let joints = shares(&mut moment.joints, counts.iter().copied());
+        let past = shares(&mut moment.joints_before, counts.iter().copied());
+        let first = counts.iter().scan(0, |next, count| {
+            let first = *next;
+            *next += *count as u32;
+            Some(first)
+        });
+        let squads: Vec<_> = self.people.chunks(SQUAD).zip(first).zip(joints.zip(past)).collect();
+        let find = |((squad, first), joints)| crowd(squad, first, joints, time, before, view);
+        let found: Vec<(Vec<Draw>, Vec<Affine>)> = squads.into_par_iter().map(find).collect();
+        let lengths = || found.iter().map(|(draws, _)| draws.len());
+        let (begun, all) = (moment.draws.len(), lengths().sum::<usize>());
+        moment.draws.resize(begun + all, plain(MeshId(0), MaterialId(0)));
+        let draws = shares(&mut moment.draws[begun..], lengths());
+        let begun = moment.transforms_before.len();
+        let all = if before.is_some() { all } else { 0 };
+        moment.transforms_before.resize(begun + all, Affine::IDENTITY);
+        let past = shares(&mut moment.transforms_before[begun..], lengths());
+        let squads: Vec<_> = found.iter().zip(draws.zip(past)).collect();
+        squads.into_par_iter().for_each(|((draws, transforms), (to, past))| {
+            to.copy_from_slice(draws);
+            past.copy_from_slice(transforms);
+        });
     }
 
     /// The pieces that water with waves is made of around an eye, each with where it was before. Nothing for
@@ -906,15 +941,35 @@ fn worn<'p, 'a>(piece: &'p openwarband_assets::Piece<'a>) -> Option<&'p Part<'a>
     (part.shape.is_none() && part.material.is_none()).then_some(part)
 }
 
-/// What there is to draw of some people. `first` is where their joints begin among those of all.
+/// Cuts a list into pieces of these lengths. An empty list has an empty piece for each.
+fn shares<T>(
+    list: &mut [T],
+    lengths: impl Iterator<Item = usize>,
+) -> impl Iterator<Item = &mut [T]> {
+    let mut rest = list;
+    lengths.map(move |length| {
+        let length = length.min(rest.len());
+        rest.split_off_mut(..length).unwrap_or_default()
+    })
+}
+
+/// What there is to draw of some people, and where each of these draws was in the picture before if there was one.
+/// `first` is where their joints begin among those of all, and `joints` takes them, now and in the picture before.
 fn crowd(
     people: &[Dressed],
     mut first: u32,
+    (mut joints, mut past): (&mut [Affine], &mut [Affine]),
     time: f32,
     before: Option<f32>,
     view: Option<(Eye, &[Sphere])>,
-) -> Moment {
-    let mut moment = Moment::default();
+) -> (Vec<Draw>, Vec<Affine>) {
+    // What the graphics card gets leads from the pose at rest to this one, in the space of the model.
+    let fill = |person: &Dressed, bones: &[Affine3A], to: &mut &mut [Affine]| {
+        let own = to.split_off_mut(..bones.len()).unwrap_or_default();
+        let moves = person.figure.skeleton.joints(bones).map(Affine::from);
+        own.iter_mut().zip(moves).for_each(|(to, own)| *to = own);
+    };
+    let (mut draws, mut transforms) = (vec![], vec![]);
     for person in people {
         let Some((now, earlier)) = person.stands(time, before) else { continue };
         let forced = person.given.as_ref().and_then(|given| Some(given.now.as_ref()?.level));
@@ -928,20 +983,18 @@ fn crowd(
                     0 => draw.joints,
                     count => JointRange { first, count },
                 };
-                moment.draws.push(Draw { transform, joints, ..draw });
+                draws.push(Draw { transform, joints, ..draw });
                 let earlier = earlier.as_ref().map(|was| Affine::from(Dressed::at(anchor, was)));
-                moment.transforms_before.extend(earlier);
+                transforms.extend(earlier);
             }
         }
         first += now.1.len() as u32;
-        // What the graphics card gets leads from the pose at rest to this one, in the space of the model.
-        let joints = |bones| person.figure.skeleton.joints(bones).map(Affine::from);
-        moment.joints.extend(joints(&now.1));
+        fill(person, &now.1, &mut joints);
         if let Some((_, bones)) = &earlier {
-            moment.joints_before.extend(joints(bones));
+            fill(person, bones, &mut past);
         }
     }
-    moment
+    (draws, transforms)
 }
 
 /// The level of detail that something is drawn with, if it is large enough for that. With `forced` it is always the same
@@ -1368,8 +1421,19 @@ impl<'a> Stage<'a> {
     /// What there is to draw, for a camera. `before` is the time of the frame before this one, if
     /// there was one.
     pub fn moment(&self, camera: &Camera, time: f32, before: Option<f32>) -> Moment {
+        self.moment_in(Moment::default(), camera, time, before)
+    }
+
+    /// The same in the lists of another moment that nobody needs any more.
+    pub fn moment_in(
+        &self,
+        old: Moment,
+        camera: &Camera,
+        time: f32,
+        before: Option<f32>,
+    ) -> Moment {
         let view = Some((Eye::new(camera, self.scene.detail), &self.loaded.spheres[..]));
-        let mut moment = self.content.moment(time, before, view);
+        let mut moment = self.content.moment_in(old, time, before, view);
         let (meshes, materials) = (&self.loaded.meshes, &self.loaded.materials);
         moment.draws.par_iter_mut().with_min_len(4096).for_each(|draw| {
             draw.mesh = meshes[draw.mesh.0 as usize];

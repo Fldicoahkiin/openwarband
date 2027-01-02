@@ -1812,7 +1812,8 @@ impl Renderer {
             all_seen.push(seen);
         }
         sorted.iter_mut().for_each(|(key, index)| *key = keys[*index as usize]);
-        sorted.sort();
+        // No two are the same, so it does not matter how they get into their order.
+        sorted.par_sort_unstable();
         self.sorted = sorted;
 
         self.instances.clear();
