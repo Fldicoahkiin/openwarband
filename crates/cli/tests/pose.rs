@@ -4,10 +4,10 @@
 mod python;
 mod support;
 
-use glam::{Mat3, Vec3};
+use glam::{Affine3A, Mat3, Vec3};
 use openwarband::{
     scene::Person,
-    stage::{Clips, Figure, Pose},
+    stage::{Clips, Figure},
 };
 use openwarband_assets::Library;
 use openwarband_render::Affine;
@@ -24,10 +24,19 @@ const POSES: [(&str, usize, f32); 7] = [
     ("stand_to_crouch", 0, 0.777),
 ];
 
+struct Pose {
+    /// From the space of each bone to that of the model.
+    world: Vec<Affine3A>,
+    /// From the pose at rest to this one, in the space of the model.
+    joints: Vec<Affine3A>,
+}
+
 fn pose(library: &Library, action: &str, variant: usize, progress: f32) -> Pose {
     let action = action.into();
     let person = Person { action, variant, progress: Some(progress), ..Default::default() };
-    Figure::new(library, &mut Clips::new(), &person).unwrap().pose(0.0)
+    let figure = Figure::new(library, &mut Clips::new(), &person).unwrap();
+    let world = figure.pose(0.0);
+    Pose { joints: figure.skeleton.joints(&world).collect(), world }
 }
 
 #[test]

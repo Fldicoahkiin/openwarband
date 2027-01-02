@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 glam.workspace = true
+rayon = "1"
 serde = { version = "1", features = ["derive"] }
 openwarband-assets.workspace = true
 openwarband-effects = { path = "../effects" }

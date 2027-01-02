@@ -81,14 +81,66 @@ impl Shown {
         std::mem::take(&mut self.bones[0])
     }
 
-    /// How he stands `part` of the way from the step before to this one.
-    fn stand(&self, step: u64, part: f32) -> Stand {
+    /// Where he is `part` of the way from the step before to this one. `bones` takes each of his bones as seen from
+    /// there.
+    fn stand(&self, step: u64, part: f32, bones: &mut Vec<Affine3A>) -> Affine3A {
         let ([before, now], [from, to]) = (&self.places, &self.bones);
         let posed = ((step - self.posed) as f32 + part) / self.takes as f32;
-        Stand {
-            place: between(before, now, part),
-            bones: from.iter().zip(to).map(|(a, b)| between(a, b, posed)).collect(),
+        bones.clear();
+        bones.extend(from.iter().zip(to).map(|(a, b)| between(a, b, posed)));
+        between(before, now, part)
+    }
+}
+
+/// Everybody of a mission as he is seen. Many cores can ask at once.
+#[derive(Clone, Copy)]
+pub struct Crowd<'w> {
+    mission: &'w Mission,
+    shown: &'w [(Pose, Option<Shown>)],
+    steps: u64,
+    /// Whose eyes the picture is seen through.
+    eyes_of: Option<AgentId>,
+}
+
+impl Crowd<'_> {
+    /// Where somebody is, `part` of the way from the step before to this one. `bones` takes each of his bones as seen
+    /// from there. Nothing if he is not to be seen.
+    pub fn stand(&self, agent: AgentId, part: f64, bones: &mut Vec<Affine3A>) -> Option<Affine3A> {
+        let own = self.shown.get(agent)?.1.as_ref()?;
+        let is_seen = self.mission.agents.is_seen(agent, self.mission.time);
+        is_seen.then(|| own.stand(self.steps, part as f32, bones))
+    }
+
+    /// The level of detail that somebody is always drawn at, or 0, and a bit for each of his meshes, by `bmm_`, that is
+    /// not to be seen.
+    pub fn drawn_as(&self, agent: AgentId) -> (u8, u32) {
+        self.mission.agents.extras(agent).map_or((0, 0), |own| {
+            let hidden = own.meshes.iter().filter(|(_, mesh)| mesh.hidden);
+            (own.level, hidden.fold(0, |all, (number, _)| all | 1 << number))
+        })
+    }
+
+    /// Whether the picture shows what he sees, and not his head.
+    pub fn sees_through(&self, agent: AgentId) -> bool {
+        self.eyes_of == Some(agent)
+    }
+
+    /// How many are left of what somebody has at this place, if it is shot or thrown.
+    pub fn left(&self, agent: AgentId, place: usize) -> i32 {
+        let gear = self.mission.agents.gear.get(agent);
+        let item = gear.and_then(|gear| gear.items.get(place)?.as_ref());
+        item.map_or(i32::MAX, |item| item.ammo)
+    }
+
+    /// Whether somebody wears or holds what is at this place among his things.
+    pub fn shows(&self, agent: AgentId, place: usize) -> bool {
+        if agent >= self.mission.agents.len() {
+            return false;
         }
+        let hands = self.mission.seen_in_hands(agent);
+        let held = hands.iter().flatten().any(|held| usize::from(*held) == place);
+        let items = &self.mission.agents.gear[agent].items;
+        items.get(place).is_some_and(Option::is_some) && (place >= WEAPON_SLOTS || held)
     }
 }
 
@@ -605,22 +657,18 @@ impl World {
         })
     }
 
-    /// The level of detail that somebody is always drawn at, or 0, and a bit for each of his meshes, by `bmm_`, that is
-    /// not to be seen.
-    pub fn drawn_as(&self, agent: AgentId) -> (u8, u32) {
-        let extras = self.mission().and_then(|mission| mission.agents.extras(agent));
-        extras.map_or((0, 0), |own| {
-            let hidden = own.meshes.iter().filter(|(_, mesh)| mesh.hidden);
-            (own.level, hidden.fold(0, |all, (number, _)| all | 1 << number))
-        })
+    /// Everybody of the mission as he is seen.
+    pub fn crowd(&self) -> Option<Crowd<'_>> {
+        let player = self.mission()?.player.filter(|player| self.sees_through(*player));
+        let Battle { shown, steps, .. } = &self.battle;
+        Some(Crowd { mission: self.mission()?, shown, steps: *steps, eyes_of: player })
     }
 
     /// Where somebody of the mission is, `part` of the way from the step before to this one.
     pub fn stand(&self, agent: AgentId, part: f64) -> Option<Stand> {
-        let own = self.battle.shown.get(agent)?.1.as_ref()?;
-        let is_seen = |mission: &Mission| mission.agents.is_seen(agent, mission.time);
-        self.mission().filter(|mission| is_seen(mission))?;
-        Some(own.stand(self.battle.steps, part as f32))
+        let mut bones = vec![];
+        let place = self.crowd()?.stand(agent, part, &mut bones)?;
+        Some(Stand { place, bones })
     }
 
     /// Says where the last picture was seen from, so that whoever is far away is shown with less work.
@@ -628,22 +676,9 @@ impl World {
         self.battle.eye = Some(eye);
     }
 
-    /// How many are left of what somebody of the mission has at this place, if it is shot or thrown.
-    pub fn left(&self, agent: AgentId, place: usize) -> i32 {
-        let items = self.mission().and_then(|mission| mission.agents.gear.get(agent));
-        let item = items.and_then(|gear| gear.items.get(place)?.as_ref());
-        item.map_or(i32::MAX, |item| item.ammo)
-    }
-
     /// Whether somebody of the mission wears or holds what is at this place among his things.
     pub fn shows(&self, agent: AgentId, place: usize) -> bool {
-        let mission = self.mission().filter(|mission| agent < mission.agents.len());
-        mission.is_some_and(|mission| {
-            let hands = mission.seen_in_hands(agent);
-            let held = hands.iter().flatten().any(|held| usize::from(*held) == place);
-            let items = &mission.agents.gear[agent].items;
-            items.get(place).is_some_and(Option::is_some) && (place >= WEAPON_SLOTS || held)
-        })
+        self.crowd().is_some_and(|crowd| crowd.shows(agent, place))
     }
 
     /// What can fly in the mission: all that anybody has to shoot or to throw, each of them once.
@@ -859,7 +894,9 @@ mod tests {
                 own.pose(bones(step), step, 4);
             }
             for part in [0.25, 0.5, 0.75, 1.0] {
-                let now = own.stand(step, part).bones[0].translation.x;
+                let mut bones = vec![];
+                own.stand(step, part, &mut bones);
+                let now = bones[0].translation.x;
                 assert!((now - was - 0.25).abs() < 1e-4, "{was} {now}");
                 was = now;
             }

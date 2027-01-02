@@ -177,6 +177,7 @@ impl App {
         let (shown, held, bench) = (window.clone(), self.held.clone(), self.bench.clone());
         let (points, over) = (self.points.clone(), self.over.clone());
         let play = move || {
+            openwarband_mission::take_part();
             let tells = [&*held, &*bench, &*points];
             let result = play(setup, handles, &receiver, rate, seconds, &shown, tells);
             // Fails only if the window is gone already.

@@ -573,14 +573,14 @@ fn run(command: Command) -> Result<Value> {
             let mut people = vec![];
             for person in &scene.people {
                 let figure = Figure::new(&library, &mut Clips::new(), person)?;
-                let pose = figure.pose(scene.time);
+                let world = figure.pose(scene.time);
                 let rows = |m: &glam::Affine3A| openwarband_render::Affine::from(*m).0;
                 let bones = figure.skeleton.bones.iter().map(|b| &b.name);
                 people.push(json!({
                     "skeleton": figure.skeleton.name,
                     "bones": bones.collect::<Vec<_>>(),
-                    "world": pose.world.iter().map(rows).collect::<Vec<_>>(),
-                    "joints": pose.joints.iter().map(rows).collect::<Vec<_>>(),
+                    "world": world.iter().map(rows).collect::<Vec<_>>(),
+                    "joints": figure.skeleton.joints(&world).map(|own| rows(&own)).collect::<Vec<_>>(),
                 }));
             }
             Ok(json!({ "people": people }))

@@ -424,6 +424,10 @@ fn begin(device: &mut dyn Device, waited: &mut Duration) -> Result<()> {
     Ok(())
 }
 
+/// Where a draw comes in the order of a frame, and, if its mesh is there, the box around it and the passes that see it,
+/// see [`Placed::seen`].
+type Found = (SortKey, Option<(Bounds, u64)>);
+
 /// As many draws as one core looks at at least. Fewer are done sooner than another one is woken up.
 const DRAWS_FOR_A_CORE: usize = 512;
 
@@ -1763,38 +1767,54 @@ impl Renderer {
             sorted.clear();
             sorted.extend((0..frame.draws.len() as u32).map(|index| (SortKey::default(), index)));
         }
-        // The joints of a crowd are many, so its draws are divided among the cores.
-        let (meshes, materials) = (&self.meshes, &self.materials);
-        let find = |(index, draw): (usize, &Draw)| {
-            let key = sort_key((meshes, materials), frame, draw, index as u32, eye)?;
-            let first = draw.joints.first as usize;
-            let joints = &frame.joints[first..first + draw.joints.count as usize];
-            let bounds =
-                meshes.get(draw.mesh.0).map(|mesh| mesh.bounds.at(&draw.transform, joints));
-            Ok((key, bounds))
-        };
-        let draws = frame.draws.par_iter().enumerate().with_min_len(DRAWS_FOR_A_CORE);
-        let found: Vec<Result<(SortKey, Option<Bounds>)>> = draws.map(find).collect();
-        let mut keys = vec![];
-        let mut all_bounds = vec![];
-        for (index, found) in found.into_iter().enumerate() {
-            let (key, bounds) = found.map_err(|e| match e {
-                Error::Invalid(text) => Error::Invalid(format!("draw {index}: {text}")),
-                other => other,
-            })?;
-            keys.push(key);
-            all_bounds.push(bounds);
-        }
-        sorted.iter_mut().for_each(|(key, index)| *key = keys[*index as usize]);
-        sorted.sort();
-        self.sorted = sorted;
-
         let camera = Planes::new(view);
         let mirror = mirror.map(Planes::new);
         let lights: Vec<_> = cascades
             .iter()
             .map(|c| Planes::new(&Mat4::from_cols_array_2d(&c.view_projection)))
             .collect();
+        // The joints of a crowd are many, so its draws are divided among the cores.
+        let (meshes, materials) = (&self.meshes, &self.materials);
+        let find = |(index, draw): (usize, &Draw)| {
+            let key = sort_key((meshes, materials), frame, draw, index as u32, eye)?;
+            // `sort_key` has found both.
+            let (Some(mesh), Some(material)) =
+                (meshes.get(draw.mesh.0), materials.get(draw.material.0))
+            else {
+                return Ok((key, None));
+            };
+            let first = draw.joints.first as usize;
+            let joints = &frame.joints[first..first + draw.joints.count as usize];
+            let mut bounds = mesh.bounds.at(&draw.transform, joints);
+            bounds.extent += material.reach;
+            let mut seen = u64::from(camera.see(&bounds));
+            if material.casts_shadow {
+                for (cascade, light) in lights.iter().enumerate() {
+                    seen |= u64::from(light.see(&bounds)) << (cascade + 1);
+                }
+            }
+            let covers = !material.alpha.transparent() && !material.after;
+            if covers && mirror.as_ref().is_some_and(|mirror| mirror.see(&bounds)) {
+                seen |= IN_MIRROR;
+            }
+            Ok((key, Some((bounds, seen))))
+        };
+        let draws = frame.draws.par_iter().enumerate().with_min_len(DRAWS_FOR_A_CORE);
+        let found: Vec<Result<Found>> = draws.map(find).collect();
+        let mut keys = Vec::with_capacity(found.len());
+        let mut all_seen = Vec::with_capacity(found.len());
+        for (index, found) in found.into_iter().enumerate() {
+            let (key, seen) = found.map_err(|e| match e {
+                Error::Invalid(text) => Error::Invalid(format!("draw {index}: {text}")),
+                other => other,
+            })?;
+            keys.push(key);
+            all_seen.push(seen);
+        }
+        sorted.iter_mut().for_each(|(key, index)| *key = keys[*index as usize]);
+        sorted.sort();
+        self.sorted = sorted;
+
         self.instances.clear();
         self.places_before.clear();
         self.value_places.clear();
@@ -1805,30 +1825,21 @@ impl Renderer {
         let mut last = None;
         for &(_, index) in &self.sorted {
             let draw = &frame.draws[index as usize];
-            // `sort_key` found both.
-            let (Some(mesh), Some(material), Some(mut bounds)) = (
+            let (Some(mesh), Some(material), Some((bounds, mut seen))) = (
                 self.meshes.get(draw.mesh.0),
                 self.materials.get(draw.material.0),
-                all_bounds[index as usize],
+                all_seen[index as usize],
             ) else {
                 continue;
             };
             let is_rigid = draw.joints.count == 0;
-            bounds.extent += material.reach;
-            let mut seen = u64::from(camera.see(&bounds));
             // What an author moves is never still.
             let still = (index as usize) < still_draws && is_rigid && material.reach == 0.0;
             if material.casts_shadow {
-                for (cascade, light) in lights.iter().enumerate() {
-                    seen |= u64::from(light.see(&bounds)) << (cascade + 1);
-                }
                 let mark = lamps::marked(draw.mesh.0, draw.material.0, &draw.transform);
                 seen |= self.lamps.see(&bounds, still.then_some(mark)) << LAMP_BITS;
             }
             let covers = !material.alpha.transparent() && !material.after;
-            if covers && mirror.as_ref().is_some_and(|mirror| mirror.see(&bounds)) {
-                seen |= IN_MIRROR;
-            }
             if seen == 0 {
                 continue;
             }

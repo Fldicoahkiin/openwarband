@@ -33,7 +33,7 @@ use openwarband_stage::{
     resources::Pace,
     scene::{LightSource, Place, Prop, Scene, View},
     shelf::{self, GameShelf},
-    stage::{Content, Moment, Stage, Stand},
+    stage::{Content, Moment, Stage},
     tableau::Studio,
     things::{Model, Moved},
     visuals::{self, Visuals},
@@ -831,16 +831,20 @@ impl<'a> Drawer<'a> {
         };
         self.eye = [camera.position, camera.forward].map(Vec3::from);
         if let Some(stage) = &mut self.stage {
-            stage.stand(|agent, places| {
-                let stand = world.stand(agent, part)?;
+            let (crowd, is_own) = (world.crowd(), self.still.is_none());
+            stage.stand(|agent, places, own| {
+                let Some(crowd) = crowd else { return false };
+                let Some(place) = crowd.stand(agent, part, &mut own.bones) else { return false };
+                own.place = place;
                 let things = places.iter().enumerate();
-                let away = things.filter(|(_, place)| !world.shows(agent, **place));
-                let put_away = away.map(|(item, _)| item).collect();
-                let left = places.iter().map(|place| world.left(agent, *place)).collect();
-                let headless = self.still.is_none() && world.sees_through(agent);
-                let (level, hidden) = world.drawn_as(agent);
-                let (place, bones) = (stand.place, stand.bones);
-                Some(Stand { place, bones, put_away, left, headless, hidden, level })
+                let away = things.filter(|(_, place)| !crowd.shows(agent, **place));
+                own.put_away.clear();
+                own.put_away.extend(away.map(|(item, _)| item));
+                own.left.clear();
+                own.left.extend(places.iter().map(|place| crowd.left(agent, *place)));
+                own.headless = is_own && crowd.sees_through(agent);
+                (own.level, own.hidden) = crowd.drawn_as(agent);
+                true
             });
             let missiles = world.missiles(part);
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));

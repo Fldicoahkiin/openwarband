@@ -345,6 +345,13 @@ pub(crate) fn wrap(angle: f32) -> f32 {
     (angle + PI).rem_euclid(2.0 * PI) - PI
 }
 
+/// Lets this thread work on what is divided among the cores, as one of them. Otherwise it only waits while the others
+/// work, and has to be woken up each time. It counts for the thread that says so before anything has been divided.
+pub fn take_part() {
+    // Somebody else may have begun already, and then everything is as it would have been.
+    let _ = rayon::ThreadPoolBuilder::new().use_current_thread().build_global();
+}
+
 /// As many as one core gets at least. Fewer are done sooner than another one is woken up.
 const SHARE: usize = 64;
 

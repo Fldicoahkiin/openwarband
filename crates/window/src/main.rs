@@ -572,6 +572,7 @@ fn picture(mut setup: Setup, path: &std::path::Path) -> Result<()> {
 
 /// Lets agents play without a window, until none has called for a while.
 fn serve(mut setup: Setup, patience: Duration) -> Result<()> {
+    openwarband_mission::take_part();
     let opening = setup.agent.clone().context("nobody is let in")?;
     let (game, work) = setup.game()?;
     let mut session = Session::new(setup, game.as_ref(), work)?;
@@ -595,6 +596,7 @@ fn headless(
     at: &[f64],
     out: &std::path::Path,
 ) -> Result<()> {
+    openwarband_mission::take_part();
     let recorded = setup.replay.as_ref().map(|r| r.frames.clone()).unwrap_or_default();
     let mut frames = recorded.into_iter();
     if !at.is_empty() {

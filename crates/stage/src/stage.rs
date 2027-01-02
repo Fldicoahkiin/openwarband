@@ -25,9 +25,10 @@ use openwarband_render::{
     TextureUse,
 };
 use openwarband_table::Parameters;
+use rayon::prelude::*;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, hash_map::Entry},
-    num::NonZero,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -51,14 +52,6 @@ pub struct Figure<'a> {
     progress: Option<f32>,
     ahead: f32,
     pub transform: Affine3A,
-}
-
-/// A person at one moment.
-pub struct Pose {
-    /// Bone space to model space.
-    pub world: Vec<Affine3A>,
-    /// Rest pose to pose, in model space. This is what the graphics card gets.
-    pub joints: Vec<Affine3A>,
 }
 
 impl<'a> Figure<'a> {
@@ -92,8 +85,9 @@ impl<'a> Figure<'a> {
         Ok(Self { outfit, skeleton, motion, progress, ahead, transform })
     }
 
-    pub fn pose(&self, time: f32) -> Pose {
-        let world = match &self.motion {
+    /// From the space of each bone to that of the model at a moment.
+    pub fn pose(&self, time: f32) -> Vec<Affine3A> {
+        match &self.motion {
             None => self.skeleton.pose(None, 0.0),
             Some(motion) => {
                 let passed = || ((time + self.ahead) / motion.seconds).rem_euclid(1.0);
@@ -101,9 +95,7 @@ impl<'a> Figure<'a> {
                 let [first, last] = motion.range;
                 self.skeleton.pose(Some(&motion.clip), first + (last - first) * progress)
             }
-        };
-        let joints = self.skeleton.joints(&world);
-        Pose { world, joints }
+        }
     }
 }
 
@@ -188,7 +180,7 @@ pub fn number_of(kind: PieceKind, place: Option<usize>) -> Option<u8> {
 }
 
 /// Where somebody is whom others move, as large as he is, and his bones as seen from there.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Stand {
     pub place: Affine3A,
     pub bones: Vec<Affine3A>,
@@ -204,8 +196,8 @@ pub struct Stand {
     pub level: u8,
 }
 
-/// The place of a person and his pose.
-type Posed = (Affine3A, Pose);
+/// The place of a person, and his bones as seen from there.
+type Posed<'p> = (Affine3A, Cow<'p, [Affine3A]>);
 
 /// Where somebody else has put a person in the last picture and the one before. He is not seen without a place.
 #[derive(Default)]
@@ -216,9 +208,11 @@ struct Given {
 
 impl Given {
     /// Takes the next place, for somebody with so many bones. One with another number of them does not fit him.
-    fn take(&mut self, stand: Option<Stand>, bones: usize) {
-        let stand = stand.filter(|stand| stand.bones.len() == bones);
-        self.before = std::mem::replace(&mut self.now, stand);
+    /// `stand` changes the one from before the last picture into the next one, unless there is none.
+    fn take(&mut self, stand: impl FnOnce(&mut Stand) -> bool, bones: usize) {
+        let mut next = self.before.take().unwrap_or_default();
+        let fits = stand(&mut next) && next.bones.len() == bones;
+        self.before = std::mem::replace(&mut self.now, fits.then_some(next));
     }
 }
 
@@ -258,10 +252,10 @@ impl Dressed<'_> {
         levels.flat_map(|(_, parts)| parts).map(|(_, draw)| (draw.mesh, draw.material))
     }
 
-    fn at(anchor: Anchor, (place, pose): &Posed) -> Affine3A {
+    fn at(anchor: Anchor, (place, bones): &Posed) -> Affine3A {
         match anchor {
             Anchor::Skeleton => *place,
-            Anchor::Bone(bone, offset) => *place * pose.world[bone] * offset,
+            Anchor::Bone(bone, offset) => *place * bones[bone] * offset,
         }
     }
 
@@ -294,15 +288,13 @@ impl Dressed<'_> {
     }
 
     /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
-    fn stands(&self, time: f32, before: Option<f32>) -> Option<(Posed, Option<Posed>)> {
-        let given = |stand: &Stand| {
-            let world = stand.bones.clone();
-            let joints = self.figure.skeleton.joints(&world);
-            (stand.place, Pose { world, joints })
-        };
+    fn stands(&self, time: f32, before: Option<f32>) -> Option<(Posed<'_>, Option<Posed<'_>>)> {
+        fn given(stand: &Stand) -> Posed<'_> {
+            (stand.place, Cow::Borrowed(&stand.bones))
+        }
         match &self.given {
             None => {
-                let at = |time: f32| (self.figure.transform, self.figure.pose(time));
+                let at = |time: f32| (self.figure.transform, Cow::Owned(self.figure.pose(time)));
                 Some((at(time), before.map(at)))
             }
             Some(Given { now, before: was }) => {
@@ -314,7 +306,7 @@ impl Dressed<'_> {
     }
 }
 
-/// People for whom it is worth to start another thread.
+/// People whom one core takes at a time.
 const SQUAD: usize = 64;
 /// Pictures of moving water that are shown each second. No source says how many the original shows.
 const WAVES_A_SECOND: f32 = 15.0;
@@ -784,28 +776,17 @@ impl<'a> Content<'a> {
             moment.only_light.push(light);
             moment.transforms_before.extend(was);
         }
-        let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
-        let share = self.people.len().div_ceil(threads).max(SQUAD);
-        std::thread::scope(|scope| {
-            let mut first = 0;
-            let mut squads = self.people.chunks(share).map(|squad| {
-                let own = first;
-                first += squad.iter().map(Dressed::joints).sum::<u32>();
-                (squad, own)
-            });
-            let own = squads.next();
-            let squads: Vec<_> = squads
-                .map(|(squad, first)| scope.spawn(move || crowd(squad, first, time, before, view)))
-                .collect();
-            let own = own.map(|(squad, first)| crowd(squad, first, time, before, view));
-            moment.append(own.unwrap_or_default());
-            for squad in squads {
-                match squad.join() {
-                    Ok(squad) => moment.append(squad),
-                    Err(panic) => std::panic::resume_unwind(panic),
-                }
-            }
+        let mut first = 0;
+        let squads = self.people.chunks(SQUAD).map(|squad| {
+            let own = first;
+            first += squad.iter().map(Dressed::joints).sum::<u32>();
+            (squad, own)
         });
+        let squads: Vec<_> = squads.collect();
+        let squads = squads.into_par_iter();
+        let squads: Vec<Moment> =
+            squads.map(|(squad, first)| crowd(squad, first, time, before, view)).collect();
+        squads.into_iter().for_each(|squad| moment.append(squad));
         for (kind, place) in &self.flying {
             for &(mesh, material) in self.missiles.get(*kind).into_iter().flatten() {
                 moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
@@ -952,10 +933,13 @@ fn crowd(
                 moment.transforms_before.extend(earlier);
             }
         }
-        first += now.1.joints.len() as u32;
-        moment.joints.extend(now.1.joints.into_iter().map(Affine::from));
-        let earlier = earlier.into_iter().flat_map(|(_, pose)| pose.joints);
-        moment.joints_before.extend(earlier.map(Affine::from));
+        first += now.1.len() as u32;
+        // What the graphics card gets leads from the pose at rest to this one, in the space of the model.
+        let joints = |bones| person.figure.skeleton.joints(bones).map(Affine::from);
+        moment.joints.extend(joints(&now.1));
+        if let Some((_, bones)) = &earlier {
+            moment.joints_before.extend(joints(bones));
+        }
     }
     moment
 }
@@ -1280,13 +1264,13 @@ impl<'a> Stage<'a> {
 
     /// Moves the people whom somebody else has brought, by their numbers and those of their items. Whoever has no
     /// stand is not seen.
-    pub fn stand(&mut self, mut stand: impl FnMut(usize, &[usize]) -> Option<Stand>) {
-        for person in &mut self.content.people {
-            if let Some(given) = &mut person.given {
-                given
-                    .take(stand(person.number, &person.places), person.figure.skeleton.bones.len());
+    pub fn stand(&mut self, stand: impl Fn(usize, &[usize], &mut Stand) -> bool + Sync) {
+        self.content.people.par_iter_mut().with_min_len(SQUAD / 4).for_each(|person| {
+            let Dressed { given, number, places, figure, .. } = person;
+            if let Some(given) = given {
+                given.take(|own| stand(*number, places, own), figure.skeleton.bones.len());
             }
-        }
+        });
     }
 
     /// Shows these missiles, by the numbers of [`Self::bring_missile`]. They point along their Y.
@@ -1386,10 +1370,11 @@ impl<'a> Stage<'a> {
     pub fn moment(&self, camera: &Camera, time: f32, before: Option<f32>) -> Moment {
         let view = Some((Eye::new(camera, self.scene.detail), &self.loaded.spheres[..]));
         let mut moment = self.content.moment(time, before, view);
-        for draw in &mut moment.draws {
-            draw.mesh = self.loaded.meshes[draw.mesh.0 as usize];
-            draw.material = self.loaded.materials[draw.material.0 as usize];
-        }
+        let (meshes, materials) = (&self.loaded.meshes, &self.loaded.materials);
+        moment.draws.par_iter_mut().with_min_len(4096).for_each(|draw| {
+            draw.mesh = meshes[draw.mesh.0 as usize];
+            draw.material = materials[draw.material.0 as usize];
+        });
         moment
     }
 
@@ -1491,16 +1476,12 @@ impl<'a> Stage<'a> {
 mod tests {
     use super::*;
 
-    fn stand(bones: usize) -> Option<Stand> {
-        Some(Stand {
-            place: Affine3A::IDENTITY,
-            bones: vec![Affine3A::IDENTITY; bones],
-            put_away: vec![],
-            left: vec![],
-            headless: false,
-            hidden: 0,
-            level: 0,
-        })
+    /// Somebody with so many bones, or nobody.
+    fn stand(bones: Option<usize>) -> impl FnOnce(&mut Stand) -> bool {
+        move |own| {
+            own.bones = vec![Affine3A::IDENTITY; bones.unwrap_or_default()];
+            bones.is_some()
+        }
     }
 
     #[test]
@@ -1532,11 +1513,11 @@ mod tests {
     #[test]
     fn a_stand_for_another_skeleton_is_not_taken() {
         let mut given = Given::default();
-        given.take(stand(20), 20);
+        given.take(stand(Some(20)), 20);
         assert!(given.now.is_some() && given.before.is_none());
-        for wrong in [stand(19), stand(21), stand(0), None] {
-            given.take(stand(20), 20);
-            given.take(wrong, 20);
+        for wrong in [Some(19), Some(21), Some(0), None] {
+            given.take(stand(Some(20)), 20);
+            given.take(stand(wrong), 20);
             assert!(given.now.is_none() && given.before.is_some());
         }
     }

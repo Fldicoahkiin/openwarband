@@ -112,8 +112,8 @@ impl Skeleton {
     }
 
     /// Joint matrices for a pose: model space at rest to model space in the pose.
-    pub fn joints(&self, pose: &[Affine3A]) -> Vec<Affine3A> {
-        pose.iter().zip(&self.inverse_rest).map(|(world, inverse)| *world * *inverse).collect()
+    pub fn joints(&self, pose: &[Affine3A]) -> impl Iterator<Item = Affine3A> {
+        pose.iter().zip(&self.inverse_rest).map(|(world, inverse)| *world * *inverse)
     }
 }
 
