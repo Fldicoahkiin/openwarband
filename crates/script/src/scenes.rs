@@ -7,7 +7,7 @@ use crate::{
     state::Kind,
 };
 use openwarband_mission::{AgentId, ThingId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// How blows meet allies and props, in hundredths of the animation: before and behind that they pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,9 +25,18 @@ impl Default for Touching {
     }
 }
 
+/// What `game_get_skill_modifier_for_troop` has answered, and at which time of the mission.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Added {
+    pub time: f64,
+    pub known: HashMap<(i64, i64), i64>,
+}
+
 /// What scripts have set for the present scene.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SceneState {
+    /// What a script gives troops more of their skills in the present step, by the numbers of both.
+    pub added: Added,
     /// Nothing moves.
     pub stands_still: bool,
     /// Where the next one comes in at each entry point, and how many steps the mission has had.
