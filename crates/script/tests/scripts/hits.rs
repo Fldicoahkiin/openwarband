@@ -234,6 +234,36 @@ fn the_player_chooses_how_much_blows_cost_him_and_his_party() {
 }
 
 #[test]
+fn whoever_brings_somebody_down_learns_from_it_and_practises_his_weapon() {
+    let learns = |by: i64, arena: bool| {
+        let (mut machine, _) = open("learns", Module::default());
+        let mut mission = field(rules());
+        (mission.template, mission.arena) = (0, arena);
+        mission.agents.minds.iter_mut().for_each(|mind| mind.steered = true);
+        mission.agents.minds[2].level = 20;
+        mission.agents.origins[0].troop = by;
+        machine.mission = Some(Box::new(mission));
+        let who = &mut machine.state.campaign.troops[by as usize];
+        (who.proficiencies, who.experience, who.level) = (vec![100; 7], 0, 1);
+        who.attributes = vec![10; 4];
+        machine.mission.as_mut().unwrap().agents.lives[2].health = 30.0;
+        let blow = Blow { by: 0, to: 2, damage: 40.0, raw: 40.0, ..blow() };
+        machine.mission.as_mut().unwrap().add_blow(blow);
+        assert!(machine.go_on(&Level));
+        let who = &machine.state.campaign.troops[by as usize];
+        (who.experience, who.proficiencies[0], who.practice[0])
+    };
+    // Level 20 is worth 90 points, and the player gets them twice. With a proficiency of 100, 40 points of damage are
+    // 0.04 · 40 · 30 · 0.05 · 70 / 170 · 0.65, of which a master of weapons would get more.
+    let (experience, points, rest) = learns(0, false);
+    assert_eq!(experience, 180);
+    assert!(points == 100 && (0.2..0.7).contains(&rest), "{points} and {rest}");
+    let (experience, _, less) = learns(0, true);
+    assert_eq!(experience, 18);
+    assert!((less / rest - 0.33).abs() < 0.01);
+}
+
+#[test]
 fn things_are_made_for_somebody_or_lie_on_the_ground() {
     let (mut machine, _) = fight([None; 4]);
     let numbers = |values: &[i64]| -> Vec<_> {

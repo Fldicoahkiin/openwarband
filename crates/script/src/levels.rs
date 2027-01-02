@@ -5,8 +5,13 @@ use crate::{
     machine::Machine,
     parameters::Rules,
 };
+use glam::Vec3Swizzles;
+use openwarband_mission::{AgentId, Blow, Kind, Origin, damage};
 
 pub(crate) const HIGHEST: i64 = 63;
+
+/// How good somebody gets with a weapon at most by using it.
+const MOST_PRACTISED: f32 = 1000.0;
 
 /// Shares of the experience that a party gets: of a hero in its first row, of any other hero, and of a soldier.
 const SHARES: [i64; 3] = [10, 3, 1];
@@ -39,6 +44,65 @@ impl Machine {
             for (points, by_level) in troop.points.iter_mut().zip(rules.points_by_level) {
                 *points += by_level;
             }
+        }
+    }
+
+    /// Whoever has hurt an enemy gets better with his weapon, if he is a hero, and learns from it if the other one falls.
+    pub(crate) fn learn_by_blow(&mut self, blow: &Blow, damage: f32, falls: bool) {
+        let Some(mission) = self.mission.as_ref().filter(|mission| !mission.online) else { return };
+        let (by, to) = (blow.by, blow.to);
+        let agents = &mission.agents;
+        let people = [by, to].iter().all(|id| agents.kinds[*id] == Kind::Human);
+        if !people || damage <= 0.01 || mission.relation(by, to) >= 0 {
+            return;
+        }
+        let (level, arena) = (agents.minds[to].level, mission.arena);
+        let Origin { troop, party, .. } = agents.origins[by];
+        let way = (agents.frame(to).at - agents.frame(by).at).xy();
+        let meets = (mission.over_ground(to) - mission.over_ground(by)).xy();
+        let difficulty = blow.missile.map_or(1.0, |_| damage::difficulty(way, meets));
+        let weapon = blow.weapon.filter(|_| blow.horse.is_none());
+        let which = weapon.and_then(|own| mission.proficiency_for(by, own));
+        let is_player = troop == self.state.campaign.player_troop;
+        let is_hero = self.state.campaign.troop(troop).is_some_and(Troop::is_hero);
+        let [player, hero, soldier] = self.rules.experience_by_blows;
+        let factor = match (is_player, is_hero) {
+            (true, _) => player,
+            (_, true) => hero,
+            _ => soldier,
+        };
+        if falls {
+            let more = damage::experience(level, arena, factor);
+            if is_hero || is_player {
+                self.teach(troop, more);
+            } else if let Some(at) = self.state.campaign.party(party).and_then(|own| {
+                own.members.iter().position(|stack| stack.troop == troop && stack.count > 0)
+            }) {
+                self.teach_stack(party, at, more);
+            }
+        }
+        if let Some(which) = which.filter(|_| is_hero || is_player) {
+            self.practise(by, troop, which, (damage, level, arena, difficulty));
+        }
+    }
+
+    fn practise(
+        &mut self,
+        by: AgentId,
+        troop: i64,
+        which: usize,
+        (damage, level, arena, difficulty): (f32, i32, bool, f32),
+    ) {
+        let limit = self.proficiency_limit(troop) as f32;
+        let Some(own) = self.state.campaign.troop_mut(troop) else { return };
+        let Some(points) = own.proficiencies.get_mut(which) else { return };
+        let now = *points as f32 + own.practice[which];
+        let gets = damage::practice(now, limit, damage, (level, arena), difficulty);
+        let now = (now + gets).min(MOST_PRACTISED);
+        (*points, own.practice[which]) = (now.floor() as i64, now.fract());
+        let points = *points as i32;
+        if let Some(mission) = &mut self.mission {
+            mission.agents.able[by].proficiencies[which] = points;
         }
     }
 

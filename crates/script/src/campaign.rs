@@ -44,6 +44,8 @@ pub struct Troop {
     pub attributes: Vec<i64>,
     pub skills: Vec<i64>,
     pub proficiencies: Vec<i64>,
+    /// The part of the next point of each of them that somebody has got already by using his weapons.
+    pub practice: [f32; 7],
     /// Places may be empty.
     pub things: Vec<Option<Thing>>,
     pub upgrades: [i64; 2],
@@ -761,6 +763,7 @@ fn troop(row: &Row) -> Troop {
             .to_vec(),
         skills: skills(row),
         proficiencies: row.rows("proficiencies").iter().map(|row| whole(row, "points")).collect(),
+        practice: [0.0; 7],
         things,
         upgrades: [whole(row, "upgrade"), whole(row, "other_upgrade")],
         faces: faces(row),

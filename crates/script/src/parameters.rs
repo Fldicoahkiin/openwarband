@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 36] = [
+pub static PARAMETERS: [Parameter; 39] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Program, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -13,6 +13,32 @@ pub static PARAMETERS: [Parameter; 36] = [
     Parameter::whole("troop.health_strength", 50.0, [0.0, 10000.0], Origin::Measured, || {
         say!("Strength beyond this adds no more health.", "力量超过这个数，生命值不再增加。")
     }),
+    Parameter::number(
+        "troop.experience_of_player",
+        2.0,
+        [1.0, 10.0],
+        Origin::File("module.ini", "player_xp_multiplier"),
+        || {
+            say!(
+                "What the experience of the player for bringing down an enemy is multiplied by.",
+                "玩家打倒敌人得到的经验乘多少。"
+            )
+        },
+    ),
+    Parameter::number(
+        "troop.experience_of_heroes",
+        2.0,
+        [0.0, 1000.0],
+        Origin::File("module.ini", "hero_xp_multiplier"),
+        || say!("The same for other heroes.", "其他英雄的乘多少。"),
+    ),
+    Parameter::number(
+        "troop.experience_of_soldiers",
+        3.0,
+        [0.0, 1000.0],
+        Origin::File("module.ini", "regulars_xp_multiplier"),
+        || say!("The same for ordinary soldiers.", "普通士兵的乘多少。"),
+    ),
     Parameter::whole(
         "troop.health_by_ironflesh",
         2.0,
@@ -520,6 +546,8 @@ const GROUND: [(usize, &str); 10] = [
 pub struct Rules {
     pub health: i64,
     pub health_strength: i64,
+    /// What the experience for bringing down an enemy is multiplied by: for the player, for other heroes and for soldiers.
+    pub experience_by_blows: [f32; 3],
     pub health_by_ironflesh: i64,
     pub baggage: i64,
     pub baggage_of_soldiers: i64,
@@ -620,6 +648,12 @@ impl Rules {
         Self {
             health: whole("troop.health"),
             health_strength: whole("troop.health_strength"),
+            experience_by_blows: [
+                "troop.experience_of_player",
+                "troop.experience_of_heroes",
+                "troop.experience_of_soldiers",
+            ]
+            .map(real),
             health_by_ironflesh: whole("troop.health_by_ironflesh"),
             baggage: whole("troop.baggage"),
             baggage_of_soldiers: whole("troop.baggage_of_soldiers"),

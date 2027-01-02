@@ -404,6 +404,9 @@
 | `troop.baggage_by_skill` | 6 | 0, 100 | 原版 `skills.txt` 里的 `skl_inventory_management` | 物品管理每一级加多少格。 |
 | `troop.baggage_of_soldiers` | 90 | 0, 1000 | 原版程序里写死的 | 不是英雄的兵种随身能放多少格物品。 |
 | `troop.experience` | 100 | 1, 1000000 | 引擎自己定的 | 所有等级要的经验一起按百分之多少算。 |
+| `troop.experience_of_heroes` | 2 | 0, 1000 | 原版 `module.ini` 里的 `hero_xp_multiplier` | 其他英雄的乘多少。 |
+| `troop.experience_of_player` | 2 | 1, 10 | 原版 `module.ini` 里的 `player_xp_multiplier` | 玩家打倒敌人得到的经验乘多少。 |
+| `troop.experience_of_soldiers` | 3 | 0, 1000 | 原版 `module.ini` 里的 `regulars_xp_multiplier` | 普通士兵的乘多少。 |
 | `troop.first_attributes` | 4 | 0, 1000 | 原版程序里写死的 | 新人物有几点属性点。技能点和他的智力一样多。 |
 | `troop.first_proficiencies` | 10 | 0, 1000 | 原版程序里写死的 | 新人物有几点武器点。 |
 | `troop.gold_teaches_least` | 75 | 0, 10000 | 还没有照原版核对 | `add_gold_as_xp` 至少把百分之多少的钱换成经验。 |

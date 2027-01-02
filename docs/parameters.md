@@ -404,6 +404,9 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `troop.baggage_by_skill` | 6 | 0, 100 | `skl_inventory_management` in `skills.txt` of the original | What each level of inventory management adds to it. |
 | `troop.baggage_of_soldiers` | 90 | 0, 1000 | fixed in the program of the original | Places for baggage of a troop that is no hero. |
 | `troop.experience` | 100 | 1, 1000000 | chosen for this engine | Hundredths of the experience that levels need, for all of them at once. |
+| `troop.experience_of_heroes` | 2 | 0, 1000 | `hero_xp_multiplier` in `module.ini` of the original | The same for other heroes. |
+| `troop.experience_of_player` | 2 | 1, 10 | `player_xp_multiplier` in `module.ini` of the original | What the experience of the player for bringing down an enemy is multiplied by. |
+| `troop.experience_of_soldiers` | 3 | 0, 1000 | `regulars_xp_multiplier` in `module.ini` of the original | The same for ordinary soldiers. |
 | `troop.first_attributes` | 4 | 0, 1000 | fixed in the program of the original | Points for attributes that a new character has. For skills he has as many as his intelligence. |
 | `troop.first_proficiencies` | 10 | 0, 1000 | fixed in the program of the original | Weapon points that a new character has. |
 | `troop.gold_teaches_least` | 75 | 0, 10000 | not compared with the original yet | Hundredths of the gold that `add_gold_as_xp` makes into experience, at least. |

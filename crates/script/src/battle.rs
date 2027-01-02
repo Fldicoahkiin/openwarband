@@ -725,6 +725,7 @@ impl Machine {
         let Some(mission) = &mut self.mission else { return };
         let effect = mission.strike(blow, damage);
         self.note_struck(blow, damage, effect.falls);
+        self.learn_by_blow(blow, damage, effect.falls);
         if effect.down {
             self.event(place, ON_AGENT_KNOCKED_DOWN, &[blow.to as i64, blow.by as i64]);
         }
