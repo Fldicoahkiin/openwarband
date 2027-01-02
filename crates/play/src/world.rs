@@ -77,6 +77,8 @@ pub struct World {
     pub(crate) people: People,
     /// Values of the engine that modules, plugins and players change.
     pub parameters: Parameters,
+    /// Widths and heights that the screen of the player can show.
+    pub sizes: Vec<[u32; 2]>,
     /// The module that is played, if the game runs its scripts.
     pub module: Option<Module>,
     /// The machine of the module while a function of a plugin decides something for it.

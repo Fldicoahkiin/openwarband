@@ -29,7 +29,7 @@ There is nothing to download yet, so you build it yourself. Install [Rust](https
 cargo run --release --bin openwarband-window -- --game "C:/Games/MountBlade Warband" --module Native
 ```
 
-`--game` is your game folder, the one with `CommonRes`, `Textures` and `Modules` in it. The main menu opens; choose the custom battle. Walk with W A S D and look around with the mouse. Hold the left button and move the mouse to choose where a strike comes from, and let go to strike; the right button blocks. Escape releases the mouse.
+`--game` is your game folder, the one with `CommonRes`, `Textures` and `Modules` in it. The main menu opens; choose the custom battle. Walk with W A S D and look around with the mouse. Hold the left button and move the mouse to choose where a strike comes from, and let go to strike; the right button blocks. Escape releases the mouse, and Alt+Enter fills the screen.
 
 To walk through a single scene, or to try something without the game:
 

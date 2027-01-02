@@ -4,6 +4,7 @@
 use crate::{
     bench::Bench,
     costs::Spread,
+    display::{self, Display, Hanger, Wanted, Way},
     draw, keys,
     over::Over,
     painter::Painted,
@@ -53,6 +54,8 @@ pub enum What {
     TakeBack,
     /// He wants the window to tell more about how fast the game runs, or nothing again.
     Turn,
+    /// He wants the game over the whole screen, or in a window again.
+    Fill,
     Quit,
 }
 
@@ -116,8 +119,12 @@ struct App {
     pointed: bool,
     /// The keyboard belongs to the window.
     focused: bool,
-    /// Control is down.
+    /// Control is down, and Alt.
     ctrl: bool,
+    alt: bool,
+    /// How the game wants to be seen.
+    wanted: Arc<Wanted>,
+    hanger: Hanger,
     /// Where the pointer was while it was free.
     pointer: PhysicalPosition<f64>,
     player: Option<JoinHandle<Result<()>>>,
@@ -171,6 +178,12 @@ impl App {
             .with_title(format!("OpenWarband {VERSION}"))
             .with_inner_size(PhysicalSize::new(width, height));
         let window = Arc::new(events.create_window(attributes)?);
+        let way = Way::of_file(setup.settings.as_deref()).at_first();
+        if way != Way::Window {
+            self.hanger.hang(&window, way);
+        }
+        let (sizes, wanted) = (display::sizes(&window), self.wanted.clone());
+        let screen = Screen { way, sizes, wanted, changes: None };
         let (rate, seconds) = (self.rate, self.seconds);
         let handles = Handles {
             window: window.window_handle()?.as_raw(),
@@ -184,7 +197,7 @@ impl App {
         let play = move || {
             openwarband_mission::take_part();
             let tells = [&*held, &*bench, &*points];
-            let result = play(setup, handles, &receiver, rate, seconds, &shown, tells);
+            let result = play(setup, handles, &receiver, (rate, seconds), (&shown, screen), tells);
             // Fails only if the window is gone already.
             let _ = over.send_event(());
             result
@@ -222,6 +235,9 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => self.end(events),
             WindowEvent::RedrawRequested => {
+                if let (Some(window), Some(way)) = (&self.window, self.wanted.take()) {
+                    self.hanger.hang(window, way);
+                }
                 let bench = self.bench.load(Ordering::Relaxed);
                 if bench && !self.benched {
                     self.catch(false);
@@ -249,7 +265,9 @@ impl ApplicationHandler for App {
                 self.pointer = position;
                 self.send(What::Pointer(position.into()));
             }
-            WindowEvent::ModifiersChanged(now) => self.ctrl = now.state().control_key(),
+            WindowEvent::ModifiersChanged(now) => {
+                (self.ctrl, self.alt) = (now.state().control_key(), now.state().alt_key());
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 let bench = self.bench.load(Ordering::Relaxed);
                 let points = self.points.load(Ordering::Relaxed);
@@ -265,6 +283,9 @@ impl ApplicationHandler for App {
                 match event.state {
                     ElementState::Pressed if self.ctrl && key.name() == "f10" => {
                         self.send(What::Turn);
+                    }
+                    ElementState::Pressed if self.alt && key.name() == "enter" => {
+                        self.send(What::Fill);
                     }
                     // Gives the game back to the player, then the pointer, then ends the game.
                     ElementState::Pressed if key.name() == "escape" => {
@@ -410,15 +431,42 @@ fn follow(session: &mut Session, agent: &mut Agent, time: &mut Ticks) -> Result<
     }
 }
 
+/// What the thread of the game knows of the window.
+struct Screen {
+    /// How it is seen now.
+    way: Way,
+    /// What its screen can show.
+    sizes: Vec<[u32; 2]>,
+    wanted: Arc<Wanted>,
+    /// How often the parameters had changed when they were looked at last.
+    changes: Option<u64>,
+}
+
+impl Screen {
+    /// Does what the parameters say, if that is something else than before.
+    fn follow(&mut self, session: &mut Session, window: &Window, rate: Option<f64>) -> Result<()> {
+        let changes = session.play.plugins.world().parameters.changes();
+        if self.changes.replace(changes) == Some(changes) {
+            return Ok(());
+        }
+        let wanted = Display::of(&session.play.plugins.world().parameters, rate);
+        session.drawer.set_pace(wanted.synced, wanted.period)?;
+        if self.way != wanted.way {
+            self.way = wanted.way;
+            self.wanted.ask(wanted.way, window);
+        }
+        Ok(())
+    }
+}
+
 /// Plays until the window is closed. A saved game that needs other plugins under the module gets a session of its
 /// own in the same window.
 fn play(
     mut setup: Setup,
     handles: Handles,
     signals: &Receiver<Signal>,
-    rate: Option<f64>,
-    seconds: Option<f64>,
-    window: &Window,
+    (rate, seconds): (Option<f64>, Option<f64>),
+    (window, mut screen): (&Window, Screen),
     tells: [&AtomicBool; 3],
 ) -> Result<()> {
     if let Some(over) = &mut setup.over {
@@ -428,7 +476,8 @@ fn play(
     loop {
         let before = setup.clone();
         let left = seconds.map(|seconds| seconds - start.elapsed().as_secs_f64());
-        let Some(over) = play_one(setup, &handles, signals, rate, left, window, tells)? else {
+        let shown = (window, &mut screen);
+        let Some(over) = play_one(setup, &handles, signals, (rate, left), shown, tells)? else {
             return Ok(());
         };
         setup = before.next(over);
@@ -442,9 +491,8 @@ fn play_one(
     mut setup: Setup,
     handles: &Handles,
     signals: &Receiver<Signal>,
-    rate: Option<f64>,
-    seconds: Option<f64>,
-    window: &Window,
+    (rate, seconds): (Option<f64>, Option<f64>),
+    (window, screen): (&Window, &mut Screen),
     [held, bench_on, points_on]: [&AtomicBool; 3],
 ) -> Result<Option<Over>> {
     let mut size = setup.size;
@@ -453,12 +501,14 @@ fn play_one(
     let mut session = Session::new(setup, game.as_ref(), work)?;
     session.drawer.hurry();
     // SAFETY: `handles` keeps the window, and goes after the session.
-    unsafe { session.drawer.open(handles, rate.is_none())? };
+    unsafe { session.drawer.open(handles, false)? };
+    session.play.plugins.world_mut().sizes.clone_from(&screen.sizes);
+    screen.changes = None;
+    screen.follow(&mut session, window, rate)?;
     // The first picture takes the driver a while. Time begins after it.
     session.draw(0.0)?;
     session.drawer.pixels()?;
-    let period = rate.map(|rate| Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0)));
-    session.drawer.let_paint(period)?;
+    session.drawer.let_paint()?;
     let start = Instant::now();
     let ticks = |at: Instant| Ticks::from(at.saturating_duration_since(start));
     let mut agent = opening.map(|opening| session.open(&opening)).transpose()?;
@@ -513,13 +563,16 @@ fn play_one(
             behind.0 = 0;
             lost = last.0 as i64 - session.play.clock().now().0 as i64;
         }
-        let (mut quit, mut back, mut turns) = (false, false, false);
+        let (mut quit, mut back, mut turns, mut fills) = (false, false, false, false);
         while let Ok((at, what)) = signals.try_recv() {
             let time = Ticks(ticks(at).0.saturating_add_signed(-lost));
             if by_hand
                 && let Some(editing) = &mut session.editing
                 && (bench.on || what.is_down("tab"))
-                && !matches!(what, What::Size(_) | What::Quit | What::TakeBack | What::Turn)
+                && !matches!(
+                    what,
+                    What::Size(_) | What::Quit | What::TakeBack | What::Turn | What::Fill
+                )
             {
                 if what.is_down("tab") {
                     let drawer = &mut session.drawer;
@@ -546,6 +599,7 @@ fn play_one(
             match what {
                 What::TakeBack => back = true,
                 What::Turn => turns = true,
+                What::Fill => fills = true,
                 What::Size(new) if new[0] > 0 && new[1] > 0 => {
                     size = new;
                     input.moved(wide, size.map(f64::from), time);
@@ -574,6 +628,10 @@ fn play_one(
         if turns {
             performance.turn(&mut session)?;
         }
+        if fills {
+            display::turn(&mut session.play.plugins)?;
+        }
+        screen.follow(&mut session, window, rate)?;
         if back && let Some(agent) = agent.take() {
             agent.close(&mut session);
             println!("the player has taken the game back, and no agent gets in any more");
@@ -714,6 +772,9 @@ pub fn run(
         pointed: false,
         focused: true,
         ctrl: false,
+        alt: false,
+        wanted: Arc::default(),
+        hanger: Hanger::default(),
         pointer: PhysicalPosition::default(),
         player: None,
         over: events.create_proxy(),

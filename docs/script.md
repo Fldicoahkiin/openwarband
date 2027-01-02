@@ -608,7 +608,7 @@ openwarband-window plugins --game C:\Warband --scene scn_village_1
 openwarband-window --game C:\Warband --module Native            # the main menu of a module
 ```
 
-A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. Without `--game`, a place to try plugins in opens: if none of them brings ground, it is a yard with stairs, a ramp and walls. At each start, the program first says what it opens and which plugins it has loaded, or in which folder it has looked for them. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point.
+A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. Alt+Enter goes from the window to the whole screen and back. Which way that is done is on the page for graphics in the options, which is the parameter [`picture.borderless`](parameters.md#picture). Without `--game`, a place to try plugins in opens: if none of them brings ground, it is a yard with stairs, a ramp and walls. At each start, the program first says what it opens and which plugins it has loaded, or in which folder it has looked for them. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point.
 
 | | |
 |---|---|
