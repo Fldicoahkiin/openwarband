@@ -8,8 +8,8 @@ use crate::{
 };
 use glam::{Mat3, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Carried, Frame, Gear, ITEM_SLOTS, Item, ItemKind, ItemType, Kind, Mission,
-    Start, Status, WEAPON_SLOTS, itp,
+    AgentId, Attack, Carried, Defence, Frame, Gear, ITEM_SLOTS, Item, ItemKind, ItemType, Kind,
+    Mission, Start, Status, WEAPON_SLOTS, itp,
 };
 use openwarband_words::say;
 
@@ -652,7 +652,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         number(m, v, |mission, id, _| mission.agents.doing[id].attack as i64)
     }),
     ("agent_get_defend_action", |m, v| {
-        number(m, v, |mission, id, _| mission.agents.doing[id].defence as i64)
+        // 2, from the moment at which he begins to hold something up.
+        number(m, v, |mission, id, _| match mission.agents.doing[id].defence {
+            Defence::None => 0,
+            _ => 2,
+        })
     }),
     ("agent_get_action_dir", |m, v| {
         which(m, v, |mission, id, _| Some(mission.agents.doing[id].direction.into()))

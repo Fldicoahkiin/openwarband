@@ -80,6 +80,18 @@ fn somebody_strikes_and_parries_as_a_script_says() {
 }
 
 #[test]
+fn a_weapon_that_is_held_up_is_told_like_a_shield() {
+    let told = |defence: Defence| {
+        let mut ready = ready("agent_get_defend_action reg1 0");
+        ready.machine.mission.as_mut().unwrap().agents.doing[0].defence = defence;
+        assert!(ready.run("go"));
+        registers::<1>(&ready.machine)
+    };
+    let all = [Defence::None, Defence::Parrying, Defence::Blocking];
+    assert_eq!(all.map(told), [[0], [2], [2]]);
+}
+
+#[test]
 fn whoever_is_removed_leaves_his_horse_and_his_place() {
     let mut ready = ready(
         "remove_agent 0
