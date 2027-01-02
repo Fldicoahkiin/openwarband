@@ -56,9 +56,9 @@ pub static PARAMETERS: [Parameter; 13] = [
             "身体中间往两边各要多少米的空。"
         )
     }),
-    // The original has no number for this one and for the steepest slope: both follow from the shape of the body in the scene.
-    // People of a mission have that body. A figure does without, and gets up what they get up in the running game.
-    Parameter::number("walk.step", 0.565, [0.0, 10.0], Origin::Engine, || {
+    // The original has no number for this one and for the steepest slope: both follow from the shape of the body, and are what
+    // people of a mission get up in this engine. Its line begins 0.75 metres above the ground and is 0.3 metres from every surface.
+    Parameter::number("walk.step", 0.52, [0.0, 10.0], Origin::Engine, || {
         say!("How many metres a step may rise.", "一级台阶最高多少米能上去。")
     }),
     Parameter::number("walk.head", 1.75, [0.1, 10.0], Origin::Program, || {
@@ -67,7 +67,7 @@ pub static PARAMETERS: [Parameter; 13] = [
             "头顶离地多少米以内不能有东西挡着。"
         )
     }),
-    Parameter::number("walk.steepest", 62.5, [0.0, 89.0], Origin::Engine, || {
+    Parameter::number("walk.steepest", 66.4, [0.0, 89.0], Origin::Engine, || {
         say!("How many degrees steep a slope may be that he gets up.", "能上多少度的坡。")
     }),
     Parameter::switch("blow.bends", false, Origin::Engine, || {

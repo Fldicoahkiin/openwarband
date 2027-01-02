@@ -1019,8 +1019,9 @@ impl Person {
     /// The speed with which a figure does not run into a wall: it goes on along it.
     fn keep_clear(&self, mut speed: Vec3, ground: &dyn Ground, walk: &Gait) -> Vec3 {
         let size = self.figure.height / 1.8;
-        // The hips go up a slope or a step earlier than his middle is over it.
-        let floor = ground.under(self.root.at, walk.step * size, walk.step * size);
+        // The hips go up a slope or a step earlier than his middle is over it. Before one that is too high they get no higher than
+        // that one, which is less than twice as high as a step.
+        let floor = ground.under(self.root.at, walk.step * size, 2.0 * walk.step * size);
         let floor = floor.map_or(self.root.at.z, |floor| floor.height.min(self.root.at.z));
         let at = |metres: f32| self.root.at.with_z(floor + metres * size);
         let low = walk.step + walk.side;
