@@ -95,7 +95,7 @@ impl Machine {
             let share = self.state.random_between(low, high.max(low) + 1);
             let count = least + (most - least).max(0) * share / 100;
             let of_prisoners = (flags & PRISONER != 0) != turned;
-            let filled = self.state.change_party(party, looks::BY_SCRIPTS, |party| {
+            let filled = self.state.change_party(party, looks::NONE, |party| {
                 Party::add(party.stacks_mut(of_prisoners), troop, count);
             });
             if filled.is_none() {
@@ -252,7 +252,7 @@ impl Machine {
                 for (number, share) in group.iter().zip(law(count, group.len(), before)) {
                     let share = share.clamp(0, left);
                     left -= share;
-                    self.state.change_party(*number, looks::BY_SCRIPTS, |party| {
+                    self.state.change_party(*number, looks::NONE, |party| {
                         Party::add(party.stacks_mut(of_prisoners), troop, share);
                     });
                 }

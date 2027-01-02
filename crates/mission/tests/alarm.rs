@@ -125,6 +125,26 @@ fn he_looks_around_many_times_a_second_and_makes_up_his_mind_at_once() {
 }
 
 #[test]
+fn he_looks_around_more_often_the_better_soldiers_are() {
+    let looks = [0, 1, 2].map(|ease| {
+        let mut mission = mission();
+        mission.ease = ease;
+        let guard = come(&mut mission, 0, Vec3::ZERO, 0.0, &[]);
+        mission.agents.minds[guard].level = 30;
+        let other = come(&mut mission, 1, Vec3::Y * 20.0, 0.0, &[]);
+        mission.agents.minds[other].steered = true;
+        let wall = Wall::default();
+        go(&mut mission, &wall, 30.0);
+        30.0 / wall.0.get() as f32
+    });
+    // Every 0.07 seconds on average, and 0.02 more for each step. A step of the mission takes a while itself.
+    let [best, middle, worst] = looks;
+    assert!((0.07..0.08).contains(&best), "{looks:?}");
+    assert!((best + 0.015..best + 0.025).contains(&middle), "{looks:?}");
+    assert!((best + 0.035..best + 0.045).contains(&worst), "{looks:?}");
+}
+
+#[test]
 fn he_finds_the_only_enemy_whom_he_can_see_among_all_the_others() {
     let mut mission = mission();
     let guard = come(&mut mission, 0, Vec3::ZERO, 0.0, &[]);

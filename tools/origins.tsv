@@ -80,7 +80,7 @@ mission/mind.rs	HEARS	program spawning#draw	10.0
 mission/mind.rs	HOLD	file header_mission_templates.py	0 0
 mission/mind.rs	IDLE	program targets#behaviors	11
 mission/mind.rs	KNOWN	program targets#enemies	16
-mission/mind.rs	LOOKS	program targets#clocks	0.05 0.03 0.2 0.04
+mission/mind.rs	LOOKS	program targets#clocks	0.05 0.03 0.2 0.02
 mission/mind.rs	MELEE	file header_mission_templates.py	4
 mission/mind.rs	MIDDLE	own search	
 mission/mind.rs	MOUNT	file header_mission_templates.py	1

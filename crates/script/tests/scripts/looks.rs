@@ -84,6 +84,50 @@ fn rows_follow_what_operations_do_to_the_party() {
 }
 
 #[test]
+fn a_new_stack_takes_over_the_row_of_the_first_prisoners() {
+    // Only the first of these operations gives them numbers of their own.
+    for (name, code, new) in [
+        ("add", "party_add_members 0 trp_4 2", vec![0, 1]),
+        ("join", "troop_join trp_4", vec![]),
+        ("catch", "troop_join_as_prisoner trp_3\ntroop_join_as_prisoner trp_2", vec![]),
+        ("force", "party_force_add_members 0 trp_4 3", vec![]),
+    ] {
+        let module = Module::default().script("go", code);
+        let (mut machine, _) = begin(&format!("looks-{name}"), module);
+        let begun = table(&machine);
+        run(&mut machine, "go");
+        let after = table(&machine);
+        let party = &machine.state.campaign.parties[0];
+        assert!(party.members.len() + party.prisoners.len() > 5, "{name}: {party:?}");
+        assert_eq!(changed(&begun[4], &after[4]), new, "{name}");
+        let others = (0..32).filter(|row| *row != 4);
+        others.for_each(|row| assert_eq!(begun[row], after[row], "{name}: {row}"));
+    }
+}
+
+#[test]
+fn nothing_happens_to_the_numbers_when_a_party_rises_by_experience() {
+    // All of a stack rise into another one that is there, three of them, and all where there is no other one.
+    for (name, others, rise, left) in [
+        ("all", &[(2, 5), (3, 4)][..], 5, &[(3, 9)][..]),
+        ("some", &[(2, 5), (1, 1)], 3, &[(2, 2), (1, 1), (3, 3)]),
+        ("alone", &[(2, 5), (1, 1)], 5, &[(3, 5), (1, 1)]),
+    ] {
+        let module = Module::default().script("up", "party_upgrade_with_xp 0 0 1");
+        let (mut machine, _) = begin(&format!("looks-rises-{name}"), module);
+        machine.state.campaign.troops[2].upgrades = [3, 0];
+        machine.state.campaign.parties[0].members = members(&[&[(0, 1)], others].concat());
+        let (_, price) = machine.upgradeable(0, 1);
+        machine.state.campaign.parties[0].members[1].experience = price * rise;
+        let begun = table(&machine);
+        run(&mut machine, "up");
+        let own = machine.state.campaign.parties[0].members.iter().skip(1);
+        assert_eq!(own.map(|own| (own.troop, own.count)).collect::<Vec<_>>(), left, "{name}");
+        assert_eq!(table(&machine), begun, "{name}");
+    }
+}
+
+#[test]
 fn rows_follow_what_the_player_does_in_the_window() {
     let (mut machine, _) = begin("looks-window", Module::default());
     machine.state.campaign.parties[1].members = members(&[(1, 1), (2, 40)]);

@@ -305,9 +305,9 @@ const ABOVE: f32 = 0.2;
 const REACHES: f32 = 2.0;
 const MIDDLE: f32 = 1.6;
 
-/// Seconds after which he looks around again: at least, how many more by chance, and by his level. The last one is for a
-/// `reduce_combat_ai` of 2.
-const LOOKS: [f32; 4] = [0.05, 0.03, 0.2, 0.04];
+/// Seconds after which he looks around again: at least, how many more by chance, by his level, and for each step that
+/// soldiers are worse: `reduce_combat_ai`.
+const LOOKS: [f32; 4] = [0.05, 0.03, 0.2, 0.02];
 /// So many squares of the ground count as much as one head for those who look around.
 const SQUARES: usize = 64;
 
@@ -501,6 +501,7 @@ impl Mission {
             if is_due(self, id) {
                 let [least, varies, slow, ease] = LOOKS;
                 let level = self.agents.minds[id].level.max(0) as f32;
+                let ease = ease * self.ease.clamp(0, 2) as f32;
                 let wait = least + varies * self.draw(id) + slow / (level + 10.0) + ease;
                 self.agents.thoughts[id].looks_at = now + f64::from(wait);
             }

@@ -196,6 +196,18 @@ fn what_the_trigger_of_a_blow_does_to_the_same_one_does_not_run_it_again() {
 }
 
 #[test]
+fn the_player_chooses_how_well_others_fight() {
+    let choose = "options_get_combat_ai $was\noptions_set_combat_ai 0";
+    let (mut machine, global) = open("poor-soldiers", Module::default().script("choose", choose));
+    machine.mission = Some(Box::new(field(rules())));
+    assert!(machine.go_on(&Level));
+    assert_eq!(machine.mission.as_ref().unwrap().ease, 2);
+    let part = machine.program().named("choose").unwrap();
+    assert!(machine.run(part, &[]) && machine.go_on(&Level));
+    assert_eq!((global(&machine, "$was"), machine.mission.as_ref().unwrap().ease), (2, 0));
+}
+
+#[test]
 fn things_are_made_for_somebody_or_lie_on_the_ground() {
     let (mut machine, _) = fight([None; 4]);
     let numbers = |values: &[i64]| -> Vec<_> {

@@ -307,6 +307,7 @@ impl Machine {
     pub fn step_mission(&mut self, ground: &dyn Ground) -> bool {
         self.say_who_decides();
         let Some(mission) = &mut self.mission else { return false };
+        mission.ease = self.options.combat_ai as i32;
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
             self.come_home();
             self.mission = None;

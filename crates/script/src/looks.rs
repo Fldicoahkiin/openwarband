@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 pub(crate) const ROWS: usize = 32;
 pub(crate) const IN_ROW: usize = 32;
 
-/// Scripts that add people give new numbers to all but the last place of a row.
+/// `party_add_members` and `party_add_prisoners` give new numbers to all but the last place of a row.
 pub(crate) const BY_SCRIPTS: usize = IN_ROW - 1;
 /// Whoever goes over in the window of the party gets a new one in any place.
 pub(crate) const BY_HAND: usize = IN_ROW;
@@ -47,7 +47,7 @@ type Row = (bool, i64, i64);
 fn rows_of(party: &Party) -> Vec<Row> {
     let row = |of_prisoners: bool| move |own: &Stack| (of_prisoners, own.troop, own.count);
     let members = party.members.iter().map(row(false));
-    members.chain(party.prisoners.iter().map(row(true))).take(ROWS).collect()
+    members.chain(party.prisoners.iter().map(row(true))).collect()
 }
 
 /// A place of a row, if it has one.
@@ -95,13 +95,15 @@ impl State {
         Some(done)
     }
 
+    /// A row that is gone makes room for those behind it, and two that have changed places take their numbers along. A new
+    /// stack of members gets in before the prisoners, and takes the rows over as they stand there.
     fn follow(&mut self, before: &[Row], after: &[Row], fresh: usize) {
+        // Which row each of them had, and how many were in it. Most of them are where they were.
         let mut left: Vec<Option<Row>> = before.iter().copied().map(Some).collect();
-        left.resize(ROWS, None);
+        left.resize(before.len().max(after.len()), None);
         let is_it = |own: &Option<Row>, (of_prisoners, troop, _): Row| {
             own.is_some_and(|own| (own.0, own.1) == (of_prisoners, troop))
         };
-        // Which row each of them had, and how many were in it. Most of them are where they were.
         let mut was: Vec<Option<(usize, i64)>> = vec![];
         for (at, row) in after.iter().enumerate() {
             let from = match is_it(&left[at], *row) {
@@ -110,17 +112,17 @@ impl State {
             };
             was.push(from.and_then(|from| Some((from, left[from].take()?.2))));
         }
-        let moves = (0..).zip(&was).any(|(at, was)| was.is_some_and(|(from, _)| from != at));
-        if moves {
-            let known = self.looks().0.clone();
-            let mut is_free = [true; ROWS];
-            was.iter().flatten().for_each(|(from, _)| is_free[*from] = false);
-            // Rows that nobody has keep their order.
-            let mut free = (0..ROWS).filter(|at| is_free[*at]);
-            let from = |at: usize| was.get(at).copied().flatten().map(|(from, _)| from);
-            let order: Vec<usize> =
-                (0..ROWS).filter_map(|at| from(at).or_else(|| free.next())).collect();
-            self.looks().0 = order.into_iter().map(|from| known[from]).collect();
+        let rows = &mut self.looks().0;
+        for gone in (0..before.len().min(ROWS)).rev().filter(|at| left[*at].is_some()) {
+            rows.copy_within(gone + 1.., gone);
+        }
+        let stayed: Vec<usize> = was.iter().flatten().map(|(from, _)| *from).collect();
+        if stayed.len() == after.len() && !stayed.is_sorted() {
+            let known = rows.clone();
+            for (row, from) in rows.iter_mut().zip(&stayed) {
+                let stood = stayed.iter().filter(|other| *other < from).count();
+                *row = known.get(stood).copied().unwrap_or(*row);
+            }
         }
         for (at, (row, was)) in after.iter().zip(&was).enumerate() {
             let places = place(was.map_or(0, |(_, count)| count))..place(row.2).min(fresh);
@@ -134,7 +136,7 @@ impl State {
     /// The row of a stack, and how many are in it.
     fn row_of(&self, party: i64, of_prisoners: bool, troop: i64) -> Option<(usize, i64)> {
         let rows = rows_of(self.campaign.party(party)?);
-        let at = rows.iter().position(|own| (own.0, own.1) == (of_prisoners, troop))?;
+        let at = rows.iter().take(ROWS).position(|own| (own.0, own.1) == (of_prisoners, troop))?;
         Some((at, rows[at].2))
     }
 

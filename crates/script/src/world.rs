@@ -307,7 +307,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_collect_attachments_to_party", |m, v| {
         let [members, prisoners] = m.gathered(m.get(v, 0));
         let to = m.get(v, 1);
-        m.state.change_party(to, looks::BY_SCRIPTS, |party| {
+        m.state.change_party(to, looks::NONE, |party| {
             (party.members, party.prisoners) = (members, prisoners);
         });
         true

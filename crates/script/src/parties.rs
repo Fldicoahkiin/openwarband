@@ -203,7 +203,7 @@ fn around(m: &mut Machine, v: Given, needs: Needs) -> bool {
 
 /// Adds or takes people of the player's party.
 fn own(m: &mut Machine, prisoners: bool, how: impl FnOnce(&mut Vec<Stack>)) -> bool {
-    m.state.change_party(m.state.campaign.main_party, looks::BY_SCRIPTS, |party| {
+    m.state.change_party(m.state.campaign.main_party, looks::NONE, |party| {
         how(party.stacks_mut(prisoners));
     });
     true
@@ -212,7 +212,7 @@ fn own(m: &mut Machine, prisoners: bool, how: impl FnOnce(&mut Vec<Stack>)) -> b
 /// Adds somebody to a party that does not have him yet.
 fn force(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
-    m.state.change_party(m.get(v, 0), looks::BY_SCRIPTS, |party| {
+    m.state.change_party(m.get(v, 0), looks::NONE, |party| {
         let stacks = party.stacks_mut(prisoners);
         if stacks.iter().all(|stack| stack.troop != troop) {
             Party::add(stacks, troop, count);
@@ -343,7 +343,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_add_leader", |m, v| {
         let (troop, count) = (m.get(v, 1), if v.count > 2 { m.get(v, 2) } else { 1 });
-        m.state.change_party(m.get(v, 0), looks::BY_SCRIPTS, |party| {
+        m.state.change_party(m.get(v, 0), looks::NONE, |party| {
             Party::insert(&mut party.members, 0, Stack { troop, count, ..Stack::default() });
         });
         true

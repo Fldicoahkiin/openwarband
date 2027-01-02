@@ -187,6 +187,8 @@ pub struct Mission {
     /// Between which shares of a strike it meets props, for each way of it, where a script has said so.
     pub meets_props: [Option<[f32; 2]>; 4],
     pub advantage: i64,
+    /// How poorly those fight whom nobody steers, as the player has chosen: 0 is good, 1 is average, and 2 is poor.
+    pub ease: i32,
     /// When it ends, once somebody has said so.
     pub ends: Option<f64>,
     pub can_talk: bool,
@@ -255,6 +257,7 @@ impl Mission {
             paths: Arc::default(),
             meets_props: [None; 4],
             advantage: 0,
+            ease: 2,
             ends: None,
             can_talk: true,
             cheers: true,

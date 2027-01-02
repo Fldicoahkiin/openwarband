@@ -73,8 +73,8 @@ impl Default for Options {
         Self {
             damage_to_player: 50,
             damage_to_friends: 75,
-            combat_ai: 1,
-            campaign_ai: 1,
+            combat_ai: 2,
+            campaign_ai: 2,
             combat_speed: 2,
             battle_size: 342,
             verbose_casualties: 0,
