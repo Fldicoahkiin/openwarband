@@ -10,6 +10,8 @@ mod cull;
 mod dds;
 mod frame;
 mod gpu;
+#[cfg(any(windows, test))]
+mod kept;
 mod lamps;
 mod picture;
 mod renderer;
@@ -35,7 +37,9 @@ pub use frame::{
     Technique, TechniqueId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder,
     Vertex, Visuals, VisualsId, from_highlight,
 };
-pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, Shown, adapters};
+pub use gpu::{
+    Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, Shown, adapters, keep_shaders_in,
+};
 pub use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
 pub use openwarband_visuals::{Effect as PackEffect, MOST_LAMPS, Pack, Preset, Problem};
 pub use renderer::{Over, PassReport, Renderer, Report, ScreenId};

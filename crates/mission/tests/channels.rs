@@ -118,6 +118,26 @@ fn an_action_gives_way_only_to_what_is_as_important() {
 }
 
 #[test]
+fn only_who_has_come_to_the_end_of_what_he_does_is_at_rest() {
+    let mut one = One::new();
+    let nothing = one.channel.rests();
+    assert!(nothing.is_some());
+    one.start("fall");
+    assert_eq!((one.channel.rests(), one.go(0.5), one.channel.rests()), (None, [0, 0, 0], None));
+    // What was there before has to be gone from the pose as well.
+    one.go(4.0);
+    let lies = one.channel.rests();
+    assert!(lies.is_some() && lies != nothing);
+    one.go(5.0);
+    assert_eq!(one.channel.rests(), lies);
+    // Whoever walks never is.
+    let mut other = One::new();
+    other.start("run_forward");
+    other.go(3.0);
+    assert_eq!(other.channel.rests(), None);
+}
+
+#[test]
 fn what_runs_once_leaves_the_channel_or_goes_on_to_the_next() {
     let mut one = One::new();
     one.start("strike");

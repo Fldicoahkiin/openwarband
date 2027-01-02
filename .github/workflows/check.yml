@@ -67,8 +67,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
-      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - run: rustup toolchain install "$RUST" --profile minimal --component clippy && rustup default "$RUST"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Some code is for Windows alone, and the job for clippy never sees it.
+      - if: runner.os == 'Windows'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
 
   windows-32:

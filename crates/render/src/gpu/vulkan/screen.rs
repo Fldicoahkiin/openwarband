@@ -87,6 +87,15 @@ pub(super) struct Presenter {
     pub swapchains: khr::swapchain::Device,
 }
 
+impl ScreenEntry {
+    pub(super) fn set_synced(&mut self, synced: bool) {
+        if self.synced != synced {
+            // The next picture makes a new chain.
+            (self.synced, self.asked) = (synced, [0; 2]);
+        }
+    }
+}
+
 impl Vulkan {
     fn presenter(&self) -> Result<&Presenter> {
         let none = || Error::Unsupported("windows with this Vulkan driver".into());

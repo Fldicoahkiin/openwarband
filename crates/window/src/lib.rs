@@ -3,6 +3,7 @@
 pub mod bench;
 pub mod blind;
 mod costs;
+mod display;
 pub mod draw;
 pub mod editing;
 mod errands;

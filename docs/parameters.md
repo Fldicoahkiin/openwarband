@@ -334,8 +334,14 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
+| `picture.borderless` | off |  | fixed in the program of the original | Over the whole screen, the game is a window without a border, and the screen stays as it is. Going to another program is quicker then. Without it, the screen takes the size of `picture.width` and `picture.height`. |
+| `picture.height` | 0 | 0, 16384 | fixed in the program of the original | The height that belongs to `picture.width`. |
 | `picture.performance` | 2 | 0, 2 | chosen for this engine | What the window tells about how fast the game runs: 0 nothing, 1 the pictures a second, 2 that and what the time and the memory go into. Ctrl+F10 turns to the next one. |
+| `picture.rate` | 90 | 0, 1000 | fixed in the program of the original | So many pictures a second at most, and 0 for as many as the computer can make. With `picture.vsync` the screen decides. |
 | `picture.shows` | 0 | 0, 7 | chosen for this engine | What is seen: 0 the picture, 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to. |
+| `picture.vsync` | off |  | fixed in the program of the original | Each picture waits until the screen takes one, so that none is torn. There are as many as the screen shows then. |
+| `picture.width` | 0 | 0, 16384 | fixed in the program of the original | How many pixels wide the screen is while the game has it to itself. With 0 here or for the height it is as wide and high as before. |
+| `picture.windowed` | on |  | fixed in the program of the original | The game runs in a window, and otherwise over the whole screen. Alt+Enter changes that. |
 
 <a id="proficiency_costs"></a>
 ## `proficiency_costs`

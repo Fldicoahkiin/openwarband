@@ -881,10 +881,16 @@ impl<'a> Drawer<'a> {
         Ok(())
     }
 
-    /// Lets another thread draw from here on what it is told, and show it in the window. With `period`, pictures are at
-    /// least so far apart.
-    pub(crate) fn let_paint(&mut self, period: Option<Duration>) -> Result<()> {
-        self.turn.let_paint(period)
+    /// Lets another thread draw from here on what it is told, and show it in the window.
+    pub(crate) fn let_paint(&mut self) -> Result<()> {
+        self.turn.let_paint()
+    }
+
+    /// Whether pictures wait for the screen from now on, and how far they are apart at least.
+    pub(crate) fn set_pace(&mut self, synced: bool, period: Option<Duration>) -> Result<()> {
+        self.turn.set_period(period);
+        let Easel { renderer, screen, .. } = self.turn.take();
+        Ok(screen.map_or(Ok(()), |screen| renderer.set_synced(screen, synced))?)
     }
 
     /// Tells the painter how everything is at this step, to which it gets in the time `span`.

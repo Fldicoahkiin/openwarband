@@ -749,7 +749,20 @@ impl Making<'_> {
         let Is::Table(items) = &value.kind else {
             return Err(wrong(value, "items", "a table", "表"));
         };
-        items.listed.iter().map(|item| text(item, "items", given, self.speech)).collect()
+        let own = items.listed.iter().map(|item| text(item, "items", given, self.speech));
+        let mut all = own.collect::<Answer<Vec<_>>>()?;
+        // One for each line that the screen is given under this name.
+        let lines = match items.get("each").map(|each| &each.kind) {
+            Some(Is::Text(name)) => given.get(name),
+            _ => None,
+        };
+        if let Some(Datum::Lines(lines)) = lines {
+            all.extend(lines.iter().filter_map(|line| match line.get("text")? {
+                Datum::Text(text) => Some(spaced(text)),
+                _ => None,
+            }));
+        }
+        Ok(all)
     }
 
     /// Makes what lies in a box: its own parts, and one for each line that it is given or has.

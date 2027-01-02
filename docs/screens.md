@@ -126,7 +126,7 @@ What a part can have:
 | `slider`, `number` | `change`, `least`, `most` | Which option or parameter it changes, and the least and the most. With a name that is not there it is grey |
 | `check` | `change` | On or off |
 | `input` | `write`, `most`, `secret`, `style` | A field for letters. What is written into it has the name `write` in the state of the page. How many letters it takes, stars in their place, and `style = "plate"` for the wide one of the character |
-| `choice`, `list` | `change`, `items` | One of several, turned over with arrows or chosen from a list that opens. The value is its place, from 0 |
+| `choice`, `list` | `change`, `items` | One of several, turned over with arrows or chosen from a list that opens. The value is its place, from 0. With `each = "sizes"` in `items`, each line of `sizes` that the page is given adds one more, with its `text` |
 | `view` | `size`, `person` | How large it is, and the number of a troop. Without anybody it is not there |
 | | `from`, `toward`, `fov` | Where the camera is, where it looks, and how many degrees it sees from below to above. He stands at `{ 0, 0, 0 }`, looks along +Y, and Z is up. In metres |
 | | `ambient`, `sun`, `shines` | The colour of the light from all sides and of the sun, and the way that it shines |

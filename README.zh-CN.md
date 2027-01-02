@@ -29,7 +29,7 @@ OpenWarband（简称 OWB，中文叫 Open 战团）是《骑马与砍杀：战�
 cargo run --release --bin openwarband-window -- --game "C:/Games/MountBlade Warband" --module Native
 ```
 
-`--game` 写你的游戏文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。打开的是主菜单，选自定义战斗。W A S D 走，鼠标转视角。按住左键往哪边移鼠标，就从哪边出手，松开挥出；右键格挡。按 Esc 放开鼠标。
+`--game` 写你的游戏文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。打开的是主菜单，选自定义战斗。W A S D 走，鼠标转视角。按住左键往哪边移鼠标，就从哪边出手，松开挥出；右键格挡。按 Esc 放开鼠标，按 Alt+Enter 切换全屏。
 
 只想走进一个场景，或者没有游戏也想试试：
 

@@ -126,7 +126,7 @@ return {
 | `slider`、`number` | `change`、`least`、`most` | 改的是哪个选项或参数，最小和最大。没有这个名称就是灰的 |
 | `check` | `change` | 开或关 |
 | `input` | `write`、`most`、`secret`、`style` | 写字的框。写进去的字在页面状态里叫 `write` 写的名称。最多几个字；用星号代替；`style = "plate"` 是角色那屏的宽框 |
-| `choice`、`list` | `change`、`items` | 从几项里选一项，用箭头翻或者打开来选。值是第几项，从 0 数 |
+| `choice`、`list` | `change`、`items` | 从几项里选一项，用箭头翻或者打开来选。值是第几项，从 0 数。`items` 里写 `each = "sizes"` 时，页面收到的 `sizes` 每行再加一项，文字是那一行的 `text` |
 | `view` | `size`、`person` | 多大，兵种编号。没有人就不出现 |
 | | `from`、`toward`、`fov` | 镜头在哪里，朝哪边看，上下能看到多少度。人站在 `{ 0, 0, 0 }`，面朝 +Y，Z 向上，单位是米 |
 | | `ambient`、`sun`、`shines` | 环境光和太阳的颜色，太阳往哪边照 |

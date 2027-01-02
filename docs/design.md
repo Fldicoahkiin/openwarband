@@ -150,7 +150,7 @@ One thread at a time uses a renderer, and in Rust it can be handed from one to a
 
 Creating a resource copies its data to memory the GPU can read, and the uploads go out with the next frame, so loading can be spread over as many frames as you like. Up to two frames are in flight. Buffers that change every frame keep one copy per frame in flight, and a write replaces the whole contents. A destroyed resource stays alive until the frames that may use it have finished.
 
-Creating the renderer compiles every shader: about 0.1 s with Vulkan once the driver has them in its cache and 0.5 s before, and 1 s with Direct3D 11. Do that on a loading screen.
+Creating the renderer compiles every shader: about 0.1 s with Vulkan once the driver has them in its cache and 0.5 s before, and 1 s with Direct3D 11. Do that on a loading screen. Drivers for Vulkan keep what they have compiled, and Direct3D 11 does not. For that, a program can name a folder with `keep_shaders_in`: compiled shaders go there, and are read again as long as their text stays the same. The engine uses `openwarband/shaders`.
 
 A shared Direct3D 11 target is a `D3D11_RESOURCE_MISC_SHARED` texture. The renderer either creates it and returns the handle, or opens a handle that you made. The Vulkan backend has the same two calls and reports them as unsupported; `VK_KHR_external_memory_win32` can import the same handles.
 

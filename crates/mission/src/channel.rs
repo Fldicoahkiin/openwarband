@@ -99,6 +99,14 @@ pub struct Channel {
     shows: Option<(u16, u8)>,
 }
 
+/// The end of an action, see [`Channel::rests`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rest {
+    action: Option<u16>,
+    part: u8,
+    shows: Option<(u16, u8)>,
+}
+
 impl Channel {
     pub fn action(&self) -> Option<u16> {
         self.action
@@ -132,6 +140,12 @@ impl Channel {
     /// How much of the pose is its own by now, and not that from before: from 0 to 1.
     pub fn share(&self) -> f32 {
         if self.time < self.blend { self.time / self.blend } else { 1.0 }
+    }
+
+    /// What is seen of an action that has come to its end and stays there, or of none. Nothing as long as anything moves.
+    pub fn rests(&self) -> Option<Rest> {
+        let is_still = self.action.is_none() || self.stays && self.share() >= 1.0;
+        is_still.then_some(Rest { action: self.action, part: self.part, shows: self.shows })
     }
 
     /// The same, as if it had come in completely.

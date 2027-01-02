@@ -7,6 +7,10 @@ use openwarband_table::Given;
 
 /// The options of the original stand under this name in the settings, where plugins have theirs.
 const OPTIONS: &str = "options";
+/// The line of the screen for the size of the picture, and the parameters that it changes.
+const SIZE: &str = "picture.size";
+const WIDTH: &str = "picture.width";
+const HEIGHT: &str = "picture.height";
 
 impl Host {
     /// Hands the options that the player has set before to the module.
@@ -33,12 +37,26 @@ impl Host {
             let all = world.parameters.iter();
             all.map(|present| (present.name().to_string(), present.value)).collect()
         };
+        let sizes = world.sizes.clone();
         let Some(module) = &mut world.module else { return };
         let own = module.machine.options.all().into_iter();
         let own = own.map(|(name, value)| (name.to_owned(), value as f64));
         let numbers = parameters.into_iter().chain(own);
         let mut data: Data = numbers.map(|(name, value)| (name, Datum::Number(value))).collect();
         data.insert("keys".into(), Datum::Lines(module.keys_shown()));
+        // What the screen can show, and which of that it does: the first one is what it shows outside of the game.
+        let number = |name: &str| match data.get(name) {
+            Some(Datum::Number(number)) => *number as u32,
+            _ => 0,
+        };
+        let now = [number(WIDTH), number(HEIGHT)];
+        let at = sizes.iter().position(|size| *size == now).map_or(0, |at| at + 1);
+        let line = |[width, height]: &[u32; 2]| {
+            [("text".to_owned(), Datum::Text(format!("{width} x {height}")))].into()
+        };
+        let lines = sizes.iter().map(line).collect();
+        data.insert("sizes".into(), Datum::Lines(lines));
+        data.insert(SIZE.into(), Datum::Number(at as f64));
         module.given = data;
     }
 
@@ -47,7 +65,16 @@ impl Host {
         let chosen = {
             let mut world = self.world_mut();
             let Some(module) = &mut world.module else { return };
-            std::mem::take(&mut module.chosen)
+            let chosen = std::mem::take(&mut module.chosen);
+            let size = |at: f64| (at as usize).checked_sub(1).and_then(|at| world.sizes.get(at));
+            let each = |(name, value): (String, f64)| match name == SIZE {
+                true => {
+                    let [width, height] = size(value).copied().unwrap_or_default().map(f64::from);
+                    vec![(WIDTH.to_owned(), width), (HEIGHT.to_owned(), height)]
+                }
+                false => vec![(name, value)],
+            };
+            chosen.into_iter().flat_map(each).collect::<Vec<_>>()
         };
         for (name, value) in chosen {
             let own = {

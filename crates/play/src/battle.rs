@@ -7,8 +7,9 @@ use crate::{
 };
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rulebook,
-    STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_hard, each_mut,
+    AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rest,
+    Rulebook, STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_hard,
+    each_mut,
     melee::{self, Chooses},
 };
 use openwarband_script::{Keys, Machine, Pressed, Stage};
@@ -68,6 +69,8 @@ struct Shown {
     /// The step of the last pose, and how many steps he takes from the one before to it.
     posed: u64,
     takes: u64,
+    /// What he was doing in it and where he looked, if nothing of him moved any more.
+    still: Option<([Rest; 2], Vec2)>,
 }
 
 impl Shown {
@@ -76,6 +79,12 @@ impl Shown {
         self.poses.swap(0, 1);
         self.poses[1] = Arc::new(bones);
         (self.posed, self.takes) = (step, takes);
+    }
+
+    /// The same one in the pose that he has already.
+    fn stay(&mut self, step: u64) {
+        self.poses[0] = self.poses[1].clone();
+        (self.posed, self.takes) = (step, 1);
     }
 
     /// Where he is `part` of the way from the step before to this one.
@@ -528,6 +537,14 @@ impl Battle {
             }
             let doing = &agents.doing[id];
             let look = Vec2::new(doing.twist, agents.bodies[id].look.y);
+            // The fallen lie where they are, and there are many of them in the end.
+            let turns = agents.extras(id).is_some_and(|own| !own.bones.is_empty());
+            let [legs, arms] = &doing.channels;
+            let still = legs.rests().zip(arms.rests()).filter(|_| !turns);
+            let still = still.map(|(legs, arms)| ([legs, arms], look));
+            if let Some(own) = shown.as_mut().filter(|own| still.is_some() && own.still == still) {
+                return own.stay(steps);
+            }
             let actions = &mission.rules.actions;
             figure.skeleton.pose(actions, &figure.clips, &doing.channels, look, pose);
             let mut bones = figure.skeleton.places(pose);
@@ -535,13 +552,16 @@ impl Battle {
             let far = eye.map_or(0.0, |eye| eye.distance(at));
             let takes = 1 + ((far / POSE_LASTS.0) as u64).min(POSE_LASTS.1 - 1);
             match shown {
-                Some(own) => own.pose(bones, steps, takes),
+                Some(own) => {
+                    own.pose(bones, steps, takes);
+                    own.still = still;
+                }
                 // Not all who have come in the same step take their poses in the same ones.
                 None => {
                     let posed = steps - (id as u64 % takes).min(steps);
                     let bones = Arc::new(bones);
                     let poses = [bones.clone(), bones];
-                    *shown = Some(Shown { places: [place; 2], poses, posed, takes });
+                    *shown = Some(Shown { places: [place; 2], poses, posed, takes, still });
                 }
             }
         });
@@ -906,7 +926,7 @@ mod tests {
         let bones = |step: u64| vec![Affine3A::from_translation(Vec3::X * step as f32)];
         let places = [Affine3A::IDENTITY; 2];
         let poses = [6, 10].map(|step| Arc::new(bones(step)));
-        let mut own = Shown { places, poses, posed: 10, takes: 4 };
+        let mut own = Shown { places, poses, posed: 10, takes: 4, still: None };
         let mut was = 6.0;
         for step in 10..30 {
             if step - own.posed == 4 {

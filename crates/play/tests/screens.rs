@@ -332,6 +332,43 @@ fn what_the_player_chooses_on_the_options_goes_to_the_engine_and_is_kept() {
 }
 
 #[test]
+fn a_size_of_the_screen_is_chosen_from_those_that_it_has() {
+    let folder = Folder::new("screens-sizes");
+    folder.write(
+        "modules/Small/screens/options.lua",
+        "return { { \"choice\", change = \"picture.size\", at = { 500, 300 },\n\
+         items = { \"As it is\", each = \"sizes\" } } }",
+    );
+    let settings = folder.0.join("settings.json");
+    let game = || {
+        module().write(&folder.0.join("modules/Small"));
+        let mut play = game_with(&folder, Some(settings.clone()));
+        play.plugins.world_mut().sizes = vec![[1280, 720], [1920, 1080]];
+        play.plugins.refresh();
+        play
+    };
+    let size = |play: &Play| {
+        let world = play.plugins.world();
+        ["picture.width", "picture.height"].map(|name| world.parameters.value(name))
+    };
+    let shown = |play: &Play| {
+        let mut world = play.plugins.world_mut();
+        let read = world.module.as_mut().unwrap().reading().unwrap();
+        let list = read.handles.iter().find(|handle| handle.name == "picture.size").unwrap();
+        list.items[list.value as usize].clone()
+    };
+    let (left, right) = ([340.0, 305.0], [625.0, 305.0]);
+    let mut play = game();
+    click(&mut play, line(5));
+    assert_eq!((size(&play), shown(&play).as_str()), ([0.0, 0.0], "As it is"));
+    click(&mut play, left);
+    assert_eq!((size(&play), shown(&play).as_str()), ([1920.0, 1080.0], "1920 x 1080"));
+    assert_eq!(size(&game()), [1920.0, 1080.0]);
+    click(&mut play, right);
+    assert_eq!((size(&play), shown(&play).as_str()), ([0.0, 0.0], "As it is"));
+}
+
+#[test]
 fn a_saved_game_goes_on_and_a_damaged_one_says_why_not() {
     let folder = Folder::new("screens-saves");
     folder.write(

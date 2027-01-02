@@ -2039,6 +2039,12 @@ impl Device for Vulkan {
         self.show_texture(screen, texture, waits)
     }
 
+    fn set_synced(&mut self, screen: Screen, synced: bool) -> Result<()> {
+        let entry = self.screens.get_mut(screen.0).and_then(Option::as_mut);
+        entry.ok_or_else(|| missing("screen"))?.set_synced(synced);
+        Ok(())
+    }
+
     fn destroy_screen(&mut self, screen: Screen) {
         if let Some(entry) = self.screens.remove(screen.0).flatten() {
             self.free_screen(entry);

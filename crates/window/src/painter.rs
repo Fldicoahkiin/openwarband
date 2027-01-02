@@ -9,7 +9,7 @@ use parking_lot::{ArcMutexGuard, Condvar, Mutex, RawMutex};
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -75,6 +75,8 @@ struct Studio {
     wanted: AtomicUsize,
     board: Mutex<Board>,
     news: Condvar,
+    /// Nanoseconds from one picture to the next at least.
+    period: AtomicU64,
 }
 
 impl Studio {
@@ -117,6 +119,7 @@ impl Turn {
             wanted: AtomicUsize::new(0),
             board: Mutex::default(),
             news: Condvar::new(),
+            period: AtomicU64::new(0),
         };
         Self { studio: Arc::new(studio), held: None, painter: None }
     }
@@ -140,11 +143,17 @@ impl Turn {
         self.held = None;
     }
 
-    /// Lets another thread paint from here on what it is told. With `period`, its pictures are at least so far apart.
-    pub fn let_paint(&mut self, period: Option<Duration>) -> Result<()> {
+    /// Pictures are at least so far apart from now on.
+    pub fn set_period(&self, period: Option<Duration>) {
+        let period = period.unwrap_or_default().as_nanos() as u64;
+        self.studio.period.store(period, Ordering::Relaxed);
+    }
+
+    /// Lets another thread paint from here on what it is told.
+    pub fn let_paint(&mut self) -> Result<()> {
         let studio = self.studio.clone();
         let thread = std::thread::Builder::new().name("openwarband painter".into());
-        let painter = thread.spawn(move || paint(&studio, period));
+        let painter = thread.spawn(move || paint(&studio));
         self.painter = Some(painter.context("no thread to paint with")?);
         Ok(())
     }
@@ -203,9 +212,10 @@ impl Last {
     }
 }
 
-fn paint(studio: &Studio, period: Option<Duration>) {
+fn paint(studio: &Studio) {
     let mut between = Between::default();
     let mut last: Option<Last> = None;
+    let mut next = Instant::now();
     while let Some(told) = studio.told() {
         let begun = Instant::now();
         let way = told.way(begun);
@@ -278,10 +288,11 @@ fn paint(studio: &Studio, period: Option<Duration>) {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        let period = if is_hidden { Some(HIDDEN) } else { period };
-        if let Some(rest) = period.and_then(|period| period.checked_sub(begun.elapsed())) {
-            std::thread::sleep(rest);
-        }
+        let period = Duration::from_nanos(studio.period.load(Ordering::Relaxed));
+        let period = if is_hidden { period.max(HIDDEN) } else { period };
+        // One that came late is not made up for.
+        next = (next + period).max(begun);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
     }
 }
 

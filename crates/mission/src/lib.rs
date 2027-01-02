@@ -40,7 +40,7 @@ pub use agents::{
     Able, Act, AgentId, Agents, Arrival, Attack, Body, CARRIES, Carried, Defence, Doing, Factors,
     Frame, Gear, ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
 };
-pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
+pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Rest, Start};
 pub use extras::{Extras, MESHES, MOST_CHANGED, MOST_CHANGED_OF_ALL, Meshed, TURNS, Turn};
 pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, How, Swing, Way};
 pub use hands::{Carry, Draws, Handled, PutsAway};

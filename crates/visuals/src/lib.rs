@@ -22,7 +22,7 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
 /// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 10] = [
+pub static PARAMETERS: [EngineParameter; 16] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -60,6 +60,39 @@ pub static PARAMETERS: [EngineParameter; 10] = [
         say!(
             "What is seen: 0 the picture, 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to.",
             "看什么：0 画面，1 远近，2 表面朝哪边，3 怎样移动，4 能投影的灯照出的光，5 太阳照得到的地方，6 四周的光有多少照进来，7 灯照得到的地方。"
+        )
+    }),
+    EngineParameter::switch("picture.windowed", true, Origin::Program, || {
+        say!(
+            "The game runs in a window, and otherwise over the whole screen. Alt+Enter changes that.",
+            "在窗口里运行，关掉就铺满整个屏幕。按 Alt+Enter 也能切换。"
+        )
+    }),
+    EngineParameter::switch("picture.borderless", false, Origin::Program, || {
+        say!(
+            "Over the whole screen, the game is a window without a border, and the screen stays as it is. Going to another program is quicker then. Without it, the screen takes the size of `picture.width` and `picture.height`.",
+            "铺满屏幕时用没有边框的窗口，屏幕本身不变，切到别的程序更快。关掉时，屏幕换成 `picture.width` 和 `picture.height` 的分辨率。"
+        )
+    }),
+    EngineParameter::whole("picture.width", 0.0, [0.0, 16384.0], Origin::Program, || {
+        say!(
+            "How many pixels wide the screen is while the game has it to itself. With 0 here or for the height it is as wide and high as before.",
+            "游戏独占屏幕时，屏幕宽多少像素。这里或者高是 0 时，宽和高都照桌面的。"
+        )
+    }),
+    EngineParameter::whole("picture.height", 0.0, [0.0, 16384.0], Origin::Program, || {
+        say!("The height that belongs to `picture.width`.", "和 `picture.width` 配成一对的高。")
+    }),
+    EngineParameter::switch("picture.vsync", false, Origin::Program, || {
+        say!(
+            "Each picture waits until the screen takes one, so that none is torn. There are as many as the screen shows then.",
+            "每张画面都等屏幕刷新再换，画面不会撕裂。每秒多少帧就由屏幕决定。"
+        )
+    }),
+    EngineParameter::whole("picture.rate", 90.0, [0.0, 1000.0], Origin::Program, || {
+        say!(
+            "So many pictures a second at most, and 0 for as many as the computer can make. With `picture.vsync` the screen decides.",
+            "每秒最多多少帧，0 是能画多少画多少。开着 `picture.vsync` 时由屏幕决定。"
         )
     }),
     EngineParameter::whole("picture.performance", 2.0, [0.0, 2.0], Origin::Engine, || {
