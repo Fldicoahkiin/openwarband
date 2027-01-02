@@ -270,7 +270,7 @@ const PARAMETERS: Text = Text {
 
 [README](../README.md) · [Plugins in Lua](script.md) · **Parameters** · [All functions](script-api.md) · [中文](zh-CN/parameters.md)
 
-Written by the engine from the lists in its code. Each value here can be changed while a game runs. At first it is as in the original, wherever the original has it.
+Written by the engine from the lists in its code. Each value here can be changed while a game runs. The table says where it comes from at first. What is measured or not compared yet may be different in the original, above all in modules with other settings than Native.
 
 | Who | How |
 |---|---|
@@ -285,7 +285,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 [README](../../README.zh-CN.md) · [Lua 插件](script.md) · **参数** · [全部函数](script-api.md) · [English](../parameters.md)
 
-这一页由引擎按代码里的清单写出来。这里的每个值都可以在游戏运行时改。原版有的，开始时都和原版一样。
+这一页由引擎按代码里的清单写出来。这里的每个值都可以在游戏运行时改。表里写明开始时的值从哪里来：写着“量出来的”和“还没有照原版核对”的，可能和原版不同，尤其是设置和 Native 不一样的模组。
 
 | 谁 | 怎样改 |
 |---|---|
@@ -326,9 +326,7 @@ pub fn parameter_page(parameters: &Parameters, language: Language) -> String {
                 (known.start.to_string(), format!("{least}, {most}"))
             }
         };
-        // Whoever changes a value does not have to know which ones are still guesses.
-        let origin = if known.origin == Origin::Unknown { Origin::Engine } else { known.origin };
-        let (origin, text) = (origin.text(), known.text());
+        let (origin, text) = (known.origin.text(), known.text());
         let (origin, text) = (origin.pick(language), text.pick(language));
         writeln!(out, "| `{}` | {start} | {limits} | {origin} | {text} |", known.name)
             .expect("into memory");

@@ -82,73 +82,73 @@ pub static PARAMETERS: [Parameter; 43] = [
         Origin::File("module.ini", "map_max_elevation"),
         || say!("The same at most: this is straight down.", "最多向下看多少，这个数是正上方往下。"),
     ),
-    Parameter::number("map.first_distance", 5.0, [0.01, 10_000.0], Origin::Engine, || {
+    Parameter::number("map.first_distance", 5.0, [0.01, 10_000.0], Origin::Program, || {
         say!("The same at the beginning.", "一开始是多少。")
     }),
-    Parameter::number("map.far", 300.0, [1.0, 10_000.0], Origin::Engine, || {
+    Parameter::number("map.far", 300.0, [1.0, 10_000.0], Origin::Program, || {
         say!("Units from the eye to the end of what is drawn.", "从眼睛起，画到多少个单位远。")
     }),
-    Parameter::number("map.fov", 40.0, [5.0, 150.0], Origin::Engine, || {
+    Parameter::number("map.fov", 40.0, [5.0, 150.0], Origin::Program, || {
         say!(
             "Degrees that the picture shows from its lower to its upper edge.",
             "画面从下到上看到多少度。"
         )
     }),
-    Parameter::number("map.above", 1.0, [0.0, 100.0], Origin::Engine, || {
+    Parameter::number("map.above", 1.0, [0.0, 100.0], Origin::Program, || {
         say!(
             "Units above the party that the view follows, where it looks.",
             "镜头看着它跟的队伍上面多少个单位高的地方。"
         )
     }),
-    Parameter::number("map.tilt", 0.23, [0.0, FRAC_PI_2], Origin::Engine, || {
+    Parameter::number("map.tilt", 0.23, [0.0, FRAC_PI_2], Origin::Program, || {
         say!(
             "Radians by which the view looks down, before what its distance adds.",
             "镜头向下看多少弧度，还要加上下一项。"
         )
     }),
-    Parameter::number("map.tilt_by_distance", 0.014, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.tilt_by_distance", 0.014, [0.0, 10.0], Origin::Program, || {
         say!("Radians that each unit of its distance adds.", "离得每远一个单位再加多少弧度。")
     }),
-    Parameter::number("map.slide", 10.0, [0.0, 10_000.0], Origin::Engine, || {
+    Parameter::number("map.slide", 10.0, [0.0, 10_000.0], Origin::Program, || {
         say!(
             "How fast W, A, S and D move the view: as if it were so many units farther away than it is.",
             "用 W、A、S、D 移动镜头的快慢：离得越远移得越快，算的时候多加这么多个单位。"
         )
     }),
-    Parameter::number("map.wheel", 0.2, [0.0, 0.9], Origin::Engine, || {
+    Parameter::number("map.wheel", 0.2, [0.0, 0.9], Origin::Program, || {
         say!(
             "The share of its distance that a turn of the wheel brings the view nearer or farther.",
             "滚轮滚一下，镜头拉近或拉远自己距离的几分之几。"
         )
     }),
-    Parameter::number("map.turn", 0.2217, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.turn", 0.2217, [0.0, 10.0], Origin::Program, || {
         say!(
             "How much each point that the pointer goes to the side turns the view, while the right button is down.",
             "按住右键往旁边拖，指针每走一个像素，镜头转多少。"
         )
     }),
-    Parameter::number("map.turn_keys", 1.1, [0.0, 100.0], Origin::Engine, || {
+    Parameter::number("map.turn_keys", 1.1, [0.0, 100.0], Origin::Program, || {
         say!("The same for 1 and 3 of the number pad.", "按住小键盘的 1 或 3 时转多少。")
     }),
-    Parameter::number("map.push", 0.1, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.push", 0.1, [0.0, 10.0], Origin::Program, || {
         say!(
             "How much it turns, or comes nearer, for each point that the mouse goes on beyond an edge of the window.",
             "指针贴着窗口边缘还往外推，每推一个像素，镜头转多少或拉近拉远多少。"
         )
     }),
-    Parameter::number("map.reach", 0.3, [0.0, 100.0], Origin::Engine, || {
+    Parameter::number("map.reach", 0.3, [0.0, 100.0], Origin::Program, || {
         say!(
             "How near a party has to be to where he points, for him to point at it. In units.",
             "指针离队伍多近时算指着它，按地图的单位。"
         )
     }),
-    Parameter::number("map.reach_town", 0.6, [0.0, 100.0], Origin::Engine, || {
+    Parameter::number("map.reach_town", 0.6, [0.0, 100.0], Origin::Program, || {
         say!(
             "The same for towns, castles, villages and others that stay where they are.",
             "指着城镇、城堡、村庄这类不会动的地方时，要多近。"
         )
     }),
-    Parameter::number("map.hurry", 10.0, [1.0, 100.0], Origin::Engine, || {
+    Parameter::number("map.hurry", 10.0, [1.0, 100.0], Origin::Program, || {
         say!(
             "How many times faster time goes while Space and Ctrl are down together.",
             "同时按住空格和 Ctrl 时，时间快几倍。"
@@ -166,7 +166,7 @@ pub static PARAMETERS: [Parameter; 43] = [
             )
         },
     ),
-    Parameter::number("map.ground_reach", 10.0, [0.1, 1000.0], Origin::Engine, || {
+    Parameter::number("map.ground_reach", 10.0, [0.1, 1000.0], Origin::Program, || {
         say!("Units that a texture of the ground reaches.", "地面的一张贴图铺多少个单位。")
     }),
     Parameter::number(
@@ -233,10 +233,10 @@ pub static PARAMETERS: [Parameter; 43] = [
         Origin::File("module.ini", "map_river_speed_y"),
         || say!("The same along its height.", "沿自己的高移动多少。"),
     ),
-    Parameter::number("map.trees", 1.0, [0.0, 20.0], Origin::Engine, || {
+    Parameter::number("map.trees", 1.0, [0.0, 20.0], Origin::Program, || {
         say!("Trees on each triangle of forest.", "树林的每个三角形上有几棵树。")
     }),
-    Parameter::number("map.tree_size", 1.0, [0.01, 100.0], Origin::Engine, || {
+    Parameter::number("map.tree_size", 1.0, [0.01, 100.0], Origin::Program, || {
         say!("How large a tree is, compared with its mesh.", "一棵树有多大，和它的网格相比。")
     }),
     Parameter::whole(
@@ -272,7 +272,7 @@ pub static PARAMETERS: [Parameter; 43] = [
         Origin::File("module.ini", "map_desert_tree_types"),
         || say!("The same from `desert_tree_a` on.", "从 `desert_tree_a` 起用几种。"),
     ),
-    Parameter::number("map.gait", 2.3, [0.0, 100.0], Origin::Engine, || {
+    Parameter::number("map.gait", 2.3, [0.0, 100.0], Origin::Program, || {
         say!(
             "How often the legs of whoever walks go round in a second.",
             "走路的图标每秒迈几轮步子。"

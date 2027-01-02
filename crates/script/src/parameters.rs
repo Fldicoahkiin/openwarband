@@ -4,7 +4,7 @@ use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
 pub static PARAMETERS: [Parameter; 36] = [
-    Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
+    Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Program, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
             "没有任何力量和技能时的生命值。每点力量加一。"
@@ -20,7 +20,7 @@ pub static PARAMETERS: [Parameter; 36] = [
         Origin::File("skills.txt", "skl_ironflesh"),
         || say!("What each level of ironflesh adds to it.", "铁骨每一级加多少生命值。"),
     ),
-    Parameter::whole("troop.baggage", 30.0, [0.0, 1000.0], Origin::Measured, || {
+    Parameter::whole("troop.baggage", 30.0, [0.0, 1000.0], Origin::Program, || {
         say!("Places for baggage without any skill.", "没有技能时随身能放多少格物品。")
     }),
     Parameter::whole("troop.baggage_of_soldiers", 90.0, [0.0, 1000.0], Origin::Program, || {
@@ -52,13 +52,13 @@ pub static PARAMETERS: [Parameter; 36] = [
         Origin::File("skills.txt", "skl_weapon_master"),
         || say!("What each level of weapon master adds to it.", "武器掌握每一级加多少。"),
     ),
-    Parameter::whole("troop.first_attributes", 4.0, [0.0, 1000.0], Origin::Measured, || {
+    Parameter::whole("troop.first_attributes", 4.0, [0.0, 1000.0], Origin::Program, || {
         say!(
             "Points for attributes that a new character has. For skills he has as many as his intelligence.",
             "新人物有几点属性点。技能点和他的智力一样多。"
         )
     }),
-    Parameter::whole("troop.first_proficiencies", 10.0, [0.0, 1000.0], Origin::Measured, || {
+    Parameter::whole("troop.first_proficiencies", 10.0, [0.0, 1000.0], Origin::Program, || {
         say!("Weapon points that a new character has.", "新人物有几点武器点。")
     }),
     Parameter::whole(
@@ -304,7 +304,7 @@ macro_rules! levels {
                 concat!("level.", $level),
                 $experience as f64,
                 [0.0, 1e15],
-                Origin::Measured,
+                Origin::Program,
                 || say!("The experience that this level needs.", "升到这一级要多少经验。"),
             ),
         )*];
@@ -313,6 +313,7 @@ macro_rules! levels {
     };
 }
 
+// The numbers of the program have 32 bits, so that the large ones are not quite even.
 levels! {
     2 600,
     3 1_360,
@@ -380,22 +381,22 @@ levels! {
 
 /// What counts on the map.
 pub static MAP: [Parameter; 26] = [
-    Parameter::number("map.speed", 2.6, [0.01, 100.0], Origin::Engine, || {
+    Parameter::number("map.speed", 2.6, [0.01, 100.0], Origin::Program, || {
         say!(
             "How fast parties are on the map. How that hangs on their people is said in [the map](map.md#speed).",
             "队伍在大地图上走多快。和人数、骑术等的关系见[大地图](map.md#speed)。"
         )
     }),
-    Parameter::number("map.speed_load", 0.007, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.speed_load", 0.007, [0.0, 10.0], Origin::Program, || {
         say!(
             "How much slower a party gets with each kilogram of goods that one of its people has to carry.",
             "队伍里每个人每多背一千克货物慢多少。"
         )
     }),
-    Parameter::number("map.speed_ship", 15.0, [0.01, 1000.0], Origin::Engine, || {
+    Parameter::number("map.speed_ship", 15.0, [0.01, 1000.0], Origin::Program, || {
         say!("Units that a ship goes in an hour.", "船一小时走多远。")
     }),
-    Parameter::number("map.speed_night", 0.6, [0.01, 10.0], Origin::Engine, || {
+    Parameter::number("map.speed_night", 0.6, [0.01, 10.0], Origin::Program, || {
         say!("The share of the speed that is left at night.", "夜里的速度是白天的几成。")
     }),
     Parameter::number(
@@ -419,28 +420,28 @@ pub static MAP: [Parameter; 26] = [
         Origin::File("skills.txt", "skl_spotting"),
         || say!("What each level of spotting adds.", "侦察每一级多看多少。"),
     ),
-    Parameter::number("map.sight_night", 0.5, [0.01, 10.0], Origin::Engine, || {
+    Parameter::number("map.sight_night", 0.5, [0.01, 10.0], Origin::Program, || {
         say!("The share of that which is left at night.", "夜里能看到白天的几成远。")
     }),
-    Parameter::number("map.battle_first", 0.1, [0.0, 1000.0], Origin::Engine, || {
+    Parameter::number("map.battle_first", 0.1, [0.0, 1000.0], Origin::Program, || {
         say!(
             "Hours until the first round of a battle among others.",
             "别人之间的战斗开始后几小时打第一轮。"
         )
     }),
-    Parameter::number("map.battle_round", 0.36, [0.01, 1000.0], Origin::Engine, || {
+    Parameter::number("map.battle_round", 0.36, [0.01, 1000.0], Origin::Program, || {
         say!("Hours from one round to the next, at least.", "以后两轮之间最少隔几小时。")
     }),
-    Parameter::number("map.battle_round_varies", 0.36, [0.0, 1000.0], Origin::Engine, || {
+    Parameter::number("map.battle_round_varies", 0.36, [0.0, 1000.0], Origin::Program, || {
         say!("How many more it can be.", "最多再多几小时。")
     }),
-    Parameter::number("map.battle_falls", 3.0, [0.0, 1000.0], Origin::Engine, || {
+    Parameter::number("map.battle_falls", 3.0, [0.0, 1000.0], Origin::Program, || {
         say!(
             "How easily a blow in such a battle fells somebody: the chance is this, divided by 15 and three quarters of his level. For heroes it is divided by 10 more.",
             "这种战斗里一次打击打倒人的机会，等于这个数除以“15 加上四分之三的等级”，英雄再加 10。"
         )
     }),
-    Parameter::number("map.begins", 6.0, [0.0, 24.0], Origin::Engine, || {
+    Parameter::number("map.begins", 6.0, [0.0, 24.0], Origin::Program, || {
         say!("The hour of the day at which a campaign begins.", "战役从一天的几点开始。")
     }),
     Parameter::number(
@@ -464,37 +465,37 @@ pub static MAP: [Parameter; 26] = [
         Origin::File("module.ini", "time_multiplier"),
         || say!("Hours that pass on the map in a second.", "大地图上一秒过几个小时。"),
     ),
-    Parameter::number("map.ground.steppe", 1.0, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.steppe", 1.0, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in steppe.", "在草原上是几成速度。")
     }),
-    Parameter::number("map.ground.plain", 1.0, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.plain", 1.0, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in plains.", "在平原上是几成速度。")
     }),
-    Parameter::number("map.ground.snow", 1.0, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.snow", 1.0, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in snow.", "在雪地上是几成速度。")
     }),
-    Parameter::number("map.ground.desert", 1.0, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.desert", 1.0, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in desert.", "在沙漠上是几成速度。")
     }),
-    Parameter::number("map.ground.bridge", 1.0, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.bridge", 1.0, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in bridges.", "在桥上是几成速度。")
     }),
-    Parameter::number("map.ground.mountain_forest", 0.0, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.mountain_forest", 0.0, [0.0, 10.0], Origin::Unknown, || {
         say!(
             "The share of the speed in woods in the mountains. Nobody can go where it is 0.",
             "在山林上是几成速度。0 是走不进去。"
         )
     }),
-    Parameter::number("map.ground.steppe_forest", 0.7, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.steppe_forest", 0.7, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in woods in the steppe.", "在草原上的树林上是几成速度。")
     }),
-    Parameter::number("map.ground.forest", 0.7, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.forest", 0.7, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in woods.", "在树林上是几成速度。")
     }),
-    Parameter::number("map.ground.snow_forest", 0.7, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.snow_forest", 0.7, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in woods in the snow.", "在雪地里的树林上是几成速度。")
     }),
-    Parameter::number("map.ground.desert_forest", 0.7, [0.0, 10.0], Origin::Engine, || {
+    Parameter::number("map.ground.desert_forest", 0.7, [0.0, 10.0], Origin::Program, || {
         say!("The share of the speed in woods in the desert.", "在沙漠里的树林上是几成速度。")
     }),
 ];

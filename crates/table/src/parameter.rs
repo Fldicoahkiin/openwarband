@@ -89,7 +89,8 @@ pub enum Form {
 /// Where the first value of a parameter comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
-    /// With it, people and things behave as was measured in the original, see `docs/measurements.md`.
+    /// It was measured in the original, see `docs/measurements.md`. That covers only what was measured: the rule of the
+    /// original has to take its place.
     Measured,
     /// A file of the original and the name in it. A module that has the file brings a value of its own.
     File(&'static str, &'static str),
@@ -99,7 +100,7 @@ pub enum Origin {
     Engine,
     /// A pack that changes the picture has brought it along.
     Pack,
-    /// The original has something like it, but nobody has found out what it is yet.
+    /// The original has something like it, and nobody has compared the two yet.
     Unknown,
 }
 
@@ -107,7 +108,7 @@ impl Origin {
     pub fn text(self) -> Words {
         match self {
             Self::Measured => {
-                say!("set after measurements of the original", "照原版量出来的结果定的")
+                say!("measured, its rule is still missing", "量出来的，还没有换成规则")
             }
             Self::File(file, name) => {
                 say!("`{name}` in `{file}` of the original", "原版 `{file}` 里的 `{name}`")
@@ -118,7 +119,7 @@ impl Origin {
             Self::Engine => say!("chosen for this engine", "引擎自己定的"),
             Self::Pack => say!("chosen by a visual pack", "画面包定的"),
             Self::Unknown => {
-                say!("a guess, the original is not known yet", "先这样写，还不知道原版是多少")
+                say!("not compared with the original yet", "还没有照原版核对")
             }
         }
     }
