@@ -269,7 +269,7 @@ mission/shoot.rs	LONG	said ranged#flight	80
 mission/shoot.rs	NEARLY	said ranged#reload	0.8
 mission/shoot.rs	STICKS	said ranged#stuck	0.02 0.12
 mission/shoot.rs	THICK	said ranged#flight	0.01
-mission/shoot.rs	aims	open ai_combat#shooting	0.1 0.1 0.1 0.8
+mission/shoot.rs	aims	open ai_combat#shooting	3.0 0.1 0.1 0.1 0.1 0.8
 mission/shoot.rs	can_load	said ranged#reload	0.1
 mission/shoot.rs	carried_at	said tables/item_capabilities#carry	22 numbers, e04bc69f
 mission/shoot.rs	fly	own search	

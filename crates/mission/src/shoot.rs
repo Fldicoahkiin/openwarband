@@ -1136,8 +1136,13 @@ impl Shooting {
     pub(crate) fn aims(&self, shots: &[Option<[f32; 3]>; LANES]) -> [Option<(f32, f32)>; LANES] {
         let of = |which: usize| shots.map(|shot| shot.map_or(0.0, |shot| shot[which]));
         let [speed, far, higher] = [0, 1, 2].map(of);
+        // It falls by about as much as this on its way, so that the first try is mostly good enough.
+        let falls = |n: usize| {
+            let slows = 1.0 + self.friction * far[n] * 2.0 / 3.0;
+            GRAVITY * far[n] * slows / (2.0 * speed[n] * speed[n]).max(0.1)
+        };
         let mut angle: [f32; LANES] =
-            std::array::from_fn(|n| f32::atan2(higher[n], far[n].max(0.1)));
+            std::array::from_fn(|n| f32::atan2(higher[n], far[n].max(0.1)) + falls(n));
         let mut goes_on = shots.map(|shot| shot.is_some());
         let mut out = [None; LANES];
         for _ in 0..6 {

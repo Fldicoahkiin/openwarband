@@ -842,12 +842,11 @@ pub struct Laws {
 
 impl Default for Laws {
     fn default() -> Self {
-        let usual = "native";
         Self {
-            speed: Law::new(usual, std::sync::Arc::new(speed)),
-            damage: Law::new(usual, std::sync::Arc::new(fight::hardness)),
-            shot: Law::new(usual, std::sync::Arc::new(shoot::hardness)),
-            charge: Law::new(usual, std::sync::Arc::new(ride::charge)),
+            speed: Law::usual(std::sync::Arc::new(speed)),
+            damage: Law::usual(std::sync::Arc::new(fight::hardness)),
+            shot: Law::usual(std::sync::Arc::new(shoot::hardness)),
+            charge: Law::usual(std::sync::Arc::new(ride::charge)),
         }
     }
 }

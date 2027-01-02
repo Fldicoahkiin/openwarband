@@ -429,19 +429,24 @@ impl Mission {
     /// Metres a second that somebody can go the way that he wants to go: the usual rule for [`crate::Laws`].
     pub(crate) fn speed_on_foot(&self, id: AgentId) -> f32 {
         let (effort, going) = self.effort(id, &self.agents.strides[id]);
-        let (able, gear) = (&self.agents.able[id], &self.agents.gear[id]);
+        self.speed_with(id, &effort, going, self.agents.gear[id].weight(&self.rules.items))
+    }
+
+    /// The same for somebody who tries to get on like this on such ground, and whose things weigh so much.
+    fn speed_with(&self, id: AgentId, effort: &Effort, going: walking::Going, weight: f32) -> f32 {
+        let able = &self.agents.able[id];
         let held = self.held(id).and_then(|item| item.of(&self.rules.items));
         let weapon = held.map_or(0.0, |kind| {
             walking::in_hand(kind.weight.max(0.0), kind.length.max(0) as f32 / 100.0)
         });
-        let load = gear.weight(&self.rules.items) + weapon;
+        let load = weight + weapon;
         let full = walking::full_speed(
             able.agility.max(0),
             able.athletics.max(0),
             load,
             self.walking.runs_by_skills,
         );
-        walking::speed(&effort, going, full).length()
+        walking::speed(effort, going, full).length()
     }
 
     fn walks(&self, id: AgentId, own: &mut Stride, around: &Around, seconds: f32) -> Onward {
@@ -504,19 +509,24 @@ impl Mission {
             own.wants = 0.0;
             return now;
         }
-        let (able, gear) = (&self.agents.able[id], &self.agents.gear[id]);
+        let able = &self.agents.able[id];
+        let weight = self.agents.gear[id].weight(&self.rules.items);
         let mut wanted = Vec2::ZERO;
         if go != Vec2::ZERO || asks {
-            out.usual = (self.rules.laws.speed.run)(self, id);
+            let (effort, going) = self.effort(id, own);
+            let law = &self.rules.laws.speed;
+            out.usual = match law.is_usual() {
+                true => self.speed_with(id, &effort, going, weight),
+                false => (law.run)(self, id),
+            };
             let told = self.agents.told[id].speed.filter(|_| asks);
             // Kilometres an hour.
             let limit = self.agents.minds[id].speed_limit.map_or(f32::MAX, |limit| limit / 3.6);
             let full = told.unwrap_or(out.usual).min(limit).max(0.0);
-            let way = walking::wanted(&self.effort(id, own).0) * walking::ASIDE;
+            let way = walking::wanted(&effort) * walking::ASIDE;
             wanted = way.normalize_or_zero() * full;
         }
         own.wants = wanted.length();
-        let weight = gear.weight(&self.rules.items);
         let most = walking::gains(able.agility.max(0), able.athletics.max(0), weight) * seconds;
         let goes = |now: f32, wanted: f32| match own.normal.z <= TOO_STEEP {
             true if wanted.abs() < now.abs() => wanted,
