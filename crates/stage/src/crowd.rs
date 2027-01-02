@@ -90,13 +90,16 @@ fn ranges(numbers: &[usize]) -> impl Iterator<Item = ([f32; 2], [u8; 2])> {
 /// Those of a picture whom the graphics card puts together.
 #[derive(Default)]
 pub(crate) struct Gathered {
+    /// Whose eye sees them.
+    eye: Option<Eye>,
     stances: Vec<Stance>,
     /// For each of them the poses between which he is.
     poses: Vec<[Arc<Vec<Affine3A>>; 2]>,
 }
 
 impl Gathered {
-    pub fn gather(&mut self, people: &[Dressed]) {
+    pub fn gather(&mut self, people: &[Dressed], eye: Option<Eye>) {
+        self.eye = eye;
         let found = people.par_iter().with_min_len(64).filter_map(|person| {
             let (member, given) = (person.member?, person.given.as_ref()?);
             let now = given.now.as_ref()?;
@@ -114,8 +117,9 @@ impl Gathered {
         (self.stances, self.poses) = found.unzip();
     }
 
-    pub fn frame(&self, eye: &Eye) -> Option<CrowdFrame<'_>> {
-        (!self.stances.is_empty()).then_some(CrowdFrame {
+    pub fn frame(&self) -> Option<CrowdFrame<'_>> {
+        let eye = self.eye.filter(|_| !self.stances.is_empty())?;
+        Some(CrowdFrame {
             stances: &self.stances,
             bones: self,
             scale: eye.scale,

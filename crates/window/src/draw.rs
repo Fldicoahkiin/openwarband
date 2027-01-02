@@ -6,6 +6,7 @@ use crate::{
     models::{Library, Loaded},
     pictures::{Hung, Levels, Pictures},
     sight,
+    sketch::Sketch,
     surfaces::Surfaces,
     waiting::Waiting,
     yard::Yard,
@@ -814,6 +815,18 @@ impl<'a> Drawer<'a> {
 
     /// Draws the moment that lies `part` of the way from the step before `step` to `step`.
     pub fn draw(&mut self, world: &World, step: u64, part: f64) -> Result<()> {
+        let sketch = self.sketch(world, step, part)?;
+        let report = sketch.draw(&mut self.renderer, self.target)?;
+        let triangles = report.passes.iter().map(|pass| pass.triangles).sum();
+        self.drawn = [report.visible as u64, report.draws as u64, triangles];
+        self.waited = report.waited;
+        self.moment = sketch.moment;
+        self.surfaces.end(&mut self.renderer)?;
+        Ok(())
+    }
+
+    /// What there is to see at that moment.
+    fn sketch(&mut self, world: &World, step: u64, part: f64) -> Result<Sketch> {
         self.follow(world)?;
         let time = step as f32 / 60.0;
         let before = self.shown.filter(|_| self.index > 0);
@@ -932,8 +945,6 @@ impl<'a> Drawer<'a> {
         self.lay_screens(world)?;
         self.lay_names(world)?;
         let sprites = self.sprites(world, &camera, (time, part))?;
-        let strokes: Vec<_> = sprites.iter().map(Sprites::stroke).collect();
-
         let earlier = list.names.iter().zip(&list.draws);
         let earlier = earlier
             .map(|(name, draw)| self.transforms.get(name).copied().unwrap_or(draw.transform));
@@ -943,7 +954,7 @@ impl<'a> Drawer<'a> {
         }
         let beat = ((step as f64 - 1.0 + part) / 60.0).max(0.0) as f32;
         let beats = [beat, if before.is_some() { self.beat } else { beat }];
-        let values = self.surfaces.values(moment.draws.len() as u32, beats);
+        let painted = self.surfaces.values(moment.draws.len() as u32, beats);
         moment.draws.extend(&list.draws);
         moment.joints.extend(&list.joints);
         let map = self.map.as_ref().filter(|_| self.on_map);
@@ -954,7 +965,7 @@ impl<'a> Drawer<'a> {
             }
             _ => plain_frame(camera, &moment, self.index, time, before),
         };
-        let frame = Frame { values: &values, ..frame };
+        let mut sketch = Sketch::new(&frame);
         let veil = self.sight.veil(&mut self.renderer, world, self.size)?;
         // Menus lie over the names on the map.
         let names = self.names.filter(|_| self.on_map);
@@ -963,14 +974,6 @@ impl<'a> Drawer<'a> {
         let asks = world.module.as_ref().is_some_and(|own| own.machine.screens.has_sealed());
         let top = self.top.filter(|_| self.has_top && !asks);
         let sheets: Vec<_> = veil.into_iter().chain(names).chain(screens).chain(top).collect();
-        let over = Over { strokes: &strokes, sheets: &sheets };
-        let report = self.renderer.render_over(self.target, &frame, over)?;
-        let triangles = report.passes.iter().map(|pass| pass.triangles).sum();
-        self.drawn = [report.visible as u64, report.draws as u64, triangles];
-        self.waited = report.waited;
-        drop(values);
-        self.moment = moment;
-        self.surfaces.end(&mut self.renderer)?;
         self.beat = beat;
         self.index += 1;
         self.shown = Some(time);
@@ -990,7 +993,9 @@ impl<'a> Drawer<'a> {
                 self.destroy(&pieces)?;
             }
         }
-        Ok(())
+        (sketch.moment, sketch.painted) = (moment, painted);
+        (sketch.sprites, sketch.sheets) = (sprites, sheets);
+        Ok(sketch)
     }
 
     /// # Safety

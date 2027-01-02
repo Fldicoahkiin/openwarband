@@ -22,8 +22,8 @@ use openwarband_assets::{
 };
 use openwarband_remaster::Packs;
 use openwarband_render::{
-    self as render, Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId,
-    MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, TargetId,
+    self as render, Affine, Camera, CrowdFrame, Draw, EVERY_LIGHT, Frame, JointRange, Light,
+    MaterialId, MemberId, MeshId, Over, PixelFormat, Previous, Renderer, Report, SkyMap, TargetId,
     TextureSource, TextureUse,
 };
 use openwarband_table::Parameters;
@@ -429,6 +429,13 @@ pub struct Moment {
     pub(crate) crowd: Gathered,
 }
 
+impl Moment {
+    /// Those whom the graphics card puts together.
+    pub fn crowd(&self) -> Option<CrowdFrame<'_>> {
+        self.crowd.frame()
+    }
+}
+
 /// The eye, and what decides on how large things look to it.
 #[derive(Clone, Copy)]
 pub struct Eye {
@@ -819,7 +826,8 @@ impl<'a> Content<'a> {
         moment.draws.clear();
         moment.only_light.clear();
         moment.transforms_before.clear();
-        moment.crowd.gather(if on_card { &self.people } else { &[] });
+        let eye = view.map(|(eye, _)| eye);
+        moment.crowd.gather(if on_card { &self.people } else { &[] }, eye);
         let waves = self.place.as_ref().map_or(&[][..], |place| &place.waves);
         let wave = (time.max(0.0) * WAVES_A_SECOND) as usize % waves.len().max(1);
         let wave = waves.get(wave).copied().unwrap_or(MaterialId(0));
@@ -1597,7 +1605,7 @@ impl<'a> Stage<'a> {
             gloss: scene.gloss,
             joints: &moment.joints,
             draws: &moment.draws,
-            crowd: moment.crowd.frame(&Eye::new(&camera, scene.detail)),
+            crowd: moment.crowd(),
             only_light: &moment.only_light,
             order: scene.order(),
             previous: before.map(|_| previous),

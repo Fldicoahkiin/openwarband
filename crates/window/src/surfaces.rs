@@ -44,6 +44,27 @@ struct Values {
     before: Vec<[f32; 4]>,
 }
 
+/// The values of the surfaces in one picture.
+#[derive(Default)]
+pub(crate) struct Painted {
+    values: Vec<Values>,
+    /// The time of this picture, and of the one before.
+    time: [f32; 2],
+}
+
+impl Painted {
+    pub fn values(&self) -> Vec<BodyValues<'_>> {
+        let values = self.values.iter().map(|own| BodyValues {
+            draw: own.draw,
+            seed: own.seed,
+            time: self.time,
+            now: &own.now,
+            before: &own.before,
+        });
+        values.collect()
+    }
+}
+
 pub(crate) struct Surfaces {
     api: Api,
     /// Pictures wait for shaders. For those that are kept, and have to be the same every time.
@@ -192,20 +213,14 @@ impl Surfaces {
 
     /// The values of this picture. `first` draws come before those that got materials here, and `time` is
     /// the time of this picture and of the one before.
-    pub fn values(&self, first: u32, time: [f32; 2]) -> Vec<BodyValues<'_>> {
-        let values = self.values.iter().map(|values| BodyValues {
-            draw: first + values.draw,
-            seed: values.seed,
-            time,
-            now: &values.now,
-            before: &values.before,
-        });
-        values.collect()
+    pub fn values(&mut self, first: u32, time: [f32; 2]) -> Painted {
+        let mut values = std::mem::take(&mut self.values);
+        values.iter_mut().for_each(|own| own.draw += first);
+        Painted { values, time }
     }
 
     /// After a picture. Lets go of surfaces that nothing has any more.
     pub fn end(&mut self, renderer: &mut Renderer) -> openwarband_render::Result<()> {
-        self.values.clear();
         self.shown = std::mem::take(&mut self.showing);
         let gone: Vec<Known> = self
             .known

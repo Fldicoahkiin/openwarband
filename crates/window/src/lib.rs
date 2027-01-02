@@ -21,6 +21,7 @@ mod reach;
 mod remaster;
 pub mod session;
 mod sight;
+mod sketch;
 pub mod sound;
 mod surfaces;
 pub mod visuals;

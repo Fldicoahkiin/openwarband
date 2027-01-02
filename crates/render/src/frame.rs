@@ -860,6 +860,28 @@ impl Frame<'_> {
             occlusion_culling: false,
         }
     }
+
+    /// The same without anything that somebody else keeps for it: lights, draws and the like.
+    pub fn bare(&self) -> Frame<'static> {
+        Frame {
+            sky: self.sky,
+            ground: self.ground,
+            sky_map: self.sky_map,
+            fog: self.fog,
+            swell: self.swell,
+            background: self.background,
+            time: self.time,
+            index: self.index,
+            effects: self.effects,
+            output: self.output,
+            encoded: self.encoded,
+            gloss: self.gloss,
+            mirror: self.mirror,
+            order: self.order,
+            occlusion_culling: self.occlusion_culling,
+            ..Frame::new(self.camera)
+        }
+    }
 }
 
 /// Images that a frame leaves behind in its target. All but the first exist only while an effect
