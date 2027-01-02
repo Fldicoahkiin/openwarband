@@ -409,29 +409,6 @@ fn a_script_gives_somebody_more_of_a_skill_in_a_battle() {
 }
 
 #[test]
-fn a_script_is_asked_once_about_all_of_a_troop_who_come_in_the_same_step() {
-    let module = Module::default()
-        .script("game_get_skill_modifier_for_troop", "val_add $asked 1\nset_trigger_result 2")
-        .script(
-            "go",
-            "set_spawn_position pos1\nspawn_agent trp_1\nspawn_agent trp_1\nspawn_agent trp_0",
-        );
-    let (mut machine, global) = open("asked", battle(module, &[]));
-    machine.state.campaign.troops = troops();
-    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
-    let go = machine.program().named("go").unwrap();
-    assert!(machine.run(go, &[]));
-    // Four skills of two troops.
-    assert_eq!(global(&machine, "$asked"), 8);
-    let strikes = &machine.mission.as_ref().unwrap().agents.able;
-    assert!(strikes.iter().filter(|able| able.power_strike == 2).count() >= 3);
-    // It may say something else later.
-    machine.mission.as_mut().unwrap().time += 1.0;
-    assert!(machine.run(go, &[]));
-    assert_eq!(global(&machine, "$asked"), 16);
-}
-
-#[test]
 fn a_script_says_how_large_somebody_is() {
     let module = Module::default()
         .script("wse_get_agent_scale", "store_script_param :troop 1\nstore_script_param :horse 2\nset_fixed_point_multiplier 100\ntry_begin\neq :horse itm_6\nset_trigger_result 150\nelse_try\neq :troop trp_1\nset_trigger_result 80\ntry_end")

@@ -4,7 +4,6 @@ use crate::{
     campaign::{MOST_STACKS, Party, Stack},
     looks,
     machine::{Does, Given, MOST_NAME, Machine},
-    scenes::Added,
     state::{Kind, Position},
     steps::{FASTEST_REST, USUAL_REST},
     text::within,
@@ -75,22 +74,13 @@ impl Machine {
     /// The level of a skill with what a script of the module adds for somebody. Neither of them is beyond what the
     /// skill can have.
     pub(crate) fn with_modifier(&mut self, troop: i64, skill: i64, level: i64) -> i64 {
-        let more = self.skill_modifier(troop, skill);
-        self.add_modifier(skill, level, more)
-    }
-
-    fn skill_modifier(&mut self, troop: i64, skill: i64) -> i64 {
-        self.consult("game_get_skill_modifier_for_troop", &[troop, skill]).unwrap_or(0)
-    }
-
-    fn add_modifier(&self, skill: i64, level: i64, more: i64) -> i64 {
         let about = usize::try_from(skill).ok().and_then(|at| self.data().skills.get(at));
         let most = about.map_or(i64::MAX, |about| about.most.max(0));
-        level.min(most).saturating_add(more).clamp(0, most)
+        let more = self.consult("game_get_skill_modifier_for_troop", &[troop, skill]);
+        level.min(most).saturating_add(more.unwrap_or(0)).clamp(0, most)
     }
 
-    /// Adds to the skills that count for damage what a script of the module gives somebody more of them. Of all who come in the
-    /// same step, it is only asked about the first one of each troop.
+    /// Adds to the skills that count for damage what a script of the module gives somebody more of them.
     pub(crate) fn add_to_skills(&mut self, troop: i64, able: &mut Able) {
         let skills = [
             (23, &mut able.horse_archery),
@@ -98,15 +88,8 @@ impl Machine {
             (34, &mut able.power_throw),
             (35, &mut able.power_strike),
         ];
-        let now = self.mission.as_ref().map_or(0.0, |mission| mission.time);
-        if self.scene.added.time != now {
-            self.scene.added = Added { time: now, known: HashMap::new() };
-        }
         for (number, level) in skills {
-            let known = self.scene.added.known.get(&(troop, number)).copied();
-            let more = known.unwrap_or_else(|| self.skill_modifier(troop, number));
-            self.scene.added.known.insert((troop, number), more);
-            *level = self.add_modifier(number, (*level).into(), more) as i32;
+            *level = self.with_modifier(troop, number, (*level).into()) as i32;
         }
     }
 
