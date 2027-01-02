@@ -175,6 +175,14 @@ impl Channel {
         true
     }
 
+    /// Whether it would begin with an action that is not forced on it.
+    pub(crate) fn would_start(&self, actions: &Actions, number: Option<u16>) -> bool {
+        let action = number.and_then(|number| Some((number, actions.get(number)?)));
+        action.is_some_and(|(number, action)| {
+            !action.parts.is_empty() && self.gives_way(actions, number, action, false)
+        })
+    }
+
     /// Leaves it empty.
     pub fn stop(&mut self) {
         *self = Self::default();

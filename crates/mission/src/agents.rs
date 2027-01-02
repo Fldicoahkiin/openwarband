@@ -387,7 +387,8 @@ pub struct Agents {
     /// The points that he goes to one after the other, the next one last. Nothing if he goes straight.
     pub ways: Vec<Vec<Vec3>>,
     pub factors: Vec<Factors>,
-    pub carried: Vec<[Option<Carried>; CARRIES]>,
+    /// What those carry who have anything to carry.
+    pub carried: BTreeMap<AgentId, [Option<Carried>; CARRIES]>,
     pub(crate) extras: BTreeMap<AgentId, Extras>,
     /// When it was found out who the enemies near somebody are, for those whom a script has asked about.
     pub(crate) enemies: BTreeMap<AgentId, (f64, Vec<AgentId>)>,
@@ -446,6 +447,11 @@ impl Agents {
         self.lives[id].status == Status::Alive
     }
 
+    /// What somebody carries of the scene.
+    pub fn carries(&self, id: AgentId) -> [Option<Carried>; CARRIES] {
+        self.carried.get(&id).copied().unwrap_or_default()
+    }
+
     pub(crate) fn add(&mut self, who: Arrival) -> AgentId {
         let id = self.len();
         let yaw = who.at.yaw();
@@ -486,7 +492,6 @@ impl Agents {
         self.ways.push(vec![]);
         self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());
-        self.carried.push([None; CARRIES]);
         id
     }
 
@@ -495,7 +500,12 @@ impl Agents {
         self.riding[id].horse.unwrap_or(id)
     }
 
-    /// Where somebody is. A rider is where his horse is.
+    /// The place of somebody. A rider is where his horse is.
+    pub(crate) fn at(&self, id: AgentId) -> Vec3 {
+        self.bodies[self.carrier(id)].at
+    }
+
+    /// The same, and where he points.
     pub fn frame(&self, id: AgentId) -> Frame {
         let body = &self.bodies[self.carrier(id)];
         Frame::upright(body.at, body.yaw)

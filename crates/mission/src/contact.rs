@@ -10,7 +10,7 @@ use crate::{
     itp,
     melee::{self, Comes, Stops},
     shape,
-    step::{Squares, each, wrap},
+    step::{Squares, each_hard, those, wrap},
 };
 use glam::{Affine3A, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
@@ -129,20 +129,19 @@ impl Mission {
         let rules = self.rules.clone();
         let Some(figure) = &rules.figure else { return };
         // Where a weapon is counts in the step before it can hit, because it is on its way from there.
-        let strikes = |by: &AgentId| {
-            let doing = &self.agents.doing[*by];
-            doing.attack == Attack::Releasing && !doing.has_hit && self.can_hit(*by, SOON)
+        let strikes = |by: AgentId| {
+            let doing = &self.agents.doing[by];
+            doing.attack == Attack::Releasing && !doing.has_hit && self.can_hit(by, SOON)
         };
-        let all: Vec<AgentId> = self.agents.iter().filter(strikes).collect();
+        let all =
+            those(&self.who_does(|does| does.strikes), |by| self.agents.there[by] && strikes(by));
         let Some(longest) = all.iter().map(|by| self.blade_length(*by)).reduce(f32::max) else {
             return;
         };
-        let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
-        let places = alive.map(|id| (id, self.agents.frame(id).at));
         // Whoever is seen late may have gone some metres since.
         let late = if self.has_late() { LATE } else { 0.0 };
-        let squares = Squares::new(places, longest + ARMS + late);
-        let sweeps = each(&all, |&by| {
+        let squares = self.gather(longest + ARMS + late);
+        let sweeps = each_hard(&all, |&by| {
             let now = self.blade(figure, by)?;
             Some(Sweep { was: self.agents.doing[by].blade.unwrap_or(now), now })
         });
@@ -150,10 +149,11 @@ impl Mission {
             all.into_iter().zip(sweeps).filter_map(|(by, sweep)| Some((by, sweep?))).collect();
         // Whoever meets a thing of the scene meets nobody else in this step.
         let things = self.meet_things(ground, &found);
-        let met = each(&found, |&(by, sweep)| {
+        let met = each_hard(&found, |&(by, sweep)| {
             let can = self.can_hit(by, 0.0) && !things.contains_key(&by);
             can.then(|| self.meet(&squares, by, sweep)).flatten()
         });
+        self.lists.people = squares;
         for ((by, sweep), met) in found.into_iter().zip(met) {
             self.agents.doing[by].blade = Some(sweep.now);
             if let Some(touch) = things.get(&by) {
@@ -168,7 +168,7 @@ impl Mission {
     fn meet(&self, squares: &Squares, by: AgentId, sweep: Sweep) -> Option<Met> {
         let doing = &self.agents.doing[by];
         let (way, _) = doing.strikes?;
-        let (own, reach) = (self.agents.frame(by).at, self.blade_length(by) + ARMS);
+        let (own, reach) = (self.agents.at(by), self.blade_length(by) + ARMS);
         let (met, horse) = (self.met(by), self.agents.riding[by].horse);
         let good = |to: &AgentId| {
             *to != by
@@ -320,7 +320,7 @@ impl Mission {
     /// What somebody has up against a strike, or what he readies himself, if that stops it.
     pub(crate) fn holds(&self, by: AgentId, to: AgentId, comes: &Comes) -> Option<Stops> {
         let doing = &self.agents.doing[to];
-        let aside = self.aside_of(to, self.agents.frame(by).at);
+        let aside = self.aside_of(to, self.agents.at(by));
         if let Some((guard, raises)) = self.guard(to) {
             return melee::guards(guard, comes, aside)
                 .then(|| Stops::by(guard, comes.goes(), raises));
@@ -418,7 +418,7 @@ impl Mission {
 
     /// The direction along the ground from one to the other who strikes him.
     pub(crate) fn from(&self, by: AgentId, to: AgentId) -> Vec3 {
-        (self.agents.frame(by).at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y)
+        (self.agents.at(by) - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y)
     }
 
     /// A prop that notices it takes the blow, and the strike goes on without meeting anything else. All others stop it.

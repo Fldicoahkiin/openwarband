@@ -7,7 +7,7 @@ use crate::{
     fight::How,
     melee,
     shoot::GRAVITY,
-    step::{Ground, Squares},
+    step::{Ground, Squares, those},
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
 
@@ -39,6 +39,11 @@ impl Leaps {
             prepares: actions.find("prepare_kick_0"),
             kick: actions.find("kick_right_leg"),
         }
+    }
+
+    /// Whether this is the movement of the foot that kicks.
+    pub(crate) fn is_kick(&self, action: Option<u16>) -> bool {
+        action.is_some() && action == self.kick
     }
 
     fn has(&self, action: Option<u16>) -> bool {
@@ -137,24 +142,25 @@ impl Mission {
     /// Finds whom the feet of those meet who kick. Each kick meets one person.
     pub(crate) fn find_kicks(&mut self, ground: &dyn Ground) {
         let Some(kick) = self.rules.leaps.kick else { return };
-        let is_there = |by: &AgentId| {
-            let doing = &self.agents.doing[*by];
-            doing.channels[0].action() == Some(kick)
+        let is_there = |by: AgentId| {
+            let doing = &self.agents.doing[by];
+            self.agents.there[by]
+                && doing.channels[0].action() == Some(kick)
                 && (MEETS[0]..=MEETS[1]).contains(&doing.channels[0].progress)
                 && !doing.has_kicked
         };
-        let kicks: Vec<AgentId> = self.agents.iter().filter(is_there).collect();
+        let mut kicks = self.who_does(|does| does.kicks);
+        kicks.retain(|by| is_there(*by));
         if kicks.is_empty() {
             return;
         }
-        let stands = |id: &AgentId| {
-            self.agents.is_alive(*id)
-                && self.agents.kinds[*id] == Kind::Human
-                && self.agents.riding[*id].horse.is_none()
-                && self.agents.bodies[*id].lifts.is_none()
+        let stands = |id: AgentId| {
+            self.agents.kinds[id] == Kind::Human
+                && self.agents.riding[id].horse.is_none()
+                && self.agents.bodies[id].lifts.is_none()
         };
-        let people = self.agents.iter().filter(stands);
-        let squares = Squares::new(people.map(|id| (id, self.agents.frame(id).at)), NEAR);
+        let people = those(&self.lists.alive, stands);
+        let squares = Squares::new(&people, NEAR, |id| self.agents.at(id));
         for by in kicks {
             let frame = self.agents.frame(by);
             let below = ground.touches(frame.at + Vec3::Z * 0.5, frame.at - Vec3::Z * 0.5);

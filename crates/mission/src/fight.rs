@@ -4,8 +4,8 @@
 //! `contact.rs`, and what comes of it in `react.rs`.
 
 use crate::{
-    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Defence, Frame, Hurts, Item,
-    ItemKind, ItemType, Kind, Mission, Pose, Skeleton,
+    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Control, Defence, Frame, Hurts,
+    Item, ItemKind, ItemType, Kind, Mission, Pose, Skeleton,
     damage::{self, Cover, Skill, Stroke},
     itp,
     melee::{self, Guard, Handling, Readies, Stops},
@@ -872,10 +872,6 @@ impl Mission {
     pub(crate) fn fight(&mut self, who: &[AgentId], seconds: f32) {
         for &id in who {
             let seconds = seconds * self.agents.pace(id);
-            let alive = self.agents.there[id] && self.agents.is_alive(id);
-            if !alive || self.agents.kinds[id] == Kind::Horse {
-                continue;
-            }
             // Nobody strikes while he gets on or off.
             if self.is_stunned(id) || self.is_mounting(id) {
                 self.stun(id);
@@ -888,6 +884,61 @@ impl Mission {
             match kind.and_then(|kind| shoot::shot(kind, rides)) {
                 Some(which) => self.draw_and_shoot(id, which),
                 None => self.go_on_with_strike(id, seconds),
+            }
+        }
+    }
+
+    /// Whether anything changes now with what somebody does with his hands. It does not for whoever does nothing and wants
+    /// nothing, whose strike or shot is not ready yet, and who lets one go on.
+    pub(crate) fn changes_hands(&self, id: AgentId, control: &Control) -> bool {
+        let (agents, doing) = (&self.agents, &self.agents.doing[id]);
+        let alive = agents.there[id] && agents.is_alive(id);
+        if !alive || agents.kinds[id] == Kind::Horse {
+            return false;
+        }
+        if self.is_stunned(id)
+            || self.is_mounting(id)
+            || control.parry.is_some()
+            || doing.guard.is_some()
+            || doing.wants_guard != 0.0
+        {
+            return true;
+        }
+        let upper = &doing.channels[1];
+        let is_idle = upper.action().is_none();
+        if doing.attack == Attack::None && control.attack.is_none() {
+            // Something may have to be loaded, whatever it is.
+            let gear = &agents.gear[id];
+            let held = gear.held[0].and_then(|place| gear.items.get(usize::from(place)));
+            let is_empty = held.copied().flatten().is_some_and(|item| item.is_empty);
+            if !is_empty {
+                return is_idle && doing.direction != -1;
+            }
+        }
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        let rides = agents.riding[id].horse.is_some();
+        if let Some(which) = kind.and_then(|kind| shoot::shot(kind, rides)) {
+            return self.changes_shot(id, which, control.attack.is_some());
+        }
+        match (doing.attack, doing.strikes) {
+            (Attack::Readying, Some((way, _))) => {
+                let since = (self.time - doing.chosen_at) as f32;
+                let goes = melee::readies(way, control.attack, upper.progress, since);
+                goes != Readies::GoesOn
+            }
+            (Attack::Releasing, Some((way, grip))) => {
+                let release = self.rules.blows.strike(grip, way).release;
+                upper.action() != release || upper.progress > melee::READY
+            }
+            _ => {
+                let wants = control.attack.filter(|_| self.time >= doing.recovers);
+                let begins = |way: Way| {
+                    let ready = |grip| self.rules.blows.strike(grip, way).ready;
+                    let ready = self.grip(id, way).and_then(ready);
+                    upper.would_start(&self.rules.actions, ready)
+                };
+                let is_over = (doing.attack, doing.direction) == (Attack::None, -1);
+                wants.is_some_and(begins) || is_idle && !is_over
             }
         }
     }

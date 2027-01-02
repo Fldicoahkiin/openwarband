@@ -62,7 +62,7 @@ pub use shoot::{Flight, Missile, SHOOTING, Shooting};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
 pub use step::{
     ChargeLaw, Control, DamageLaw, Ground, Laws, Level, STEP, ShotLaw, SpeedLaw, Touch, WALKING,
-    Walk, Walking, each, each_mut, take_part,
+    Walk, Walking, each, each_hard, each_mut, take_part,
 };
 pub use things::{
     Deform, Fade, Look, MOST_THINGS, Moving, Occurs, Paints, PropKind, Sort, Standing, Struck,

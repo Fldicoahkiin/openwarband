@@ -831,14 +831,13 @@ impl Mission {
     /// Brings the props along that people carry.
     pub(crate) fn carry_things(&mut self) {
         let rules = self.rules.clone();
-        for id in 0..self.agents.len() {
-            if self.agents.carried[id].iter().all(Option::is_none) || !self.agents.there[id] {
-                continue;
-            }
+        let carries = self.agents.carried.iter().filter(|(_, all)| all.iter().any(Option::is_some));
+        let carries: Vec<AgentId> = carries.map(|(id, _)| *id).collect();
+        for id in carries.into_iter().filter(|id| self.agents.there[*id]).collect::<Vec<_>>() {
             let frame = self.agents.frame(id);
             let bones = rules.body(self.agents.kinds[id]).map(|figure| self.bones(figure, id));
             let bones = bones.unwrap_or_default();
-            for carried in self.agents.carried[id].into_iter().flatten() {
+            for carried in self.agents.carries(id).into_iter().flatten() {
                 let bone = bones.get(carried.bone).or(bones.first());
                 let (from, turned) = match bone {
                     Some(bone) => (bone.translation.into(), Mat3::from(bone.matrix3)),
@@ -993,15 +992,17 @@ impl Mission {
 
     /// Lets those use things who want to.
     pub(crate) fn use_things(&mut self, ground: &dyn Ground) {
-        for id in 0..self.agents.len() {
-            let wants = self.agents.controls[id].uses && self.agents.is_alive(id);
-            let using = self.agents.doing[id].uses;
+        let wants = |mission: &Self, id: AgentId| {
+            mission.agents.controls[id].uses && mission.agents.is_alive(id)
+        };
+        for id in self.who_does(|does| does.uses) {
+            let (wants, using) = (wants(self, id), self.agents.doing[id].uses);
             if !wants && using.is_none() {
                 continue;
             }
             let near = |thing: ThingId| {
                 let thing = &self.things.all[thing];
-                thing.there && thing.at.at.distance(self.agents.frame(id).at) < LARGEST
+                thing.there && thing.at.at.distance(self.agents.at(id)) < LARGEST
             };
             self.agents.doing[id].uses = match using {
                 None => self.usable_for(ground, id).map(|thing| {
@@ -1052,7 +1053,7 @@ impl Mission {
         }
         let look = self.agents.bodies[id].look;
         let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
-        let eye = self.agents.frame(id).at + Vec3::Z * EYES;
+        let eye = self.agents.at(id) + Vec3::Z * EYES;
         let seen = ground.touches(eye, eye + ahead * self.walking.uses)?.thing?;
         // The scene may have more than there was room for in the list.
         let thing = self.things.get(seen).filter(|_| self.things.usable.contains(&seen))?;

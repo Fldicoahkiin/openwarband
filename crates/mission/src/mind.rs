@@ -5,14 +5,18 @@
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
 use crate::{
-    Act, AgentId, Attack, Carry, Frame, Ground, Handled, ItemType, Kind, Mission, Orders, Rule,
-    Status, TEAMS, WEAPON_SLOTS, Way, itp, ride, rules,
-    shoot::flat,
-    step::{Squares, each},
+    Act, AgentId, Attack, Carry, Control, DIVISIONS, Frame, Ground, Handled, ItemType, Kind,
+    Mission, Orders, Rule, Status, TEAMS, WEAPON_SLOTS, Way, itp, ride, rules,
+    shoot::{LANES, flat},
+    step::{Plans, SOME, Squares, among, each, each_hard, with},
 };
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
-use std::collections::{BTreeMap, HashMap};
+use rayon::prelude::*;
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::{BuildHasher, Hasher},
+};
 
 /// `aisb_`: what somebody does at all.
 pub mod behavior {
@@ -252,6 +256,97 @@ impl Chance {
     }
 }
 
+/// What a step has to know about somebody at its beginning, close together.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Glance {
+    at: Vec3,
+    team: i32,
+    /// Whom he goes for, as he has decided it in this step.
+    target: Option<u32>,
+    /// His team and his division in it, if it charges.
+    charges: Option<(usize, usize)>,
+    is_alive: bool,
+    /// The same of somebody who may have been taken away.
+    has_lived_on: bool,
+    is_human: bool,
+    is_alarmed: bool,
+    rides: bool,
+    /// What he does is thought out here.
+    thinks: bool,
+    /// He looks around, decides what he does at all, takes his next steps, and does what a script has told him now.
+    looks: bool,
+    decides: bool,
+    goes: bool,
+    acts: bool,
+    /// Whatever he does comes from elsewhere: from a player, from a script, or because he is dead or a horse that falls.
+    is_led: bool,
+}
+
+/// What somebody decides to do at all, if `usual` is the nearest enemy.
+struct Decision {
+    usual: Option<AgentId>,
+    behavior: i32,
+    target: Option<AgentId>,
+    place: Option<Frame>,
+    /// Where he heads for, and whether he would go there in a row with his division if he does not shoot.
+    goal: Option<Vec3>,
+    keeps_row: bool,
+    /// Seconds until he decides anew.
+    wait: f32,
+    chance: Chance,
+    /// He gets on or off his horse.
+    mounts: bool,
+    /// What a script has told him to do is over.
+    is_free: bool,
+    weapon: Option<Chosen>,
+}
+
+/// The weapon that somebody chooses, if it is another one than that in his hand, what for, and seconds until he chooses again.
+struct Chosen {
+    takes: Option<usize>,
+    need: Need,
+    told: i32,
+    wait: f64,
+}
+
+/// What somebody does next on his way, how many points of it he has passed, and the place behind his enemy that he gallops on
+/// to.
+struct Moved {
+    control: Control,
+    passed: usize,
+    beyond: Option<Vec3>,
+}
+
+/// Where somebody looks: along this way, and so far up.
+struct Look {
+    way: Vec3,
+    up: f32,
+    aims: Option<Aims>,
+}
+
+/// What somebody knows who aims: where he is, where his shot begins and how fast it is, and where the other one is and how
+/// fast he goes.
+#[derive(Clone, Copy)]
+struct Aims {
+    at: Vec3,
+    from: Vec3,
+    speed: f32,
+    target: Vec3,
+    moves: Vec3,
+}
+
+/// What somebody does with his hands, and what he thinks of it.
+struct Hands {
+    attack: Option<Way>,
+    parry: Option<Way>,
+    thought: Thought,
+    chance: Chance,
+    /// He has done what somebody else has told him.
+    takes: bool,
+    /// What somebody else is asked about it.
+    asks: Vec<(Rule, Vec<f64>)>,
+}
+
 /// How somebody goes in a row of his division.
 #[derive(Clone, Copy)]
 struct Lane {
@@ -265,6 +360,7 @@ struct Lane {
 const SPREADS: f32 = 6.0;
 
 /// Those of a team in a large square of the ground, and the corners of the box that they are in.
+#[derive(Debug, Default)]
 struct Square {
     at: [i32; 2],
     team: i32,
@@ -276,10 +372,43 @@ struct Square {
 }
 
 /// Everybody by these, to find who is nearest.
-struct Field {
-    squares: Vec<Square>,
+#[derive(Debug, Default)]
+pub(crate) struct Field {
+    /// Those behind `count` are empty, and kept for the next time.
+    all: Vec<Square>,
+    count: usize,
     /// Which one it is, by its place and its team.
-    known: HashMap<([i32; 2], i32), usize>,
+    known: HashMap<([i32; 2], i32), usize, Mixes>,
+}
+
+/// Mixes whole numbers for the tables that a step looks things up in.
+#[derive(Clone, Copy, Debug, Default)]
+struct Mixes(u64);
+
+impl Hasher for Mixes {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|byte| self.write_u64((*byte).into()));
+    }
+
+    fn write_i32(&mut self, value: i32) {
+        self.write_u64(u64::from(value as u32));
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = (self.0.rotate_left(23) ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+impl BuildHasher for Mixes {
+    type Hasher = Self;
+
+    fn build_hasher(&self) -> Self {
+        Self::default()
+    }
 }
 
 /// What somebody looks from, and where his face points.
@@ -331,42 +460,97 @@ const LOOKS: [f32; 4] = [0.05, 0.03, 0.2, 0.02];
 const USUAL: usize = 1000;
 /// Heads that somebody looks at before he finds out whether he has seen one of them.
 const MOST_AT_ONCE: usize = 512;
+/// Squares of the ground of which it is known which one is nearest, for those who look for the nearest enemy.
+const NEAR: usize = 12;
 /// So many squares of the ground count as much as one head for those who look around.
 const SQUARES: usize = 64;
 
 /// Seconds after which he chooses his weapon again while he goes for somebody, and how many more at most by chance.
 const CHOOSES: [f64; 2] = [10.0, 20.0];
 
+/// Somebody in the order of how near he is: metres with those that come to them, and without.
+#[derive(Clone, Copy, Debug)]
+struct Near {
+    sum: f32,
+    far: f32,
+    id: AgentId,
+}
+
+/// The nearest ones in their order. There are no others if there is room left.
+#[derive(Clone, Copy, Debug, Default)]
+struct Nearest([Option<Near>; 16]);
+
+impl Nearest {
+    /// How near the last one of them is.
+    fn last(&self) -> f32 {
+        self.0[self.0.len() - 1].map_or(f32::INFINITY, |near| near.sum)
+    }
+
+    fn takes(&self, sum: f32, id: AgentId) -> bool {
+        self.0[self.0.len() - 1].is_none_or(|last| (sum, id) < (last.sum, last.id))
+    }
+
+    fn put(&mut self, near: Near) {
+        let is_behind =
+            |own: &Option<Near>| own.is_none_or(|own| (near.sum, near.id) < (own.sum, own.id));
+        let Some(at) = self.0.iter().position(is_behind) else { return };
+        self.0[at..].rotate_right(1);
+        self.0[at] = Some(near);
+    }
+
+    fn first(&self) -> Option<AgentId> {
+        self.0[0].map(|near| near.id)
+    }
+
+    /// The nearest one if so many metres come to them instead, each of which are no fewer than those by which they were
+    /// found. Nothing if it may be somebody else.
+    fn best(&self, more: impl Fn(AgentId) -> f32) -> Option<Option<AgentId>> {
+        let sums = self.0.iter().flatten().map(|near| (near.far + more(near.id), near.id));
+        let best = sums.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let is_sure = best.is_none_or(|(sum, _)| sum < self.last());
+        is_sure.then(|| best.map(|(_, id)| id))
+    }
+}
+
 impl Field {
-    /// The last value of each one says whether he is alarmed.
-    fn new(people: impl Iterator<Item = (AgentId, i32, Vec3, bool)>) -> Self {
-        let mut known: HashMap<([i32; 2], i32), usize> = HashMap::new();
-        let mut squares: Vec<Square> = vec![];
+    /// Takes in these people instead of those that were there. The last value of each one says whether he is alarmed.
+    fn fill(&mut self, people: impl Iterator<Item = (AgentId, i32, Vec3, bool)>) {
+        self.known.clear();
+        self.count = 0;
         for (id, team, place, is_alarmed) in people {
             let at = [place.x, place.y].map(|v| (v / WIDE).floor() as i32);
-            let square = *known.entry((at, team)).or_insert_with(|| {
-                let (people, low, high) = (vec![], place, place);
-                squares.push(Square { at, team, people, low, high, is_alarmed: false });
-                squares.len() - 1
+            let square = *self.known.entry((at, team)).or_insert_with(|| {
+                if self.count == self.all.len() {
+                    self.all.push(Square::default());
+                }
+                let new = &mut self.all[self.count];
+                new.people.clear();
+                (new.at, new.team, new.low, new.high, new.is_alarmed) =
+                    (at, team, place, place, false);
+                self.count += 1;
+                self.count - 1
             });
-            let square = &mut squares[square];
+            let square = &mut self.all[square];
             square.people.push((id, place));
             square.is_alarmed |= is_alarmed;
             (square.low, square.high) = (square.low.min(place), square.high.max(place));
         }
-        Self { squares, known }
     }
 
-    /// The nearest one who will do, with so many metres more for each as `more` says. Of two who are as near,
-    /// the one with the lower number. Nobody is looked at whose team does not come into question.
+    fn squares(&self) -> &[Square] {
+        &self.all[..self.count]
+    }
+
+    /// The nearest ones who will do, with so many metres more for each as `more` says. Of two who are as near,
+    /// the one with the lower number comes first. Nobody is looked at whose team does not come into question.
     fn nearest(
         &self,
         at: Vec3,
         teams: impl Fn(i32) -> bool,
         good: impl Fn(AgentId) -> bool,
         more: impl Fn(AgentId) -> f32,
-    ) -> Option<AgentId> {
-        let squares = self.squares.iter().enumerate().filter(|(_, square)| teams(square.team));
+    ) -> Nearest {
+        let squares = self.squares().iter().enumerate().filter(|(_, square)| teams(square.team));
         let mut order: Vec<(f32, usize)> = squares
             .map(|(n, square)| {
                 let low = Vec2::from(square.at.map(|v| v as f32 * WIDE));
@@ -374,20 +558,33 @@ impl Field {
                 (inside.distance_squared(at.xy()), n)
             })
             .collect();
-        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, AgentId)> = None;
-        for (least, n) in order {
-            if best.is_some_and(|(far, _)| least.sqrt() > far) {
+        // Mostly a few squares are enough, so that not all of them have to be put in order.
+        let near = order.len().min(NEAR);
+        if near < order.len() {
+            order.select_nth_unstable_by(near, |a, b| a.0.total_cmp(&b.0));
+        }
+        let (first, others) = order.split_at_mut(near);
+        first.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Nearest::default();
+        let mut others = Some(others);
+        let others = std::iter::from_fn(|| {
+            let others = others.take()?;
+            others.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            Some(&*others)
+        });
+        for &(least, n) in first.iter().chain(others.flatten()) {
+            if least.sqrt() > out.last() {
                 break;
             }
-            for &(id, place) in &self.squares[n].people {
-                let far = place.distance(at) + more(id);
-                if best.is_none_or(|own| (far, id) < own) && good(id) {
-                    best = Some((far, id));
+            for &(id, place) in &self.all[n].people {
+                let far = place.distance(at);
+                let sum = far + more(id);
+                if out.takes(sum, id) && good(id) {
+                    out.put(Near { sum, far, id });
                 }
             }
         }
-        best.map(|(_, id)| id)
+        out
     }
 
     /// Whether anybody of these teams who is alarmed and no farther away than this will do.
@@ -401,18 +598,25 @@ impl Field {
         let [low, high] = [-far, far].map(|by| ((at.xy() + by) / WIDE).floor().as_ivec2());
         let squares = (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |y| [x, y]));
         let known = squares.flat_map(|at| teams.iter().map(move |team| (at, *team)));
-        let squares = known.filter_map(|key| Some(&self.squares[*self.known.get(&key)?]));
+        let squares = known.filter_map(|key| Some(&self.all[*self.known.get(&key)?]));
         let mut people = squares.filter(|square| square.is_alarmed).flat_map(|own| &own.people);
         people.any(|(id, place)| place.distance(at) <= far && good(*id))
     }
 
     /// The teams that have somebody.
     fn teams(&self) -> Vec<i32> {
-        let mut teams: Vec<i32> = self.squares.iter().map(|square| square.team).collect();
+        let mut teams: Vec<i32> = self.squares().iter().map(|square| square.team).collect();
         teams.sort_unstable();
         teams.dedup();
         teams
     }
+}
+
+/// Where somebody looks for an enemy: in these squares, with how far away they are, the nearest one first.
+struct Looks {
+    id: AgentId,
+    eyes: Eyes,
+    order: Vec<(f32, usize)>,
 }
 
 /// What somebody has found who looks for an enemy. If there was no time for all of them, it is at how many he has looked.
@@ -420,6 +624,53 @@ enum Looked {
     Enemy,
     Nobody,
     SoFar(usize),
+}
+
+/// Somebody with how far he is along a way, and his place.
+type Along = (f32, AgentId, Vec3);
+
+fn before(a: &Along, b: &Along) -> std::cmp::Ordering {
+    a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))
+}
+
+/// A division that charges. So many of it go side by side, and so many metres are between two of them.
+struct Charge {
+    all: Vec<Along>,
+    middle: Vec3,
+    /// The way to the enemy.
+    ahead: Vec3,
+    row: usize,
+    apart: f32,
+}
+
+/// How these go if they charge, so that a division comes side by side. Those who are nearest to the enemy are the first row, and
+/// nobody crosses the way of another one. They are in the order of their numbers, and there are so many people.
+fn lanes(of: &[AgentId], charges: &[Charge], people: usize) -> Vec<Option<Lane>> {
+    let mut asked = vec![false; people];
+    of.iter().for_each(|id| asked[*id] = true);
+    let lanes = each_hard(charges, |Charge { all, middle, ahead, row, apart }| {
+        let right = Vec3::new(ahead.y, -ahead.x, 0.0);
+        let mut out = vec![];
+        for row in all.chunks(*row).filter(|row| row.iter().any(|(_, id, _)| asked[*id])) {
+            let mut row: Vec<Along> =
+                row.iter().map(|(_, id, at)| (right.dot(*at), *id, *at)).collect();
+            row.sort_unstable_by(before);
+            let half = (row.len() - 1) as f32 / 2.0;
+            let of_row = row.iter().enumerate().filter(|(_, (_, id, _))| asked[*id]);
+            out.extend(of_row.map(|(n, (_, id, at))| {
+                let beside = right * (n as f32 - half) * *apart;
+                let along = ahead.dot(*at - *middle) + SPREADS;
+                (*id, Lane { beside, next: (*middle + beside + *ahead * along).with_z(at.z) })
+            }));
+        }
+        out
+    });
+    let mut out = vec![None; of.len()];
+    for (id, lane) in lanes.into_iter().flatten() {
+        let Ok(asked) = of.binary_search(&id) else { continue };
+        out[asked] = Some(lane);
+    }
+    out
 }
 
 /// The yaw of a direction along the ground: 0 is Y, and more is to the left.
@@ -439,6 +690,8 @@ const CIRCLES: f32 = 25.0;
 
 /// Metres from the middle of somebody to his hand.
 const ARM: f32 = 0.6;
+/// Nobody strikes or parries on foot if the other one is farther away than so many metres: the longest weapon has ten.
+const TOO_FAR: f32 = 12.0;
 
 impl Mission {
     /// A number from 0 to 1 that only depends on the mission, on whom it is for, and on how many he has had. So
@@ -468,20 +721,44 @@ impl Mission {
             && !self.agents.minds[id].steered
     }
 
-    /// Everybody who lives, by where he is.
-    fn field(&self) -> Field {
-        let agents = &self.agents;
-        let people =
-            agents.iter().filter(|id| agents.is_alive(*id) && agents.kinds[*id] == Kind::Human);
-        let known = |id: AgentId| {
-            (id, agents.sides[id].team, agents.frame(id).at, agents.minds[id].alarmed)
-        };
-        Field::new(people.map(known))
+    /// What a step has to know about somebody at its beginning.
+    fn glance(&self, id: AgentId) -> Glance {
+        let (agents, now) = (&self.agents, self.time);
+        let (mind, thought) = (&agents.minds[id], &agents.thoughts[id]);
+        let is_alive = agents.there[id] && agents.is_alive(id);
+        let is_human = agents.kinds[id] == Kind::Human;
+        let thinks = is_alive && is_human && !mind.steered;
+        let charges = self.orders(id).is_some_and(|orders| orders.movement == mordr::CHARGE);
+        let looks = !mind.alarmed && (thought.looks_at <= now || thought.looked.is_some());
+        let floats = agents.bodies[id].lifts.is_some();
+        let floats = floats || agents.controls[id].jumps || agents.controls[id].kicks;
+        Glance {
+            at: agents.at(id),
+            team: agents.sides[id].team,
+            target: mind.behavior_target.map(|target| target as u32),
+            charges: (thinks && charges).then(|| self.division(id)).flatten(),
+            is_alive,
+            has_lived_on: agents.is_alive(id),
+            is_human,
+            is_alarmed: mind.alarmed,
+            rides: agents.riding[id].horse.is_some(),
+            thinks,
+            looks: thinks && looks,
+            decides: thinks && (thought.thinks_at <= now || mind.rethinks),
+            goes: thinks && thought.moves_at <= now,
+            acts: mind.acts.is_some(),
+            is_led: mind.acts.is_some() || agents.there[id] && !thinks && (is_human || floats),
+        }
     }
 
     /// Lets these look around whom nothing has alarmed so far. An enemy whom somebody sees alarms him, and so does a friend
-    /// nearby who is alarmed already. Then he makes up his mind at once. Nobody gets calm again.
-    fn look_around(&mut self, quiet: &[AgentId], field: &Field, ground: &dyn Ground) {
+    /// nearby who is alarmed already. Nobody gets calm again. The answer is who has been alarmed now.
+    fn look_around(
+        &mut self,
+        quiet: &[AgentId],
+        field: &Field,
+        ground: &dyn Ground,
+    ) -> Vec<AgentId> {
         let teams = field.teams();
         let any = self.has_relations();
         // For each team, its friends, and the squares with its enemies.
@@ -491,7 +768,7 @@ impl Mission {
             known.entry(own).or_insert_with(|| {
                 let is = |other: i32| self.relation_of_teams(own, other);
                 let friends = teams.iter().copied().filter(|other| any || is(*other) > 0);
-                let squares = field.squares.iter().enumerate();
+                let squares = field.squares().iter().enumerate();
                 let enemies = squares.filter(|(_, square)| any || is(square.team) < 0);
                 (friends.collect(), enemies.map(|(n, _)| n).collect())
             });
@@ -501,22 +778,36 @@ impl Mission {
             let is_alarmed = |other: AgentId| {
                 other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
             };
-            field.has_alarmed(self.agents.frame(id).at, HEARS, friends, is_alarmed)
+            field.has_alarmed(self.agents.at(id), HEARS, friends, is_alarmed)
         };
         let now = self.time;
         let is_due = |own: &Self, id: AgentId| own.agents.thoughts[id].looks_at <= now;
-        let (mut alarmed, others): (Vec<AgentId>, Vec<AgentId>) =
-            quiet.iter().copied().partition(|id| is_due(self, *id) && hears(*id));
+        let heard = each(quiet, |id| is_due(self, *id) && hears(*id));
+        let of = |which: bool| {
+            let all = quiet.iter().zip(&heard).filter(move |(_, heard)| **heard == which);
+            all.map(|(id, _)| *id).collect::<Vec<AgentId>>()
+        };
+        let (mut alarmed, others) = (of(true), of(false));
         // Only looking for enemies takes long. Whoever does not get done goes on in the next step.
         let is_there =
             |id: &AgentId| self.agents.kinds[*id] == Kind::Human && self.agents.is_alive(*id);
         let is_usual = self.agents.iter().filter(is_there).nth(USUAL).is_none();
-        let mut left = if is_usual { usize::MAX } else { self.thinking.looks };
+        let squares = |id: AgentId| &known[&self.agents.sides[id].team].1[..];
+        let mut seen = vec![];
+        if is_usual {
+            seen = self.who_sees(&others, field, squares, ground);
+        }
+        let mut left = self.thinking.looks;
         let mut heads = vec![None; self.agents.len()];
         let first = others.partition_point(|id| *id < self.looks_next);
         for &id in others[first..].iter().chain(&others[..first]) {
             let before = self.agents.thoughts[id].looked.unwrap_or(0);
             let looked = match left {
+                _ if is_usual => {
+                    self.looks_next = id + 1;
+                    let sees = seen.binary_search(&id).is_ok();
+                    if sees { Looked::Enemy } else { Looked::Nobody }
+                }
                 0 => Looked::SoFar(before),
                 _ => {
                     self.looks_next = id + 1;
@@ -540,10 +831,93 @@ impl Mission {
                 self.agents.thoughts[id].looks_at = now + f64::from(wait);
             }
         }
-        for id in alarmed {
-            let mind = &mut self.agents.minds[id];
+        for id in &alarmed {
+            let mind = &mut self.agents.minds[*id];
             (mind.alarmed, mind.rethinks) = (true, true);
         }
+        alarmed
+    }
+
+    /// Where somebody looks for an enemy in these squares, the nearest ones first. Nothing if all of them are too far away.
+    fn looks_to(&self, id: AgentId, field: &Field, squares: &[usize]) -> Option<Looks> {
+        let at = self.agents.at(id);
+        let away = |n: usize| {
+            let Square { low, high, .. } = field.all[n];
+            (at.clamp(low, high).distance(at), n)
+        };
+        let mut order: Vec<(f32, usize)> =
+            squares.iter().map(|n| away(*n)).filter(|(away, _)| *away <= SEES).collect();
+        // Where his head is takes long to find out.
+        let eyes = (!order.is_empty()).then(|| self.eyes(id))?;
+        order.retain(|(_, n)| {
+            let Square { low, high, .. } = field.all[*n];
+            let radius = low.distance(high) / 2.0 + REACHES;
+            eyes.may_face((low + high) / 2.0 + Vec3::Z * MIDDLE, radius)
+        });
+        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        Some(Looks { id, eyes, order })
+    }
+
+    /// The enemies there whom he may see if nothing is between them.
+    fn may_see<'a>(&'a self, looks: &'a Looks, field: &'a Field) -> impl Iterator<Item = AgentId> {
+        let Looks { id, ref eyes, ref order } = *looks;
+        let at = self.agents.at(id);
+        let people = order.iter().flat_map(|(_, n)| &field.all[*n].people);
+        let may_see = move |(other, place): &&(AgentId, Vec3)| {
+            *other != id
+                && self.relation(id, *other) < 0
+                && place.distance(at) <= SEES
+                && eyes.may_face(*place + Vec3::Z * MIDDLE, REACHES)
+        };
+        people.filter(may_see).map(|(other, _)| *other)
+    }
+
+    /// Those of them who see an enemy. All look at the same time: each of them first at the nearest one, and then at more and
+    /// more of the others.
+    fn who_sees<'a>(
+        &self,
+        who: &[AgentId],
+        field: &Field,
+        squares: impl Fn(AgentId) -> &'a [usize] + Sync,
+        ground: &dyn Ground,
+    ) -> Vec<AgentId> {
+        let looks = each_hard(who, |id| self.looks_to(*id, field, squares(*id)));
+        let mut looks: Vec<Looks> = looks.into_iter().flatten().collect();
+        let mut heads = vec![None; self.agents.len()];
+        let mut seen = vec![];
+        let (mut looked, mut count) = (0, 1);
+        while !looks.is_empty() {
+            let some = each_hard(&looks, |own| {
+                self.may_see(own, field).skip(looked).take(count).collect::<Vec<_>>()
+            });
+            let mut new: Vec<AgentId> =
+                some.iter().flatten().copied().filter(|other| heads[*other].is_none()).collect();
+            new.sort_unstable();
+            new.dedup();
+            for (other, head) in new.iter().zip(each_hard(&new, |other| self.head(*other))) {
+                heads[*other] = Some(head);
+            }
+            let both: Vec<(&Looks, &Vec<AgentId>)> = looks.iter().zip(&some).collect();
+            let lines = each_hard(&both, |(own, some)| {
+                let heads = some.iter().filter_map(|other| heads[*other]);
+                let faced = heads.filter(|head| own.eyes.face(*head));
+                faced.map(|head| [own.eyes.at, head]).collect::<Vec<_>>()
+            });
+            let touches = ground.touch_all(&lines.concat());
+            let mut touches = touches.iter();
+            let sees: Vec<bool> = (lines.iter())
+                .map(|own| touches.by_ref().take(own.len()).filter(|touch| touch.is_none()).count())
+                .map(|free| free > 0)
+                .collect();
+            seen.extend(looks.iter().zip(&sees).filter(|(_, sees)| **sees).map(|(own, _)| own.id));
+            // Whoever has looked at all of them sees nobody.
+            let mut goes_on =
+                sees.into_iter().zip(&some).map(|(sees, some)| !sees && some.len() == count);
+            looks.retain(|_| goes_on.next() == Some(true));
+            (looked, count) = (looked + count, (count * 8).min(MOST_AT_ONCE));
+        }
+        seen.sort_unstable();
+        seen
     }
 
     /// Looks for an enemy in these squares, the nearest ones first. `before` says at how many of them he has looked already,
@@ -557,33 +931,10 @@ impl Mission {
         left: &mut usize,
         heads: &mut [Option<Vec3>],
     ) -> Looked {
-        let at = self.agents.frame(id).at;
         *left = left.saturating_sub(squares.len() / SQUARES);
-        let away = |n: usize| {
-            let Square { low, high, .. } = field.squares[n];
-            (at.clamp(low, high).distance(at), n)
-        };
-        let mut order: Vec<(f32, usize)> =
-            squares.iter().map(|n| away(*n)).filter(|(away, _)| *away <= SEES).collect();
-        // Where his head is takes long to find out.
-        if order.is_empty() {
-            return Looked::Nobody;
-        }
-        let eyes = self.eyes(id);
-        order.retain(|(_, n)| {
-            let Square { low, high, .. } = field.squares[*n];
-            let radius = low.distance(high) / 2.0 + REACHES;
-            eyes.may_face((low + high) / 2.0 + Vec3::Z * MIDDLE, radius)
-        });
-        order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let people = order.iter().flat_map(|(_, n)| &field.squares[*n].people);
-        let may_see = |(other, place): &&(AgentId, Vec3)| {
-            *other != id
-                && self.relation(id, *other) < 0
-                && place.distance(at) <= SEES
-                && eyes.may_face(*place + Vec3::Z * MIDDLE, REACHES)
-        };
-        let mut people = people.filter(may_see).map(|(other, _)| *other).skip(before).peekable();
+        let Some(looks) = self.looks_to(id, field, squares) else { return Looked::Nobody };
+        let eyes = &looks.eyes;
+        let mut people = self.may_see(&looks, field).skip(before).peekable();
         // Mostly the first one is there to be seen. Otherwise all cores look at more and more of them.
         let (mut looked, mut count) = (before, 1);
         while people.peek().is_some() {
@@ -619,7 +970,7 @@ impl Mission {
     fn usual_eyes(&self, id: AgentId) -> Vec3 {
         let saddle = if self.agents.riding[id].horse.is_some() { SADDLE } else { 0.0 };
         let high = self.thinking.eyes * self.agents.bodies[id].scale + saddle;
-        self.agents.frame(id).at + Vec3::Z * high
+        self.agents.at(id) + Vec3::Z * high
     }
 
     fn eyes(&self, id: AgentId) -> Eyes {
@@ -641,62 +992,202 @@ impl Mission {
     }
 
     /// Decides for everybody what he does in this step.
-    pub(crate) fn think(&mut self, ground: &dyn Ground) {
+    pub(crate) fn think(&mut self, ground: &dyn Ground) -> Plans {
         let now = self.time;
-        let all: Vec<AgentId> = (0..self.agents.len()).filter(|id| self.thinks(*id)).collect();
-        let is_quiet = |id: &AgentId| {
-            let thought = &self.agents.thoughts[*id];
-            !self.agents.minds[*id].alarmed && (thought.looks_at <= now || thought.looked.is_some())
-        };
-        let quiet: Vec<AgentId> = all.iter().copied().filter(is_quiet).collect();
-        let field = (!quiet.is_empty()).then(|| self.field());
-        if let Some(field) = &field {
-            self.look_around(&quiet, field, ground);
+        // One glance at everybody is enough to know who has anything to think about now.
+        let mut glances = std::mem::take(&mut self.lists.glances);
+        let numbers = &self.lists.numbers;
+        if glances.len() != numbers.len() {
+            glances.resize(numbers.len(), Glance::default());
         }
-        let due = |id: &AgentId| {
-            self.agents.thoughts[*id].thinks_at <= now || self.agents.minds[*id].rethinks
-        };
-        let due: Vec<AgentId> = all.iter().copied().filter(due).collect();
-        if !due.is_empty() {
-            let field = field.unwrap_or_else(|| self.field());
+        let some = numbers.par_chunks(SOME).zip(glances.par_chunks_mut(SOME)).map(|(ids, all)| {
+            let mut lists = [const { vec![] }; 7];
+            for (&id, own) in ids.iter().zip(all) {
+                *own = self.glance(id);
+                let thinks = [own.thinks, own.looks, own.decides, own.goes];
+                let [thinks, looks, decides, goes] = thinks;
+                let is = [own.is_alive, thinks, looks, decides, goes, own.acts, own.is_led];
+                lists.iter_mut().zip(is).filter(|(_, is)| *is).for_each(|(all, _)| all.push(id));
+            }
+            lists
+        });
+        let some: Vec<[Vec<AgentId>; 7]> = some.collect();
+        let of = |which: usize| some.iter().flat_map(|lists| &lists[which]).copied().collect();
+        let [alive, all, quiet, due, moves, acts, others]: [Vec<AgentId>; 7] =
+            std::array::from_fn(of);
+        self.lists.alive = alive;
+        if !due.is_empty() || !quiet.is_empty() {
             self.ask_rows();
-            let (places, lanes) = (self.places(), self.lanes());
-            // How many go for whom.
-            let mut taken = vec![0u32; self.agents.len()];
-            let targets = |mission: &Self, id: AgentId| mission.agents.minds[id].behavior_target;
-            for target in all.iter().filter_map(|id| targets(self, *id)) {
-                taken.get_mut(target).into_iter().for_each(|n| *n += 1);
+        }
+        let mut field = std::mem::take(&mut self.lists.field);
+        let people = glances.iter().enumerate().filter(|(_, own)| own.is_alive && own.is_human);
+        let people = people.map(|(id, own)| (id, own.team, own.at, own.is_alarmed));
+        let (mut divisions, mut alarmed) = (vec![], vec![]);
+        let mut squares = std::mem::take(&mut self.lists.squares);
+        let wide = self.thinking.room.max(1.0) * 2.0;
+        let mut near = || squares.fill(&all, wide, |id| glances[id].at);
+        if quiet.is_empty() {
+            let in_order = || divisions = self.in_order(&due, &glances);
+            rayon::join(|| field.fill(people), || rayon::join(in_order, near));
+        } else {
+            near();
+            field.fill(people);
+            alarmed = self.look_around(&quiet, &field, ground);
+        }
+        // Whoever has just been alarmed makes up his mind at once, and whoever has made it up sets off.
+        let due = with(due, &alarmed, |_| true);
+        if divisions.is_empty() {
+            divisions = self.in_order(&due, &glances);
+        }
+        let lanes = lanes(&due, &divisions, self.agents.len());
+        self.decide_all(&glances, &due, lanes, &field);
+        for &id in &due {
+            glances[id].target = self.agents.minds[id].behavior_target.map(|target| target as u32);
+        }
+        self.lists.field = field;
+        let moves = with(moves, &due, |id| self.agents.thoughts[id].moves_at <= now);
+        self.go_on(&moves, &glances, &squares);
+        self.lists.squares = squares;
+        let mut plans = self.look_and_strike(&all, &glances);
+        self.lists.glances = glances;
+        self.act_as_told(&acts);
+        if !others.is_empty() {
+            plans.change(&others, self.plans_of(&others));
+        }
+        plans
+    }
+
+    /// Lets these decide what they do at all. Whom somebody goes for depends on how many go for him already, so they do it one
+    /// after the other; but all of them have thought about it before, as if nobody else did.
+    fn decide_all(
+        &mut self,
+        glances: &[Glance],
+        due: &[AgentId],
+        lanes: Vec<Option<Lane>>,
+        field: &Field,
+    ) {
+        if due.is_empty() {
+            return;
+        }
+        let places = self.places(due);
+        let target = |mission: &Self, id: AgentId| mission.agents.minds[id].behavior_target;
+        let mut taken = std::mem::take(&mut self.lists.taken);
+        taken.clear();
+        taken.resize(self.agents.len(), 0);
+        for target in glances.iter().filter(|own| own.thinks).filter_map(|own| own.target) {
+            taken[target as usize] += 1;
+        }
+        // No fewer go for anybody than without all those who decide now.
+        let mut least = taken.clone();
+        due.iter().filter_map(|id| target(self, *id)).for_each(|other| least[other] -= 1);
+        let shares = self.thinking.shares;
+        let about: Vec<_> = due.iter().zip(places.into_iter().zip(lanes)).collect();
+        let thought = each_hard(&about, |&(&id, (place, lane))| {
+            let nearest = self.enemies_of(id, field, &least);
+            let own = target(self, id);
+            let others = |other: AgentId| taken[other] - u32::from(own == Some(other));
+            let usual = nearest.best(|other| others(other) as f32 * shares).flatten();
+            let decision = self.decides(id, usual, place);
+            let way = self.way_of(id, &decision, lane);
+            (nearest, decision, way)
+        });
+        for ((&id, (place, lane)), (nearest, mut decision, mut way)) in
+            about.into_iter().zip(thought)
+        {
+            if let Some(before) = target(self, id) {
+                taken[before] -= 1;
             }
-            for id in due {
-                let before = targets(self, id);
-                before.and_then(|target| taken.get_mut(target)).into_iter().for_each(|n| *n -= 1);
-                self.decide(id, &field, &taken, places.get(&id).copied(), lanes[id]);
-                let after = targets(self, id);
-                after.and_then(|target| taken.get_mut(target)).into_iter().for_each(|n| *n += 1);
+            let usual = nearest
+                .best(|other| taken[other] as f32 * shares)
+                .unwrap_or_else(|| self.enemies_of(id, field, &taken).first());
+            if usual != decision.usual {
+                decision = self.decides(id, usual, place);
+                way = self.way_of(id, &decision, lane);
+            }
+            self.decide(id, decision, lane, way);
+            if let Some(after) = target(self, id) {
+                taken[after] += 1;
             }
         }
-        let own = all.iter().map(|id| (*id, self.agents.frame(*id).at));
-        let squares = Squares::new(own, self.thinking.room.max(1.0) * 2.0);
-        for &id in &all {
-            if self.agents.thoughts[id].moves_at <= now {
-                self.agents.thoughts[id].moves_at = now + f64::from(self.thinking.moves);
-                self.move_on(id);
-                self.queue(id, &squares);
+        self.lists.taken = taken;
+    }
+
+    /// The enemies who are nearest to somebody, with more metres for each who goes for one of them.
+    fn enemies_of(&self, id: AgentId, field: &Field, taken: &[u32]) -> Nearest {
+        // Single people may be enemies whatever their teams are.
+        let own_team = self.agents.sides[id].team;
+        let teams = |team: i32| self.has_relations() || self.relation_of_teams(own_team, team) < 0;
+        let is_enemy = |other: AgentId| other != id && self.relation(id, other) < 0;
+        let crowded = |other: AgentId| taken[other] as f32 * self.thinking.shares;
+        field.nearest(self.agents.at(id), teams, is_enemy, crowded)
+    }
+
+    /// Lets those take their next steps whose time has come.
+    fn go_on(&mut self, due: &[AgentId], glances: &[Glance], squares: &Squares) {
+        let now = self.time;
+        if due.is_empty() {
+            return;
+        }
+        let moves = each(due, |id| {
+            let moved = self.move_on(*id, glances);
+            let waits = self.queues(*id, &moved.control, squares);
+            let go = if waits { Vec2::ZERO } else { moved.control.go };
+            Moved { control: Control { go, ..moved.control }, ..moved }
+        });
+        for (&id, Moved { control, passed, beyond }) in due.iter().zip(moves) {
+            let agents = &mut self.agents;
+            agents.controls[id] = control;
+            let left = agents.ways[id].len() - passed;
+            agents.ways[id].truncate(left);
+            let thought = &mut agents.thoughts[id];
+            (thought.moves_at, thought.beyond) = (now + f64::from(self.thinking.moves), beyond);
+        }
+    }
+
+    /// Lets everybody look at whom he goes for, and use his hands. Few of them do anything else than before.
+    /// The answer is what they have planned with that.
+    fn look_and_strike(&mut self, all: &[AgentId], glances: &[Glance]) -> Plans {
+        let some = all.par_chunks(SOME).map(|some| {
+            let shoots: Vec<bool> = some.iter().map(|id| self.can_shoot(*id)).collect();
+            let looks = self.look_at_targets(some, &shoots, glances);
+            let (mut uses, mut plans) = (vec![], vec![]);
+            for (&id, shoots) in some.iter().zip(shoots) {
+                let hands = self.use_hands(id, shoots, glances);
+                let mut control = self.agents.controls[id];
+                if let Some(hands) = &hands {
+                    (control.attack, control.parry) = (hands.attack, hands.parry);
+                }
+                plans.push((id, self.plan(id, &control)));
+                uses.extend(hands.map(|hands| (id, hands)));
+            }
+            plans.retain(|(_, plan)| plan.contains(&true));
+            (looks, uses, plans)
+        });
+        let mut all = Plans::default();
+        for (looks, uses, plans) in some.collect::<Vec<_>>() {
+            plans.into_iter().for_each(|(id, plan)| all.add(id, plan));
+            for (id, look) in looks {
+                self.agents.controls[id].look = look;
+            }
+            for (id, Hands { attack, parry, thought, takes, asks, .. }) in uses {
+                let control = &mut self.agents.controls[id];
+                (control.attack, control.parry) = (attack, parry);
+                self.agents.thoughts[id] = thought;
+                if takes {
+                    self.agents.told[id].strike = None;
+                }
+                for (rule, values) in asks {
+                    self.asks.ask(rule, || values);
+                }
             }
         }
-        let looks = each(&all, |id| self.look_at_target(*id));
-        for (id, look) in all.into_iter().zip(looks) {
-            let control = &mut self.agents.controls[id];
-            control.look = look.unwrap_or(control.look);
-            self.use_hands(id);
-        }
-        self.act_as_told();
+        all
     }
 
     /// Whoever got something to do with his hands from a script does that.
-    fn act_as_told(&mut self) {
+    fn act_as_told(&mut self, who: &[AgentId]) {
         let now = self.time;
-        for id in 0..self.agents.len() {
+        for &id in who {
             let Some(act) = self.agents.minds[id].acts else { continue };
             let doing = &self.agents.doing[id];
             let is_ready = doing.channels[1].progress >= 1.0;
@@ -733,14 +1224,14 @@ impl Mission {
         const ANEW: f64 = 2.0;
         let known = self.agents.enemies.entry(id).or_insert((f64::NEG_INFINITY, vec![]));
         if self.time - known.0 >= ANEW {
-            let at = self.agents.frame(id).at;
+            let at = self.agents.at(id);
             let fights = |other: &AgentId| {
                 self.agents.kinds[*other] == Kind::Human
                     && self.agents.is_alive(*other)
                     && self.relation(id, *other) < 0
             };
             let enemies = self.agents.iter().filter(fights);
-            let far = |other: AgentId| self.agents.frame(other).at.distance_squared(at);
+            let far = |other: AgentId| self.agents.at(other).distance_squared(at);
             let mut enemies: Vec<_> = enemies.map(|other| (far(other), other)).collect();
             enemies.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             enemies.truncate(KNOWN);
@@ -756,37 +1247,50 @@ impl Mission {
         team.divisions.get(usize::try_from(side.division).ok()?)
     }
 
-    /// Where everybody stands whose division holds a place or follows its leader.
-    fn places(&self) -> HashMap<AgentId, Frame> {
-        let mut counts: HashMap<(i32, i32), usize> = HashMap::new();
-        for id in (0..self.agents.len()).filter(|id| self.thinks(*id)) {
-            let side = &self.agents.sides[id];
-            *counts.entry((side.team, side.division)).or_default() += 1;
+    /// Where these stand if their divisions hold a place or follow their leaders. They are in the order of their numbers.
+    fn places(&self, of: &[AgentId]) -> Vec<Option<Frame>> {
+        let holds = |orders: &Orders| [mordr::HOLD, mordr::FOLLOW].contains(&orders.movement);
+        let mut out = vec![None; of.len()];
+        if !self.teams.iter().flat_map(|team| &team.divisions).any(holds) {
+            return out;
         }
-        let mut ranks: HashMap<(i32, i32), usize> = HashMap::new();
-        let mut out = HashMap::new();
-        for id in (0..self.agents.len()).filter(|id| self.thinks(*id)) {
-            let Some(orders) = self.orders(id) else { continue };
-            let side = &self.agents.sides[id];
-            let leader = self.team(side.team.into()).and_then(|team| team.leader);
-            let follows = orders.movement == mordr::FOLLOW;
+        let mut counts = [[0usize; DIVISIONS]; TEAMS];
+        let all = among(self.agents.len(), |id| self.thinks(id));
+        let divisions = each(&all, |id| self.division(*id));
+        for (team, division) in divisions.iter().flatten() {
+            counts[*team][*division] += 1;
+        }
+        let mut ranks = [[0usize; DIVISIONS]; TEAMS];
+        for (id, own) in all.iter().zip(divisions) {
+            let Some((team, division)) = own else { continue };
+            let orders = &self.teams[team].divisions[division];
+            let leader = self.teams[team].leader.filter(|own| own != id);
             let from = match orders.movement {
                 mordr::HOLD => orders.at,
-                mordr::FOLLOW => leader.filter(|own| *own != id).map(|own| self.agents.frame(own)),
+                mordr::FOLLOW => leader.map(|own| self.agents.frame(own)),
                 _ => None,
             };
             let Some(from) = from else { continue };
-            let rank = ranks.entry((side.team, side.division)).or_default();
-            let count = counts.get(&(side.team, side.division)).copied().unwrap_or(1);
-            let (row, apart) = self.rows(side.team, side.division, orders, count);
-            let (column, back) = (*rank % row, *rank / row);
-            *rank += 1;
+            let rank = ranks[team][division];
+            ranks[team][division] += 1;
+            let Ok(asked) = of.binary_search(id) else { continue };
+            let count = counts[team][division];
+            let (row, apart) = self.rows(team as i32, division as i32, orders, count);
+            let (column, back) = (rank % row, rank / row);
             // Whoever follows stands behind his leader.
-            let behind = back as f32 + if follows { 2.0 } else { 0.0 };
+            let behind = back as f32 + if orders.movement == mordr::FOLLOW { 2.0 } else { 0.0 };
             let offset = Vec3::new(column as f32 - (row - 1) as f32 / 2.0, -behind, 0.0) * apart;
-            out.insert(id, Frame { at: from.at + from.axes * offset, ..from });
+            out[asked] = Some(Frame { at: from.at + from.axes * offset, ..from });
         }
         out
+    }
+
+    /// The team of somebody and his division in it, if there are orders for it.
+    fn division(&self, id: AgentId) -> Option<(usize, usize)> {
+        let side = &self.agents.sides[id];
+        let (team, division) =
+            (usize::try_from(side.team).ok()?, usize::try_from(side.division).ok()?);
+        (team < TEAMS && division < DIVISIONS).then_some((team, division))
     }
 
     /// How many of a division stand side by side, and how many metres from one to the next.
@@ -826,60 +1330,44 @@ impl Mission {
         }
     }
 
-    /// How everybody goes who charges, so that a division comes side by side. Those who are nearest to the enemy are the first row, and nobody crosses the way of another one.
-    fn lanes(&self) -> Vec<Option<Lane>> {
-        let mut divisions: BTreeMap<(i32, i32), Vec<AgentId>> = BTreeMap::new();
+    /// The divisions that charge, if anybody decides now: everybody of them in the order of how near he is to the enemy.
+    fn in_order(&self, due: &[AgentId], glances: &[Glance]) -> Vec<Charge> {
+        if due.is_empty() {
+            return vec![];
+        }
+        let mut divisions = [const { [const { vec![] }; DIVISIONS] }; TEAMS];
         let mut sums = [(Vec3::ZERO, 0.0f32); TEAMS];
-        for id in self.agents.iter().filter(|id| self.agents.is_alive(*id)) {
-            if self.agents.kinds[id] != Kind::Human {
-                continue;
+        let people = glances.iter().enumerate().filter(|(_, own)| own.is_alive && own.is_human);
+        for (id, own) in people {
+            if let Some(sum) = usize::try_from(own.team).ok().and_then(|team| sums.get_mut(team)) {
+                *sum = (sum.0 + own.at, sum.1 + 1.0);
             }
-            let side = &self.agents.sides[id];
-            if let Some(sum) = usize::try_from(side.team).ok().and_then(|team| sums.get_mut(team)) {
-                *sum = (sum.0 + self.agents.frame(id).at, sum.1 + 1.0);
-            }
-            let charges = self.orders(id).is_some_and(|orders| orders.movement == mordr::CHARGE);
-            if charges && self.thinks(id) {
-                divisions.entry((side.team, side.division)).or_default().push(id);
+            if let Some((team, division)) = own.charges {
+                divisions[team][division].push((0.0, id, own.at));
             }
         }
-        let mut out = vec![None; self.agents.len()];
-        for ((team, division), all) in divisions {
-            let Some(own) = usize::try_from(team).ok().and_then(|team| self.teams.get(team)) else {
-                continue;
-            };
+        let all = divisions.into_iter().enumerate().flat_map(|(team, divisions)| {
+            let all = divisions.into_iter().enumerate().filter(|(_, all)| !all.is_empty());
+            all.map(move |(division, all)| (team, division, all))
+        });
+        let charges = each_hard(&all.collect::<Vec<_>>(), |(team, division, all)| {
+            let own = &self.teams[*team];
             let enemies = own.relations.iter().zip(&sums).filter(|(relation, _)| **relation < 0);
             let (sum, count) =
                 enemies.fold((Vec3::ZERO, 0.0), |sum, (_, own)| (sum.0 + own.0, sum.1 + own.1));
-            let Some(orders) = all.first().and_then(|id| self.orders(*id)) else { continue };
             if count == 0.0 {
-                continue;
+                return None;
             }
-            let at = |id: &AgentId| self.agents.frame(*id).at;
-            let middle = all.iter().map(at).sum::<Vec3>() / all.len() as f32;
+            let middle = all.iter().map(|(.., at)| *at).sum::<Vec3>() / all.len() as f32;
+            let orders = &own.divisions[*division];
+            let (row, apart) = self.rows(*team as i32, *division as i32, orders, all.len());
             let ahead = (sum / count - middle).with_z(0.0).normalize_or(Vec3::Y);
-            let right = Vec3::new(ahead.y, -ahead.x, 0.0);
-            let (row, apart) = self.rows(team, division, orders, all.len());
-            // Everybody with how far he is along a way.
-            let mut all: Vec<(f32, AgentId)> =
-                all.iter().map(|id| ((-ahead).dot(at(id)), *id)).collect();
-            let sort = |all: &mut [(f32, AgentId)]| {
-                all.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            };
-            sort(&mut all);
-            for row in all.chunks_mut(row) {
-                row.iter_mut().for_each(|(along, id)| *along = right.dot(at(id)));
-                sort(row);
-                let half = (row.len() - 1) as f32 / 2.0;
-                for (n, (_, id)) in row.iter().enumerate() {
-                    let beside = right * (n as f32 - half) * apart;
-                    let along = ahead.dot(at(id) - middle) + SPREADS;
-                    let next = (middle + beside + ahead * along).with_z(at(id).z);
-                    out[*id] = Some(Lane { beside, next });
-                }
-            }
-        }
-        out
+            let mut all: Vec<_> =
+                all.iter().map(|(_, id, at)| ((-ahead).dot(*at), *id, *at)).collect();
+            all.par_sort_unstable_by(before);
+            Some(Charge { all, middle, ahead, row, apart })
+        });
+        charges.into_iter().flatten().collect()
     }
 
     /// Where somebody goes: to a place, or to whom he goes for.
@@ -890,7 +1378,7 @@ impl Mission {
 
     /// The place of somebody in his division, if it holds one or follows its leader.
     pub fn place_in_division(&self, id: AgentId) -> Option<Frame> {
-        self.places().get(&id).copied()
+        self.places(&[id])[0]
     }
 
     /// Metres between two who stand side by side in a division.
@@ -905,24 +1393,19 @@ impl Mission {
         orders.map_or(0.0, |orders| self.rows(team as i32, division as i32, orders, count).1)
     }
 
-    /// Gets on or off a horse as he was told: `rordr_` in `header_mission_templates.py`. The answer is the horse
-    /// that he goes to for that.
-    fn ride_as_told(&mut self, id: AgentId) -> Option<AgentId> {
+    /// Whether somebody gets on or off a horse as he was told: `rordr_` in `header_mission_templates.py`. The second answer is
+    /// the horse that he goes to for that.
+    fn rides_as_told(&self, id: AgentId) -> (bool, Option<AgentId>) {
         const MOUNT: i32 = 1;
         const DISMOUNT: i32 = 2;
         let riding = self.agents.riding[id].horse.is_some();
         match self.orders(id).map_or(0, |orders| orders.riding) {
             MOUNT if !riding => {
-                if self.horse_near(id, self.walking.uses).is_some() {
-                    self.agents.controls[id].carries = Some(Carry::Mount);
-                }
-                self.horse_near(id, self.thinking.mounts)
+                let near = |far: f32| self.horse_near(id, far);
+                (near(self.walking.uses).is_some(), near(self.thinking.mounts))
             }
-            DISMOUNT if riding => {
-                self.agents.controls[id].carries = Some(Carry::Mount);
-                None
-            }
-            _ => None,
+            DISMOUNT => (riding, None),
+            _ => (false, None),
         }
     }
 
@@ -932,38 +1415,25 @@ impl Mission {
             && self.orders(id).is_some_and(|orders| orders.riding == 2)
     }
 
-    /// What he does at all, and whom he goes for. `taken` says how many others go for whom.
-    fn decide(
-        &mut self,
-        id: AgentId,
-        field: &Field,
-        taken: &[u32],
-        place: Option<Frame>,
-        lane: Option<Lane>,
-    ) {
-        let at = self.agents.frame(id).at;
+    /// What somebody does at all, and whom he goes for, of whom `usual` is the nearest enemy.
+    fn decides(&self, id: AgentId, usual: Option<AgentId>, place: Option<Frame>) -> Decision {
+        let at = self.agents.at(id);
+        let mut chance = self.chance(id);
         // Not everybody thinks in the same step.
-        let wait = self.thinking.thinks * (0.75 + 0.5 * self.draw(id));
-        let mind = self.agents.minds[id];
+        let wait = self.thinking.thinks * (0.75 + 0.5 * chance.draw());
+        let mind = &self.agents.minds[id];
         let movement = self.orders(id).map_or(mordr::CHARGE, |orders| orders.movement);
-        let is_enemy = |other: AgentId| other != id && self.relation(id, other) < 0;
-        let crowded = |other: AgentId| taken[other] as f32 * self.thinking.shares;
-        // Single people may be enemies whatever their teams are.
-        let own_team = self.agents.sides[id].team;
-        let teams = |team: i32| self.has_relations() || self.relation_of_teams(own_team, team) < 0;
-        let usual = field.nearest(at, teams, is_enemy, crowded);
-        let asks = self.asks.ask(Rule::Target, || vec![id as f64, rules::number(usual)]);
+        let asks = self.asks.has(Rule::Target);
         let told = self.agents.told[id].target.filter(|_| asks);
         let enemy = told.map_or(usual, |told| told.filter(|other| self.agents.is_alive(*other)));
-        self.asks.ask(Rule::Flee, || vec![id as f64, u8::from(mind.flees).into()]);
         let enemy = enemy.filter(|_| self.agents.extras(id).is_none_or(|own| own.fights));
-        let far = enemy.map_or(f32::MAX, |enemy| self.agents.frame(enemy).at.distance(at));
+        let far = enemy.map_or(f32::MAX, |enemy| self.agents.at(enemy).distance(at));
         // Whoever is not alarmed does not care about enemies or orders.
-        let is_alarmed = self.agents.minds[id].alarmed;
+        let is_alarmed = mind.alarmed;
         let enemy = enemy.filter(|_| is_alarmed);
         let near = enemy.filter(|_| far <= self.thinking.guards);
         let riding = self.agents.riding[id].horse.is_some();
-        let horse = if is_alarmed { self.ride_as_told(id) } else { None };
+        let (mounts, horse) = if is_alarmed { self.rides_as_told(id) } else { (false, None) };
         let fights = match (self.would_shoot(id, far), riding) {
             (true, false) => behavior::RANGED,
             (true, true) => behavior::RANGED_HORSEBACK,
@@ -972,7 +1442,7 @@ impl Mission {
         };
         let charges = movement == mordr::CHARGE || mind.always_attacks;
         let (behavior, target, place) = if mind.flees || movement == mordr::RETREAT {
-            let away = enemy.map_or(Vec3::NEG_Y, |enemy| at - self.agents.frame(enemy).at);
+            let away = enemy.map_or(Vec3::NEG_Y, |enemy| at - self.agents.at(enemy));
             let away = away.with_z(0.0).normalize_or(Vec3::Y) * 100.0;
             let to = mind.flees_to.unwrap_or(at + away);
             (behavior::GO_TO_POS, None, Some(Frame::upright(to, yaw_to(to - at))))
@@ -1001,37 +1471,75 @@ impl Mission {
         let own = self.agents.extras(id).and_then(|own| own.behaves);
         let kept =
             own.filter(|(_, until)| self.time < *until && !(mind.rethinks && until.is_infinite()));
-        if own.is_some() && kept.is_none() {
-            self.agents.extras_mut(id).behaves = None;
-        }
+        let is_free = own.is_some() && kept.is_none();
         let (behavior, target, place) = match kept.map(|(behavior, _)| behavior) {
             None => (behavior, target, place),
             Some(own @ (behavior::HOLD | behavior::NO_ENEMIES)) => (own, None, None),
             Some(own @ behavior::GO_TO_POS) => (own, None, mind.goes.or(place)),
             Some(own) => (own, enemy, None),
         };
-        self.choose_weapon(id, Need::of(behavior), target, far);
+        let weapon = self.chooses_weapon(id, Need::of(behavior), target, far, &mut chance);
+        // Horses are too fast for places a few metres ahead.
+        let keeps_row = target.is_some() && !riding && far > self.thinking.breaks;
+        let goal = target.map(|other| self.agents.at(other)).or(place.map(|place| place.at));
+        Decision {
+            usual,
+            behavior,
+            target,
+            place,
+            goal,
+            keeps_row,
+            wait,
+            chance,
+            mounts,
+            is_free,
+            weapon,
+        }
+    }
+
+    /// Lets somebody do what he has decided, and go this way, which he has found out for the weapon that he holds.
+    fn decide(&mut self, id: AgentId, own: Decision, lane: Option<Lane>, way: Vec<Vec3>) {
+        self.asks.ask(Rule::Target, || vec![id as f64, rules::number(own.usual)]);
+        let flees = self.agents.minds[id].flees;
+        self.asks.ask(Rule::Flee, || vec![id as f64, u8::from(flees).into()]);
+        if own.mounts {
+            self.agents.controls[id].carries = Some(Carry::Mount);
+        }
+        if own.is_free {
+            self.agents.extras_mut(id).behaves = None;
+        }
+        let takes = own.weapon.as_ref().and_then(|weapon| weapon.takes);
+        if takes.is_some() {
+            self.wield(id, takes);
+        }
+        self.agents.ways[id] = if takes.is_some() { self.way_of(id, &own, lane) } else { way };
         let mind = &mut self.agents.minds[id];
-        (mind.behavior, mind.rethinks) = (behavior, false);
-        (mind.behavior_target, mind.move_target) = (target, target);
+        (mind.behavior, mind.rethinks) = (own.behavior, false);
+        (mind.behavior_target, mind.move_target) = (own.target, own.target);
         let thought = &mut self.agents.thoughts[id];
-        if thought.place != place || target.is_some() {
+        if thought.place != own.place || own.target.is_some() {
             thought.moves_at = self.time;
         }
-        (thought.thinks_at, thought.place) = (self.time + f64::from(wait), place);
-        // Horses are too fast for places a few metres ahead.
-        let keeps_row =
-            target.is_some() && !riding && far > self.thinking.breaks && !self.can_shoot(id);
-        let lane = lane.filter(|_| keeps_row);
-        let goal = target.map(|other| self.agents.frame(other).at).or(place.map(|place| place.at));
-        let mut way = goal.map_or(vec![], |goal| self.paths.way(at, goal));
+        thought.drawn = own.chance.drawn;
+        (thought.thinks_at, thought.place) = (self.time + f64::from(own.wait), own.place);
+        if let Some(Chosen { need, told, wait, .. }) = own.weapon {
+            (thought.need, thought.told, thought.chooses_at) = (need, told, self.time + wait);
+        }
+    }
+
+    /// The points of the way of somebody to where he heads, the next one last.
+    fn way_of(&self, id: AgentId, own: &Decision, lane: Option<Lane>) -> Vec<Vec3> {
+        let at = self.agents.at(id);
+        let mut way = own.goal.map_or(vec![], |goal| self.paths.way(at, goal));
+        let lane = lane.filter(|_| own.keeps_row && !self.can_shoot(id));
         if let Some(Lane { beside, next }) = lane {
             way.iter_mut().for_each(|point| *point = self.paths.beside(*point, beside));
             if way.is_empty() && self.paths.way(at, next).is_empty() {
                 way.push(next);
             }
         }
-        self.agents.ways[id] = way.into_iter().rev().collect();
+        way.reverse();
+        way
     }
 
     /// The places of the best weapon of somebody for an enemy before him, and of one that shoots and has something to
@@ -1076,36 +1584,40 @@ impl Mission {
         shoots.is_some() && (wants || near.is_none())
     }
 
-    /// Takes the weapon that is right for what somebody does now, when that has changed, when he has got another order
-    /// about his weapons, and now and then while he goes for somebody. Nobody puts his weapon away by himself.
-    fn choose_weapon(&mut self, id: AgentId, need: Need, target: Option<AgentId>, far: f32) {
+    /// Which weapon is right for what somebody does now, when that has changed, when he has got another order about his weapons,
+    /// and now and then while he goes for somebody. Nobody puts his weapon away by himself.
+    fn chooses_weapon(
+        &self,
+        id: AgentId,
+        need: Need,
+        target: Option<AgentId>,
+        far: f32,
+        chance: &mut Chance,
+    ) -> Option<Chosen> {
         let thought = &self.agents.thoughts[id];
         let again = target.is_some() && self.time >= thought.chooses_at;
-        let weapons = self.orders(id).map_or(0, |orders| orders.weapons);
-        if !again && thought.need == need && thought.told == weapons {
-            return;
+        let told = self.orders(id).map_or(0, |orders| orders.weapons);
+        if !again && thought.need == need && thought.told == told {
+            return None;
         }
         if self.agents.extras(id).is_some_and(|own| !own.switches) {
-            return;
+            return None;
         }
         // He finishes what he does, but stops drawing his bow if somebody is right before him.
         match self.agents.doing[id].attack {
             Attack::None => (),
             Attack::Readying | Attack::Reloading if far <= self.thinking.close => (),
-            _ => return,
+            _ => return None,
         }
         let [near, shoots] = self.weapons(id);
-        let wanted = match (weapons, need) {
+        let wanted = match (told, need) {
             (2, _) | (0 | 1, Need::Near) => near.or(shoots),
             _ => shoots.or(near),
         };
         let held = self.agents.gear[id].held[0].map(usize::from);
-        if let Some(wanted) = wanted.filter(|wanted| held != Some(*wanted)) {
-            self.wield(id, Some(wanted));
-        }
-        let wait = CHOOSES[0] + CHOOSES[1] * f64::from(self.draw(id));
-        let thought = &mut self.agents.thoughts[id];
-        (thought.need, thought.told, thought.chooses_at) = (need, weapons, self.time + wait);
+        let takes = wanted.filter(|wanted| held != Some(*wanted));
+        let wait = CHOOSES[0] + CHOOSES[1] * f64::from(chance.draw());
+        Some(Chosen { takes, need, told, wait })
     }
 
     /// Metres from the middle of somebody to the end of his weapon, when he holds it out.
@@ -1114,22 +1626,25 @@ impl Mission {
         ARM + kind.map_or(0.1, |kind| kind.length.clamp(0, 1000) as f32 / 100.0)
     }
 
-    fn move_on(&mut self, id: AgentId) {
-        let at = self.agents.frame(id).at;
-        let target = self.agents.minds[id].behavior_target;
-        let rides = self.agents.riding[id].horse.is_some();
+    /// What somebody does next on his way.
+    fn move_on(&self, id: AgentId, glances: &[Glance]) -> Moved {
+        let Glance { at, target, rides, .. } = glances[id];
+        let target =
+            target.map(|target| target as usize).filter(|other| glances[*other].has_lived_on);
         let close = if rides { CLOSE_RIDING } else { CLOSE };
-        while self.agents.ways[id].last().is_some_and(|next| next.xy().distance(at.xy()) < close) {
-            self.agents.ways[id].pop();
-        }
+        let way = &self.agents.ways[id];
+        let passed = way.iter().rev().take_while(|next| next.xy().distance(at.xy()) < close);
+        let passed = passed.count();
+        let next = way[..way.len() - passed].last().copied();
+        let (control, beyond) = (self.agents.controls[id], self.agents.thoughts[id].beyond);
+        let moved = Moved { control, passed, beyond };
         if rides {
-            return self.ride_on(id, target);
+            return self.ride_on(id, next, target, moved);
         }
-        let next = self.agents.ways[id].last().copied();
         let (go, yaw) = if let Some(next) = next {
             (Vec2::Y, Some(yaw_to(next - at)))
-        } else if let Some(other) = target.filter(|other| self.agents.is_alive(*other)) {
-            let far = self.agents.frame(other).at.distance(at);
+        } else if let Some(other) = target {
+            let far = glances[other].at.distance(at);
             let reach = self.reach(id);
             let ahead = match () {
                 () if self.can_shoot(id) => f32::from(u8::from(far > self.thinking.shoots)),
@@ -1149,53 +1664,53 @@ impl Mission {
         } else {
             (Vec2::ZERO, None)
         };
-        let control = &mut self.agents.controls[id];
-        control.go = go;
-        if let Some(yaw) = yaw {
-            control.look = Vec2::new(yaw, 0.0);
-        }
+        let look = yaw.map_or(control.look, |yaw| Vec2::new(yaw, 0.0));
+        Moved { control: Control { go, look, ..control }, ..moved }
     }
 
     /// Whoever has somebody of his own right in front of him waits behind him. Nobody goes around: that is how
     /// people crowd in the original, see `docs/measurements.md`.
-    fn queue(&mut self, id: AgentId, squares: &Squares) {
-        if self.agents.controls[id].go.y <= 0.5 {
-            return;
+    fn queues(&self, id: AgentId, control: &Control, squares: &Squares) -> bool {
+        if control.go.y <= 0.5 {
+            return false;
         }
-        let (own, room) = (self.agents.frame(id), self.thinking.room);
-        let ahead = Vec2::from_angle(self.agents.controls[id].look.x).rotate(Vec2::Y);
-        let blocks = |other: AgentId| {
-            let off = (self.agents.frame(other).at - own.at).xy();
+        let (own, room) = (self.agents.at(id), self.thinking.room);
+        let ahead = Vec2::from_angle(control.look.x).rotate(Vec2::Y);
+        let blocks = |other: AgentId, theirs: Vec3| {
+            let off = (theirs - own).xy();
             let far = off.dot(ahead);
             // Those who run on are out of his way soon.
-            let stands = self.agents.bodies[other].speed.length() < 1.0;
-            far > 0.0 && stands && off.length() < room && off.perp_dot(ahead).abs() < room * 0.6
+            let is_before =
+                far > 0.0 && off.length() < room && off.perp_dot(ahead).abs() < room * 0.6;
+            is_before && self.agents.bodies[other].speed.length() < 1.0
         };
-        let mut near = squares.near(own.at).filter(|other| *other != id);
-        if near.any(|other| self.relation(id, other) > 0 && blocks(other)) {
-            self.agents.controls[id].go = Vec2::ZERO;
-        }
+        let mut near = squares.near_with_places(own).filter(|(other, _)| *other != id);
+        near.any(|(other, at)| blocks(other, at) && self.relation(id, other) > 0)
     }
 
     /// A rider charges past his enemy, turns, and comes again. Whoever shoots keeps his distance and goes around.
-    fn ride_on(&mut self, id: AgentId, target: Option<AgentId>) {
-        let at = self.agents.frame(id).at;
-        let next = self.agents.ways[id].last().copied();
+    fn ride_on(
+        &self,
+        id: AgentId,
+        next: Option<Vec3>,
+        target: Option<AgentId>,
+        mut moved: Moved,
+    ) -> Moved {
+        let at = self.agents.at(id);
         let target = target.filter(|other| self.agents.is_alive(*other));
         let goal = match (next, target, self.agents.thoughts[id].place) {
             (Some(next), ..) => Some(next),
             (_, Some(other), _) => {
-                let theirs = self.agents.frame(other).at;
+                let theirs = self.agents.at(other);
                 if self.can_shoot(id) {
                     let off = (at - theirs).with_z(0.0);
                     let around = Vec3::new(-off.y, off.x, 0.0).normalize_or(Vec3::X) * 15.0;
                     let far = off.normalize_or(Vec3::Y) * CIRCLES;
                     Some(theirs + far + around)
                 } else {
-                    let before = self.agents.thoughts[id].beyond;
                     let side = self.lance_side(id).unwrap_or((self.reach(id) * 0.6).min(1.2));
-                    let (goal, beyond) = ride::past(at, theirs, before, side);
-                    self.agents.thoughts[id].beyond = beyond;
+                    let (goal, beyond) = ride::past(at, theirs, moved.beyond, side);
+                    moved.beyond = beyond;
                     Some(goal)
                 }
             }
@@ -1203,47 +1718,81 @@ impl Mission {
             _ => None,
         };
         let goal = goal.filter(|_| !self.stops_to_get_off(id));
-        let control = &mut self.agents.controls[id];
-        control.go = if goal.is_some() { Vec2::Y } else { Vec2::ZERO };
+        moved.control.go = if goal.is_some() { Vec2::Y } else { Vec2::ZERO };
         if let Some(goal) = goal {
-            control.heading = Some(yaw_to(goal - at));
+            moved.control.heading = Some(yaw_to(goal - at));
         }
+        moved
     }
 
-    /// Where somebody looks who goes for somebody else.
-    fn look_at_target(&self, id: AgentId) -> Option<Vec2> {
-        let target = self.agents.minds[id].behavior_target;
-        let other = target.filter(|other| self.agents.is_alive(*other))?;
+    /// Where those of these look who go for somebody else, if they do not look there already.
+    fn look_at_targets(
+        &self,
+        some: &[AgentId],
+        shoots: &[bool],
+        glances: &[Glance],
+    ) -> Vec<(AgentId, Vec2)> {
+        let look = |(id, shoots): (&AgentId, &bool)| {
+            Some((*id, self.look_at_target(*id, *shoots, glances)?))
+        };
+        let mut looks: Vec<(AgentId, Look)> = some.iter().zip(shoots).filter_map(look).collect();
+        let mut aims: Vec<&mut Look> =
+            looks.iter_mut().map(|(_, look)| look).filter(|look| look.aims.is_some()).collect();
+        aims.chunks_mut(LANES).for_each(|some| self.aim(some));
+        let looks = looks.iter().map(|(id, look)| (*id, Vec2::new(yaw_to(look.way), look.up)));
+        looks.filter(|(id, look)| self.agents.controls[*id].look != *look).collect()
+    }
+
+    /// Where somebody looks who goes for somebody else, before he aims.
+    fn look_at_target(&self, id: AgentId, shoots: bool, glances: &[Glance]) -> Option<Look> {
+        let Glance { at, target, rides, .. } = glances[id];
+        let other =
+            target.map(|other| other as usize).filter(|other| glances[*other].has_lived_on)?;
         // On his way around something he looks where he goes.
         if !self.agents.ways[id].is_empty() {
             return None;
         }
-        let mut way = self.agents.frame(other).at - self.agents.frame(id).at;
+        let theirs = &glances[other];
+        let way = theirs.at - at;
         // Whoever sits on a horse looks down on those who stand, and they up to him.
-        let high =
-            |id: AgentId| f32::from(u8::from(self.agents.riding[id].horse.is_some())) * SADDLE;
-        let higher = way.z + high(other) - high(id);
-        let mut up = higher.atan2(way.xy().length().max(0.5));
-        let aims = self.agents.extras(id).is_none_or(|own| own.aims);
-        if self.can_shoot(id) && aims {
-            // At the chest, and at where it will be by then.
-            const CHEST: f32 = 1.2;
-            let moves = self.over_ground(other);
-            let from = self.muzzle(id);
-            for _ in 0..2 {
-                let to = self.agents.frame(id).at + way + Vec3::Z * CHEST;
-                let Some((angle, time)) = self.aims(id, flat(from, to), to.z - from.z) else {
-                    break;
+        let high = |rides: bool| f32::from(u8::from(rides)) * SADDLE;
+        let higher = way.z + high(theirs.rides) - high(rides);
+        let up = higher.atan2(way.xy().length().max(0.5));
+        let aims = shoots && self.agents.extras(id).is_none_or(|own| own.aims);
+        let aims = aims.then(|| Aims {
+            at,
+            from: self.muzzle(id),
+            speed: self.shot_speed(id),
+            target: theirs.at,
+            moves: self.over_ground(other),
+        });
+        Some(Look { way, up, aims })
+    }
+
+    /// Lets up to [`LANES`] people aim at the chests of those for whom they go, and at where these will be by then.
+    fn aim(&self, some: &mut [&mut Look]) {
+        const CHEST: f32 = 1.2;
+        let mut goes_on = [true; LANES];
+        for _ in 0..2 {
+            let shots = std::array::from_fn(|n| {
+                let look = some.get(n).filter(|_| goes_on[n])?;
+                let aims = look.aims?;
+                let to = aims.at + look.way + Vec3::Z * CHEST;
+                Some([aims.speed, flat(aims.from, to), to.z - aims.from.z])
+            });
+            let angles = self.shooting.aims(&shots);
+            for ((look, angle), goes_on) in some.iter_mut().zip(angles).zip(&mut goes_on) {
+                let Some(((up, time), aims)) = angle.zip(look.aims) else {
+                    *goes_on = false;
+                    continue;
                 };
-                up = angle;
-                way = self.agents.frame(other).at + moves * time - self.agents.frame(id).at;
+                (look.up, look.way) = (up, aims.target + aims.moves * time - aims.at);
             }
         }
-        Some(Vec2::new(yaw_to(way), up))
     }
 
     /// From which side he strikes who has no reason for another one.
-    fn usual_way(&mut self, id: AgentId, other: AgentId) -> Option<Way> {
+    fn usual_way(&self, id: AgentId, other: AgentId, chance: &mut Chance) -> Option<Way> {
         if self.can_shoot(id) {
             return Some(Way::Thrust);
         }
@@ -1255,74 +1804,107 @@ impl Mission {
                 return Some(side);
             }
         }
-        ways.get((self.draw(id) * ways.len() as f32) as usize).copied()
+        ways.get((chance.draw() * ways.len() as f32) as usize).copied()
     }
 
-    fn begin_strike(&mut self, id: AgentId, way: Option<Way>) {
-        let holds = self.thinking.holds * self.draw(id);
-        self.agents.controls[id].attack = way;
-        let thought = &mut self.agents.thoughts[id];
-        (thought.holds, thought.ready_since) = (holds, None);
+    /// Begins a strike, and chooses for how long he holds it.
+    fn begin_strike(&self, hands: &mut Hands, way: Option<Way>) {
+        hands.attack = way;
+        hands.thought.holds = self.thinking.holds * hands.chance.draw();
+        hands.thought.ready_since = None;
     }
 
     /// Strikes as somebody else has said, and asks him again. `begins` is whether he would begin now by himself.
-    fn strike_as_told(&mut self, id: AgentId, other: AgentId, begins: bool) {
-        if self.agents.controls[id].attack.is_some() {
+    fn strike_as_told(&self, id: AgentId, other: AgentId, begins: bool, hands: &mut Hands) {
+        if hands.attack.is_some() {
             return;
         }
-        if let Some(way) = self.agents.told[id].strike.take().flatten() {
-            return self.begin_strike(id, Some(way));
+        let told = self.agents.told[id].strike;
+        hands.takes = told.is_some();
+        if let Some(way) = told.flatten() {
+            return self.begin_strike(hands, Some(way));
         }
-        let usual = if begins { self.usual_way(id, other) } else { None };
-        let values = || vec![id as f64, other as f64, rules::way(usual)];
-        self.asks.ask(Rule::Strike, values);
+        let usual = if begins { self.usual_way(id, other, &mut hands.chance) } else { None };
+        hands.asks.push((Rule::Strike, vec![id as f64, other as f64, rules::way(usual)]));
     }
 
-    /// Strikes, parries, or neither.
-    fn use_hands(&mut self, id: AgentId) {
-        let now = self.time;
-        let target = self.agents.minds[id].behavior_target;
-        let Some(other) = target.filter(|other| self.agents.is_alive(*other)) else {
-            let control = &mut self.agents.controls[id];
-            (control.attack, control.parry) = (None, None);
-            return;
+    /// What somebody does with his hands now: he strikes, parries, or neither. Nothing if it is all as before.
+    fn use_hands(&self, id: AgentId, shoots: bool, glances: &[Glance]) -> Option<Hands> {
+        let control = &self.agents.controls[id];
+        let Glance { at, target, rides, .. } = glances[id];
+        let target =
+            target.map(|other| other as usize).filter(|other| glances[*other].has_lived_on);
+        let far = target.map_or(0.0, |other| glances[other].at.distance(at));
+        // Nothing comes of it as long as the other one is farther away than any weapon reaches.
+        let rests =
+            || self.agents.doing[id].attack == Attack::None && !self.agents.thoughts[id].strikes;
+        let is_calm = (control.attack, control.parry) == (None, None);
+        if far > TOO_FAR && is_calm && !rides && !shoots && rests() && !self.asks.has(Rule::Strike)
+        {
+            return None;
+        }
+        let mut hands = Hands {
+            attack: control.attack,
+            parry: control.parry,
+            thought: self.agents.thoughts[id],
+            chance: self.chance(id),
+            takes: false,
+            asks: vec![],
         };
-        let (own, theirs) = (self.agents.frame(id), self.agents.frame(other));
-        let far = own.at.distance(theirs.at);
+        match target {
+            Some(other) => self.strike_or_parry(id, other, shoots, &mut hands),
+            None => (hands.attack, hands.parry) = (None, None),
+        }
+        hands.thought.drawn = hands.chance.drawn;
+        let is_new = (hands.attack, hands.parry) != (control.attack, control.parry)
+            || hands.takes
+            || !hands.asks.is_empty()
+            || hands.thought != self.agents.thoughts[id];
+        is_new.then_some(hands)
+    }
+
+    fn strike_or_parry(&self, id: AgentId, other: AgentId, shoots: bool, hands: &mut Hands) {
+        let now = self.time;
+        let (at, theirs) = (self.agents.at(id), self.agents.at(other));
+        let far = at.distance(theirs);
+        // How far he has to turn to look at the other one.
+        let off = || yaw_to(theirs - at) - self.agents.frame(id).yaw();
         let doing = &self.agents.doing[other];
         let comes = matches!(doing.attack, Attack::Readying | Attack::Releasing);
         let strike = doing.strikes.map(|(way, _)| way).filter(|_| comes);
         let begun = doing.begun;
         // The one who plays has no target that could be known.
-        let at_me = self.agents.minds[other].behavior_target == Some(id) || !self.thinks(other);
-        let shoots = self.can_shoot(id);
+        let at_me = || self.agents.minds[other].behavior_target == Some(id) || !self.thinks(other);
         let rides = self.agents.riding[id].horse.is_some();
-        let toward = (theirs.at - own.at).normalize_or_zero();
-        let closing = (self.over_ground(id) - self.over_ground(other)).dot(toward).max(0.0);
-        if let Some(way) = strike.filter(|_| !shoots && at_me && far < self.reach(other) + 0.5) {
-            if self.agents.thoughts[id].seen != Some((other, begun)) {
+        // Only riders care about how fast both come together.
+        let toward = (theirs - at).normalize_or_zero();
+        let meets = || self.over_ground(id) - self.over_ground(other);
+        let closing = if rides { meets().dot(toward).max(0.0) } else { 0.0 };
+        if let Some(way) = strike.filter(|_| !shoots && far < self.reach(other) + 0.5 && at_me()) {
+            if hands.thought.seen != Some((other, begun)) {
                 // Nobody tries it with a weapon that is not made for that.
                 let weapon = self.held(id).filter(|_| self.shield(id).is_none());
                 let weapon = weapon.and_then(|own| own.of(&self.rules.items));
                 let can = !weapon.is_some_and(|kind| kind.has(itp::NO_PARRY));
-                let usual = (self.draw(id) < self.thinking.parries && can).then_some(way);
-                let values = || vec![id as f64, other as f64, way as u8 as f64, rules::way(usual)];
-                let asks = self.asks.ask(Rule::Parry, values);
-                let thought = &mut self.agents.thoughts[id];
-                thought.seen = Some((other, begun));
+                let usual = (hands.chance.draw() < self.thinking.parries && can).then_some(way);
+                let asks = self.asks.has(Rule::Parry);
+                if asks {
+                    let about = [id as f64, other as f64, way as u8 as f64, rules::way(usual)];
+                    hands.asks.push((Rule::Parry, about.into()));
+                }
+                hands.thought.seen = Some((other, begun));
                 // Whoever else decides that says so before the next step.
-                thought.parries = usual.filter(|_| !asks);
+                hands.thought.parries = usual.filter(|_| !asks);
             }
-            if let Some(parries) = self.agents.thoughts[id].parries {
-                let control = &mut self.agents.controls[id];
-                (control.attack, control.parry) = (None, Some(parries));
+            if let Some(parries) = hands.thought.parries {
+                (hands.attack, hands.parry) = (None, Some(parries));
                 return;
             }
         }
-        self.agents.controls[id].parry = None;
+        hands.parry = None;
         // The lance does it by itself as long as he gallops.
         if self.is_couching(id) {
-            self.agents.controls[id].attack = None;
+            hands.attack = None;
             return;
         }
         let doing = &self.agents.doing[id];
@@ -1330,42 +1912,43 @@ impl Mission {
         // A strike is where it hits after about a third of a second.
         let reach = self.reach(id);
         let comes_near = far < (closing * 0.33 + reach * 0.5).max(reach);
-        let thought = &mut self.agents.thoughts[id];
         match attack {
             Attack::Readying => {
+                let thought = &mut hands.thought;
                 thought.strikes = true;
                 let since = is_ready.then(|| *thought.ready_since.get_or_insert(now));
-                let aims = !shoots || (yaw_to(theirs.at - own.at) - own.yaw()).cos() > 0.98;
                 // Whoever rides waits until it will hit.
-                let aims = if rides { shoots || comes_near } else { aims };
+                let aims = match rides {
+                    true => shoots || comes_near,
+                    false => !shoots || off().cos() > 0.98,
+                };
                 if aims && since.is_some_and(|since| now - since >= f64::from(thought.holds)) {
-                    self.agents.controls[id].attack = None;
+                    hands.attack = None;
                 }
             }
             Attack::None => {
-                if std::mem::take(&mut thought.strikes) {
-                    let rest = self.thinking.rests * self.draw(id);
-                    self.agents.thoughts[id].strikes_at = now + f64::from(rest);
+                if std::mem::take(&mut hands.thought.strikes) {
+                    let rest = self.thinking.rests * hands.chance.draw();
+                    hands.thought.strikes_at = now + f64::from(rest);
                 }
-                let off = yaw_to(theirs.at - own.at) - own.yaw();
-                // From a horse he strikes to both sides, and begins before he is there.
-                let faces = off.cos() > if rides { -0.3 } else { 0.85 };
-                let ready = now >= self.agents.thoughts[id].strikes_at && faces;
-                let reach = if shoots { self.thinking.shoots } else { self.reach(id) };
+                let reach = if shoots { self.thinking.shoots } else { reach };
                 let comes = if rides && !shoots { closing * 0.8 } else { 0.0 };
-                let begins = ready && far <= reach * 1.1 + comes;
+                // From a horse he strikes to both sides, and begins before he is there.
+                let begins = now >= hands.thought.strikes_at
+                    && far <= reach * 1.1 + comes
+                    && off().cos() > if rides { -0.3 } else { 0.85 };
                 if self.asks.has(Rule::Strike) {
-                    self.strike_as_told(id, other, begins);
+                    self.strike_as_told(id, other, begins, hands);
                 } else if !begins {
-                    self.agents.controls[id].attack = None;
-                } else if self.agents.controls[id].attack.is_none() {
-                    let way = self.usual_way(id, other);
-                    self.begin_strike(id, way);
+                    hands.attack = None;
+                } else if hands.attack.is_none() {
+                    let way = self.usual_way(id, other, &mut hands.chance);
+                    self.begin_strike(hands, way);
                 }
             }
             _ => {
-                thought.strikes = true;
-                self.agents.controls[id].attack = None;
+                hands.thought.strikes = true;
+                hands.attack = None;
             }
         }
     }
@@ -1376,10 +1959,13 @@ impl Mission {
         if low.cmpge(high).any() {
             return;
         }
-        for id in 0..self.agents.len() {
-            let at = self.agents.frame(id).at.xy();
+        let gets_away = |mission: &Self, id: AgentId| {
+            let at = mission.agents.at(id).xy();
             let out = at.cmplt(low + 1.0).any() || at.cmpgt(high - 1.0).any();
-            if out && self.thinks(id) && self.agents.minds[id].flees {
+            out && mission.thinks(id) && mission.agents.minds[id].flees
+        };
+        for id in among(self.agents.len(), |id| gets_away(self, id)) {
+            if gets_away(self, id) {
                 self.agents.lives[id].status = Status::Routed;
                 self.note(id, Handled::Routed);
                 self.agents.there[id] = false;
@@ -1393,5 +1979,48 @@ impl Mission {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hundred people of each of two teams, here and there on 120 metres of ground.
+    fn field() -> Field {
+        let place = |n: usize| {
+            let [x, y] = [n * 37 % 121, n * 71 % 119].map(|v| v as f32 * 1.01);
+            Vec3::new(x - 60.0, y - 60.0, 0.0)
+        };
+        let mut field = Field::default();
+        // What was there before is forgotten.
+        field.fill((0..50).map(|n| (n, 1, Vec3::ZERO, true)));
+        field.fill((0..200).map(|n| (n, (n % 2) as i32, place(n), false)));
+        field
+    }
+
+    #[test]
+    fn the_nearest_enemy_is_the_same_one_if_it_is_found_out_later_how_many_go_for_each() {
+        let field = field();
+        let at = Vec3::new(3.0, 4.0, 0.0);
+        let find =
+            |more: &dyn Fn(AgentId) -> f32| field.nearest(at, |team| team == 1, |_| true, more);
+        let nobody = find(&|_| 0.0);
+        let nearest = nobody.first().unwrap();
+        // All who are close have somebody who goes for them already.
+        for crowd in [0, 1, 2, 7, 14] {
+            let near: Vec<AgentId> =
+                nobody.0.iter().flatten().take(crowd).map(|own| own.id).collect();
+            let more = |other: AgentId| if near.contains(&other) { 50.0 } else { 0.0 };
+            assert_eq!(nobody.best(more), Some(find(&more).first()), "{crowd}");
+            assert_eq!(nobody.best(more) == Some(Some(nearest)), crowd == 0);
+        }
+        // With as many as that it has to be looked for again.
+        assert_eq!(nobody.best(|_| 50.0), None);
+        // Nobody is there of a team that has nobody.
+        assert_eq!(
+            field.nearest(at, |team| team == 2, |_| true, |_| 0.0).best(|_| 9.0),
+            Some(None)
+        );
     }
 }

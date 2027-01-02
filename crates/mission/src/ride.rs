@@ -6,7 +6,7 @@
 use crate::{
     AgentId, Blow, CONFIG, Control, Defence, Hurts, ItemType, Kind, Mission, Start, Way, damage,
     fight::How,
-    step::{Squares, wrap},
+    step::{for_who, those, wrap},
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -301,29 +301,31 @@ impl Mission {
 
     /// Finds whom horses run into.
     pub(crate) fn ride_down(&mut self) {
-        let horses: Vec<AgentId> = (self.agents.iter())
-            .filter(|id| self.runs_down(*id) && self.agents.is_alive(*id))
-            .filter(|id| self.time - self.agents.doing[*id].charged_at >= AGAIN)
-            .collect();
+        let horses = those(&self.who_does(|does| does.gallops), |id| {
+            self.runs_down(id)
+                && self.agents.there[id]
+                && self.agents.is_alive(id)
+                && self.time - self.agents.doing[id].charged_at >= AGAIN
+        });
         if horses.is_empty() {
             return;
         }
         let rules = self.rules.clone();
-        let on_foot = |id: &AgentId| {
-            self.agents.is_alive(*id)
-                && self.agents.kinds[*id] == Kind::Human
-                && self.agents.riding[*id].horse.is_none()
-        };
-        let people = self.agents.iter().filter(on_foot).map(|id| (id, self.agents.bodies[id].at));
-        let squares = Squares::new(people, BREAST + WIDE);
+        let squares = self.gather(BREAST + WIDE);
         for horse in horses {
             let Some(rider) = self.agents.riding[horse].rider else { continue };
             let frame = self.agents.frame(horse);
             let breast = frame.at + frame.axes * Vec3::Y * BREAST;
-            let good = |id: &AgentId| {
-                self.relation(rider, *id) < 0 && self.agents.bodies[*id].at.distance(breast) < WIDE
-            };
-            let Some(to) = squares.near(breast).find(good) else { continue };
+            // Of several, it is the one in the first square of this size around the breast, and there the one who came first.
+            let square = |at: Vec3| (at.xy() / (BREAST + WIDE)).floor().as_ivec2();
+            let near = squares.near_with_places(breast).filter(|(id, at)| {
+                at.distance(breast) < WIDE
+                    && self.agents.kinds[*id] == Kind::Human
+                    && self.agents.riding[*id].horse.is_none()
+                    && self.relation(rider, *id) < 0
+            });
+            let first = near.min_by_key(|(id, at)| (square(*at).to_array(), *id));
+            let Some((to, _)) = first else { continue };
             self.agents.doing[horse].charged_at = self.time;
             let raw = (rules.laws.charge.run)(self, horse, to);
             let damage = self.hurts(to, 8, (raw, Hurts::Blunt), None);
@@ -348,26 +350,27 @@ impl Mission {
                 how: How { charges: true, ..How::default() },
             });
         }
+        self.lists.people = squares;
     }
 
     /// Lets riders turn their upper body to where they look, as long as their hands do something.
     pub(crate) fn twist(&mut self, who: &[AgentId], seconds: f32) {
-        for &id in who {
-            let Some(horse) = self.agents.riding[id].horse else {
-                self.agents.doing[id].twist = 0.0;
-                continue;
+        let (agents, actions) = (&mut self.agents, &self.rules.actions);
+        let (riding, bodies, extras) = (&agents.riding, &agents.bodies, &agents.extras);
+        for_who(who, &mut agents.doing, |_, id, doing| {
+            let Some(horse) = riding[id].horse else {
+                doing.twist = 0.0;
+                return;
             };
-            let off = wrap(self.agents.bodies[id].look.x - self.agents.bodies[horse].yaw);
-            let action = self.agents.doing[id].channels[1].action();
-            let action = action.and_then(|action| self.rules.actions.get(action));
+            let off = wrap(bodies[id].look.x - bodies[horse].yaw);
+            let action = doing.channels[1].action().and_then(|action| actions.get(action));
             let kind = action.map_or(0, |action| action.master.rider_turn() as usize);
-            let own = self.agents.extras(id).and_then(|own| own.twists.as_deref());
+            let own = extras.get(&id).and_then(|own| own.twists.as_deref());
             let [right, left] = own.unwrap_or(&TWIST)[kind].map(|most| most.max(0.0));
             let wanted = off.clamp(-right, left);
-            let doing = &mut self.agents.doing[id];
             let most = TWISTS * seconds;
             doing.twist += (wanted - doing.twist).clamp(-most, most);
-        }
+        });
     }
 
     /// The direction from a rider to somebody, seen from the head of his horse: 0 is ahead, and more to the left.

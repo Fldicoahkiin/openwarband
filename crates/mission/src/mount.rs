@@ -11,7 +11,7 @@ use crate::{
     itp,
     melee::Comes,
     ride,
-    step::{Ground, Squares},
+    step::{Ground, Squares, those},
     things::EYES,
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
@@ -145,20 +145,18 @@ impl Mission {
         self.note(id, Handled::Dismounted(horse));
     }
 
-    /// Lets those stand on the ground who have got off by now.
-    pub(crate) fn dismount(
-        &mut self,
-        who: &[AgentId],
-        before: &[Option<u16>],
-        ground: &dyn Ground,
-    ) {
+    /// Whether somebody is getting off his horse.
+    pub(crate) fn gets_off(&self, id: AgentId) -> bool {
         let off = self.rules.mounts.gets_off;
-        for (&id, before) in who.iter().zip(before) {
-            let is_done = off.is_some()
-                && *before == off
-                && self.agents.doing[id].channels[0].action() != off
-                && self.agents.is_alive(id);
-            if is_done {
+        off.is_some() && self.agents.doing[id].channels[0].action() == off
+    }
+
+    /// Lets those stand on the ground who were getting off and have done so by now.
+    pub(crate) fn dismount(&mut self, who: &[AgentId], ground: &dyn Ground) {
+        let off = self.rules.mounts.gets_off;
+        for &id in who {
+            let is_done = self.agents.doing[id].channels[0].action() != off;
+            if is_done && self.agents.is_alive(id) {
                 self.get_down(id, ground);
             }
         }
@@ -194,7 +192,7 @@ impl Mission {
 
     /// How far to his right the end of the lance of a rider is who holds it under his arm.
     pub(crate) fn lance_side(&self, id: AgentId) -> Option<f32> {
-        let [_, end] = self.lance(id).filter(|_| self.is_couching(id))?;
+        let [_, end] = self.is_couching(id).then(|| self.lance(id)).flatten()?;
         let frame = self.agents.frame(id);
         Some((frame.axes.transpose() * (end - frame.at)).x)
     }
@@ -202,17 +200,17 @@ impl Mission {
     /// Finds whom lances meet under the arms of riders. What they do goes with how fast both come together.
     pub(crate) fn find_lances(&mut self) {
         let rules = self.rules.clone();
-        let is_ready = |id: &AgentId| {
-            self.is_couching(*id) && self.time - self.agents.doing[*id].charged_at >= AGAIN
+        let is_ready = |id: AgentId| {
+            self.is_couching(id) && self.time - self.agents.doing[id].charged_at >= AGAIN
         };
-        let lances: Vec<AgentId> = self.agents.iter().filter(is_ready).collect();
+        let lances = those(&self.lists.riders, |id| self.agents.there[id] && is_ready(id));
         if lances.is_empty() {
             return;
         }
         /// Metres from a rider to the end of the longest lance, and to those whom he may have passed.
         const FAR: f32 = 8.0;
-        let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
-        let squares = Squares::new(alive.map(|id| (id, self.agents.frame(id).at)), FAR);
+        let mut squares = Squares::default();
+        squares.fill(&self.lists.alive, FAR, |id| self.agents.at(id));
         for by in lances {
             let Some(weapon) = self.held(by) else { continue };
             let frame = self.agents.frame(by);
@@ -271,7 +269,7 @@ impl Mission {
 
     /// The nearest horse that somebody could get, to go there.
     pub(crate) fn horse_near(&self, id: AgentId, far: f32) -> Option<AgentId> {
-        let at = self.agents.frame(id).at;
+        let at = self.agents.at(id);
         let way = |horse: AgentId| self.agents.bodies[horse].at.distance(at);
         let near = |horse: &AgentId| self.can_ride(id, *horse) && way(*horse) < far;
         let all = self.agents.iter().filter(near);

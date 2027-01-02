@@ -801,7 +801,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     // What he carries of the scene.
     ("agent_get_attached_scene_prop", |m, v| {
         known(m, v, |mission, id, v| {
-            let carried = mission.agents.carried[id].get(usize::try_from(v.get(2)).ok()?)?;
+            let carried = mission.agents.carries(id);
+            let carried = carried.get(usize::try_from(v.get(2)).ok()?)?;
             Some(carried.map_or(-1, |carried| carried.prop))
         })
     }),
@@ -814,7 +815,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             let bones = mission.rules.body(mission.agents.kinds[id]);
             let bones = bones.map_or(0, |figure| figure.skeleton.bones());
             let place = usize::try_from(v.get(2)).ok();
-            let Some(place) = place.and_then(|at| mission.agents.carried[id].get_mut(at)) else {
+            let all = mission.agents.carried.entry(id).or_default();
+            let Some(place) = place.and_then(|at| all.get_mut(at)) else {
                 return;
             };
             let bone = usize::try_from(v.get(3)).ok().filter(|bone| *bone < bones).unwrap_or(0);
@@ -842,7 +844,8 @@ fn carry(m: &mut Machine, v: Given, axis: usize) -> bool {
     let values = m.values(v);
     with(m, v, |mission, id| {
         let place = usize::try_from(values.get(2)).ok();
-        let carried = place.and_then(|at| mission.agents.carried[id].get_mut(at)?.as_mut());
+        let all = mission.agents.carried.get_mut(&id);
+        let carried = all.zip(place).and_then(|(all, at)| all.get_mut(at)?.as_mut());
         carried.into_iter().for_each(|own| own.offset[axis] = values.get(1) as f32 / 100.0);
     })
 }

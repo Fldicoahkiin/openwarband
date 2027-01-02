@@ -10,9 +10,9 @@ use crate::{
     damage::{self, Flying},
     fight::{self, How},
     itp, melee, shape,
-    step::{STEP, Squares, each},
+    step::{STEP, Squares, each_hard},
 };
-use glam::{Affine3A, Quat, Vec2, Vec3, Vec3Swizzles};
+use glam::{Affine3A, BVec4A, Quat, Vec2, Vec3, Vec3Swizzles, Vec4};
 use openwarband_table::{Origin, Parameter, Parameters, Words, say};
 
 /// Missiles that fly or lie around at once. Beyond that the oldest ones are gone.
@@ -334,7 +334,7 @@ impl Mission {
     pub(crate) fn muzzle(&self, id: AgentId) -> Vec3 {
         let body = &self.agents.bodies[id];
         let ahead = Quat::from_rotation_z(body.look.x) * Vec3::Y;
-        self.agents.frame(id).at + Vec3::Z * HIGH + ahead * AHEAD
+        self.agents.at(id) + Vec3::Z * HIGH + ahead * AHEAD
     }
 
     /// Lets go what he has drawn or holds, and takes one from his ammunition.
@@ -456,11 +456,8 @@ impl Mission {
         let rules = self.rules.clone();
         let mut missiles = std::mem::take(&mut self.missiles);
         let fastest = missiles.iter().map(|missile| missile.flies.length()).fold(0.0, f32::max);
-        let alive = |id: &AgentId| self.agents.there[*id] && self.agents.is_alive(*id);
-        let people = (0..self.agents.len()).filter(alive);
-        let places = people.map(|id| (id, self.agents.frame(id).at));
         let late = if self.has_late() { fight::LATE } else { 0.0 };
-        let squares = Squares::new(places, (fastest * seconds + 2.0 + late).min(200.0));
+        let squares = self.gather((fastest * seconds + 2.0 + late).min(200.0));
         let (mut blows, mut struck, mut dives) = (vec![], vec![], vec![]);
         let mut lands = vec![];
         let (now, water) = (self.time, self.water);
@@ -487,7 +484,7 @@ impl Mission {
             (if dives_in { at.lerp(end, part).with_z(water) } else { end }, dives_in, wall)
         });
         let ways: Vec<_> = flying.into_iter().zip(ways).collect();
-        let met = each(&ways, |(missile, (end, ..))| self.touches(missile, *end, &squares));
+        let met = each_hard(&ways, |(missile, (end, ..))| self.touches(missile, *end, &squares));
         let ways: Vec<_> = ways.into_iter().map(|(_, way)| way).collect();
         let mut ways = ways.into_iter().zip(met);
         missiles.retain_mut(|missile| {
@@ -536,7 +533,7 @@ impl Mission {
             gone -= usize::from(goes);
             !goes
         });
-        self.missiles = missiles;
+        (self.missiles, self.lists.people) = (missiles, squares);
         for (blow, missile) in &mut blows {
             let mut hit = (blow.raw, blow.hurts);
             if blow.pierces {
@@ -693,41 +690,27 @@ impl Mission {
         damage > self.shooting.penetrates + armor * self.shooting.penetrates_by_shield
     }
 
-    /// The angle above the horizon at which a shot has to begin to hit something so far away and so much higher.
-    /// Nothing if it does not get there.
-    pub(crate) fn aims(&self, id: AgentId, far: f32, higher: f32) -> Option<(f32, f32)> {
-        let speed = self.shot_speed(id);
-        let friction = self.shooting.friction;
-        // Where it is when it has gone so far, shot at this angle, and after how many seconds.
-        let flight = |angle: f32| {
-            let (mut at, mut flies) = (Vec2::ZERO, Vec2::from_angle(angle) * speed);
-            let mut time = 0.0;
-            while at.x < far && time < 10.0 && flies.x > 0.1 {
-                flies += (Vec2::NEG_Y * GRAVITY - flies * flies.length() * friction) * STEP * 2.0;
-                at += flies * STEP * 2.0;
-                time += STEP * 2.0;
-            }
-            (at.x >= far).then_some((at.y, time))
-        };
-        let mut angle = higher.atan2(far.max(0.1));
-        for _ in 0..6 {
-            let (rise, time) = flight(angle)?;
-            let off = higher - rise;
-            if off.abs() < 0.1 {
-                return Some((angle, time));
-            }
-            angle += off.atan2(far.max(0.1));
-            if angle > 0.8 {
-                return None;
-            }
-        }
-        None
-    }
-
     /// Whether somebody has something in his hand that shoots, and what he needs for it.
     pub fn can_shoot(&self, id: AgentId) -> bool {
         let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
         kind.is_some_and(|kind| shot(kind, false).is_some()) && self.ammo_for(id).is_some()
+    }
+
+    /// Whether anything changes now with the shot of somebody, as [`Self::draw_and_shoot`] lets him go on.
+    pub(crate) fn changes_shot(&self, id: AgentId, which: usize, wants: bool) -> bool {
+        let shot = &self.rules.blows.shots[which];
+        let doing = &self.agents.doing[id];
+        let (upper, has) = (&doing.channels[1], self.ammo_for(id).is_some());
+        let begins = |action: Option<u16>| upper.would_start(&self.rules.actions, action);
+        match doing.attack {
+            Attack::Readying => !has || !wants && upper.progress >= 1.0,
+            Attack::Releasing => upper.action() != shot.release,
+            Attack::Reloading => upper.action() != shot.reload,
+            Attack::None if !has => false,
+            Attack::None if self.held(id).is_some_and(|item| item.is_empty) => begins(shot.reload),
+            Attack::None => wants && begins(shot.ready),
+            _ => true,
+        }
     }
 
     /// What somebody does with a weapon that shoots, instead of striking. It is drawn as long as he wants to, and
@@ -798,7 +781,129 @@ impl Mission {
     }
 }
 
+/// Shots that are worked out side by side, as many as a processor takes at once.
+pub(crate) const LANES: usize = 8;
+
+impl Shooting {
+    /// The angles above the horizon at which shots have to begin that are so fast, to hit something so far away and so much
+    /// higher, and how many seconds they fly. Nothing for one that does not get there.
+    pub(crate) fn aims(&self, shots: &[Option<[f32; 3]>; LANES]) -> [Option<(f32, f32)>; LANES] {
+        let of = |which: usize| shots.map(|shot| shot.map_or(0.0, |shot| shot[which]));
+        let [speed, far, higher] = [0, 1, 2].map(of);
+        let mut angle: [f32; LANES] =
+            std::array::from_fn(|n| f32::atan2(higher[n], far[n].max(0.1)));
+        let mut goes_on = shots.map(|shot| shot.is_some());
+        let mut out = [None; LANES];
+        for _ in 0..6 {
+            if !goes_on.contains(&true) {
+                break;
+            }
+            let (x, rise, time) = self.flights(&angle, &speed, &far, &goes_on);
+            for n in 0..LANES {
+                if !goes_on[n] {
+                    continue;
+                }
+                let off = higher[n] - rise[n];
+                let gets_there = x[n] >= far[n];
+                if gets_there && off.abs() < 0.1 {
+                    out[n] = Some((angle[n], time[n]));
+                }
+                angle[n] += off.atan2(far[n].max(0.1));
+                goes_on[n] = gets_there && out[n].is_none() && angle[n] <= 0.8;
+            }
+        }
+        out
+    }
+
+    /// How far away and how high shots are at these angles when they have gone so far, and after how many seconds.
+    fn flights(
+        &self,
+        angle: &[f32; LANES],
+        speed: &[f32; LANES],
+        far: &[f32; LANES],
+        goes_on: &[bool; LANES],
+    ) -> ([f32; LANES], [f32; LANES], [f32; LANES]) {
+        // Each by itself: a compiler that finds both together asks another function, whose last digit is another one.
+        #[inline(never)]
+        fn sine(angle: f32) -> f32 {
+            angle.sin()
+        }
+        let begins: [[f32; 2]; LANES] =
+            std::array::from_fn(|n| [angle[n].cos() * speed[n], sine(angle[n]) * speed[n]]);
+        let four = |all: &dyn Fn(usize) -> f32, half: usize| {
+            Vec4::from_array(std::array::from_fn(|n| all(half * 4 + n)))
+        };
+        let mut both: [Four; LANES / 4] = std::array::from_fn(|half| Four {
+            flies: [four(&|n| begins[n][0], half), four(&|n| begins[n][1], half)],
+            at: [Vec4::ZERO; 2],
+            time: Vec4::ZERO,
+            far: four(&|n| far[n], half),
+            goes_on: four(&|n| f32::from(u8::from(goes_on[n])), half).cmpgt(Vec4::ZERO),
+        });
+        let mut goes_on = true;
+        while goes_on {
+            goes_on = false;
+            both.iter_mut().for_each(|four| goes_on |= four.go_on(self.friction));
+        }
+        let all =
+            |which: &dyn Fn(&Four) -> Vec4| std::array::from_fn(|n| which(&both[n / 4])[n % 4]);
+        (all(&|own| own.at[0]), all(&|own| own.at[1]), all(&|own| own.time))
+    }
+}
+
+/// Four shots side by side: how fast they fly ahead and up, where they are, for how many seconds they have flown, how far
+/// they have to get, and which of them go on.
+struct Four {
+    flies: [Vec4; 2],
+    at: [Vec4; 2],
+    time: Vec4,
+    far: Vec4,
+    goes_on: BVec4A,
+}
+
+impl Four {
+    /// Lets them fly for two steps. The answer is whether any of them has not got there yet.
+    fn go_on(&mut self, friction: f32) -> bool {
+        let Self { flies, at, time, .. } = self;
+        let longest = time.cmplt(Vec4::splat(10.0)) & flies[0].cmpgt(Vec4::splat(0.1));
+        self.goes_on &= at[0].cmplt(self.far) & longest;
+        let fast = (flies[0] * flies[0] + flies[1] * flies[1]).sqrt();
+        let keep = |new: Vec4, old: &mut Vec4| *old = Vec4::select(self.goes_on, new, *old);
+        for ((flies, at), falls) in flies.iter_mut().zip(at).zip([0.0, -GRAVITY]) {
+            let slows = Vec4::splat(falls) - *flies * fast * friction;
+            keep(*flies + slows * STEP * 2.0, flies);
+            keep(*at + *flies * STEP * 2.0, at);
+        }
+        keep(*time + STEP * 2.0, time);
+        self.goes_on.any()
+    }
+}
+
 /// The horizontal distance between two places.
 pub(crate) fn flat(a: Vec3, b: Vec3) -> f32 {
     a.xy().distance(b.xy())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shots_side_by_side_are_aimed_like_each_of_them_alone() {
+        let shooting = Shooting::default();
+        let shot = |n: usize| [40.0 + n as f32 * 5.0, 10.0 + n as f32 * 15.0, n as f32 - 3.0];
+        let all: [_; LANES] = std::array::from_fn(|n| (n != 2).then(|| shot(n)));
+        let together = shooting.aims(&all);
+        let alone: [_; LANES] = std::array::from_fn(|n| {
+            shooting.aims(&std::array::from_fn(|own| all[own].filter(|_| own == n)))[n]
+        });
+        assert_eq!(together, alone);
+        assert!(together[2].is_none() && together[7].is_some());
+        // It gets there: 115 metres away and four metres higher.
+        let (angle, time) = together[7].unwrap();
+        assert!((0.0..0.8).contains(&angle) && (1.0..4.0).contains(&time), "{angle} {time}");
+        // Nothing flies so far.
+        let far = std::array::from_fn(|_| Some([20.0, 500.0, 0.0]));
+        assert_eq!(shooting.aims(&far), [None; LANES]);
+    }
 }

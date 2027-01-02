@@ -4,10 +4,12 @@ use crate::{
     Actions, Attack, Blow, Blows, Draws, Fighting, Figure, Handled, Horses, ItemKind, ItemType,
     Laws, Leaps, Missile, Mounts, Moves, Paths, PropKind, Shooting, Things, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
+    mind::{Field, Glance},
     past::Past,
     rules::Asks,
+    step::{Does, Gait, Squares},
 };
-use glam::{Mat3, Vec2};
+use glam::{Mat3, Vec2, Vec3};
 use openwarband_table::{Parameters, Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -249,6 +251,45 @@ pub struct Mission {
     /// the server does that.
     pub follows: bool,
     pub(crate) past: Past,
+    pub(crate) lists: Lists,
+}
+
+/// Lists that a step fills anew, kept so that it does not ask for memory each time. They say nothing about a mission: a copy
+/// begins without them, and two missions are the same whatever is in them.
+#[derive(Debug, Default)]
+pub(crate) struct Lists {
+    /// What becomes of everybody who walks by himself, and where he wants to go.
+    pub gaits: Vec<Gait>,
+    /// Where everybody stands who has not gone anywhere, and for which [`crate::Ground::changes`]. He stays there.
+    pub rests: Vec<Option<Vec3>>,
+    pub rested: Option<u64>,
+    /// The numbers of everybody, what is known about each of them, and who is alive.
+    pub numbers: Vec<AgentId>,
+    pub glances: Vec<Glance>,
+    pub alive: Vec<AgentId>,
+    /// What everybody does behind his movements, and who rides.
+    pub does: Vec<Does>,
+    pub riders: Vec<AgentId>,
+    /// How many go for whom.
+    pub taken: Vec<u32>,
+    /// Everybody who is alive in the squares of the ground, to find enemies.
+    pub field: Field,
+    pub squares: Squares,
+    /// Everybody who is alive, and how wide the squares are, or 0 once people have moved.
+    pub people: Squares,
+    pub gathered: f32,
+}
+
+impl Clone for Lists {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for Lists {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Mission {
@@ -310,6 +351,7 @@ impl Mission {
             follows: false,
             looks_next: 0,
             past: Past::default(),
+            lists: Lists::default(),
         }
     }
 

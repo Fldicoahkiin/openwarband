@@ -5,7 +5,7 @@ use crate::{
     Actions, Attack, Item, ItemKind, ItemType, Mission, Sort, Start, ThingId, WEAPON_SLOTS,
     agents::{AgentId, Frame, Gear, Kind},
     itp,
-    step::Ground,
+    step::{Ground, those},
     things::EYES,
 };
 use glam::{Quat, Vec3};
@@ -149,12 +149,13 @@ impl Mission {
 
     /// Notes who has begun to load his weapon, and who has ended it or was kept from it.
     pub(crate) fn note_loading(&mut self, who: &[AgentId]) {
-        for &id in who {
+        let loads = |id: AgentId| self.agents.doing[id].attack == Attack::Reloading;
+        let changed = those(who, |id| loads(id) != self.agents.doing[id].loads);
+        for id in changed {
             let doing = &mut self.agents.doing[id];
-            let loads = doing.attack == Attack::Reloading;
-            if loads != std::mem::replace(&mut doing.loads, loads) {
-                self.note(id, Handled::Reloads(loads));
-            }
+            doing.loads = !doing.loads;
+            let loads = doing.loads;
+            self.note(id, Handled::Reloads(loads));
         }
     }
 
@@ -238,12 +239,19 @@ impl Mission {
         doing.puts_away.is_some() || self.rules.draws.has(doing.channels[1].action())
     }
 
+    /// Whether somebody puts something away or wants to take something.
+    pub(crate) fn handles(&self, id: AgentId) -> bool {
+        let (agents, doing) = (&self.agents, &self.agents.doing[id]);
+        agents.there[id]
+            && agents.kinds[id] == Kind::Human
+            && (doing.puts_away.is_some()
+                || doing.wants.is_some()
+                || agents.controls[id].carries.is_some())
+    }
+
     /// Lets those do something with their things who want to, and those go on who are at it.
     pub(crate) fn handle(&mut self, who: &[AgentId], ground: &dyn Ground) {
         for &id in who {
-            if !self.agents.there[id] || self.agents.kinds[id] != Kind::Human {
-                continue;
-            }
             let doing = &mut self.agents.doing[id];
             // Once it is away, the next one comes. A blow ends both.
             if let Some(puts) = doing.puts_away
@@ -368,7 +376,7 @@ impl Mission {
 
     /// The item on the ground that somebody would pick up: the nearest one before him that he can see.
     pub fn item_ahead(&self, ground: &dyn Ground, id: AgentId) -> Option<ThingId> {
-        let (at, yaw) = (self.agents.frame(id).at, self.agents.bodies[id].look.x);
+        let (at, yaw) = (self.agents.at(id), self.agents.bodies[id].look.x);
         let ahead = Quat::from_rotation_z(yaw) * Vec3::Y;
         let eye = at + Vec3::Z * EYES;
         let near = self.things.lying().filter_map(|(thing, own)| {

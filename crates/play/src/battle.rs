@@ -8,7 +8,7 @@ use crate::{
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rulebook,
-    STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_mut,
+    STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_hard, each_mut,
     melee::{self, Chooses},
 };
 use openwarband_script::{Keys, Machine, Pressed, Stage};
@@ -401,6 +401,10 @@ fn part(thing: ThingId) -> u32 {
 pub(crate) struct Walkable<'a>(pub &'a Scene);
 
 impl openwarband_mission::Ground for Walkable<'_> {
+    fn changes(&self) -> Option<u64> {
+        Some(self.0.changes())
+    }
+
     fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
         // Nobody jumps yet, so somebody in the air falls.
         const FALLS: f64 = 0.15;
@@ -420,7 +424,7 @@ impl openwarband_mission::Ground for Walkable<'_> {
     }
 
     fn touch_all(&self, lines: &[[Vec3; 2]]) -> Vec<Option<Touch>> {
-        each(lines, |[from, to]| self.touches(*from, *to))
+        each_hard(lines, |[from, to]| self.touches(*from, *to))
     }
 
     fn looked(&self) -> u64 {

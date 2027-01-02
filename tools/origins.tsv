@@ -135,6 +135,7 @@ mission/mind.rs	LOOKS	program targets#clocks	0.05 0.03 0.2 0.02
 mission/mind.rs	MELEE	file header_mission_templates.py	4
 mission/mind.rs	MIDDLE	own search	
 mission/mind.rs	MOUNT	file header_mission_templates.py	1
+mission/mind.rs	NEAR	own search	
 mission/mind.rs	NO_ENEMIES	file header_mission_templates.py	12
 mission/mind.rs	RANGED	file header_mission_templates.py	5
 mission/mind.rs	RANGED_HORSEBACK	file header_mission_templates.py	6
@@ -145,17 +146,19 @@ mission/mind.rs	SADDLE	open horses#mounting	0.77
 mission/mind.rs	SEES	program spawning#draw	300.0
 mission/mind.rs	SPREADS	open orders#formations	6.0
 mission/mind.rs	SQUARES	own search	
+mission/mind.rs	TOO_FAR	own search	
 mission/mind.rs	USUAL	own limit	
 mission/mind.rs	WIDE	own search	
-mission/mind.rs	decide	program targets#clocks	0.75 100.0
+mission/mind.rs	decides	program targets#clocks	0.75 100.0
 mission/mind.rs	draw	own chance	
 mission/mind.rs	look_around	program targets#clocks	10.0
 mission/mind.rs	move_on	open targets#melee-4	0.85 0.4
-mission/mind.rs	queue	open targets#obstacles	0.6
+mission/mind.rs	queues	open targets#obstacles	0.6
 mission/mind.rs	reach	open ai_combat#reach	0.1 1000 100.0
 mission/mind.rs	ride_on	open targets#charge-7-and-riding-on-8	15.0 0.6 1.2
-mission/mind.rs	use_hands	open ai_combat#melee	0.33 0.98 0.3 0.85 0.8 1.1
+mission/mind.rs	strike_or_parry	open ai_combat#melee	0.33 0.98 0.8 1.1 0.3 0.85
 mission/mind.rs	usual_rows	open orders#formations	0.25 20
+mission/mind.rs	write_u64	own mixing	
 mission/mission.rs	DISMOUNT	file header_mission_templates.py	4
 mission/mission.rs	DIVISIONS	file header_mission_templates.py	9
 mission/mission.rs	FIRE_AT_MY_COMMAND	file header_mission_templates.py	17
@@ -216,11 +219,13 @@ mission/shoot.rs	ARM	file skeletons.brf	12
 mission/shoot.rs	FRESH	open synchronization#delay	0.4
 mission/shoot.rs	GRAVITY	program ranged#flight	9.8
 mission/shoot.rs	HIGH	open ranged#start	1.5
+mission/shoot.rs	LANES	own search	
 mission/shoot.rs	LONGEST	open ranged#flight	20.0
 mission/shoot.rs	THICK	said ranged#flight	0.01
-mission/shoot.rs	aims	open ai_combat#shooting	10.0 0.1 0.1 0.1 0.1 0.8
+mission/shoot.rs	aims	open ai_combat#shooting	0.1 0.1 0.1 0.8
 mission/shoot.rs	carried_at	said tables/item_capabilities#carry	22 numbers, e04bc69f
 mission/shoot.rs	fly	own search	
+mission/shoot.rs	go_on	own limit	
 mission/shoot.rs	launch	open ranged#shot	5 6 0.01
 mission/shoot.rs	path_point	own limit	
 mission/shoot.rs	shield_behind	said damage#armor	100.0 10.0
@@ -230,14 +235,16 @@ mission/skeleton.rs	of	program tables/bones	20 20 20
 mission/step.rs	FIRST	open walking#speed	2.0
 mission/step.rs	SHARE	own search	
 mission/step.rs	SLIDES	said walking#balance	0.75
+mission/step.rs	SOME	own search	
 mission/step.rs	STEP	own clock	
 mission/step.rs	THEN	open walking#speed	1.0
 mission/step.rs	act	open walking#legs	0.1 0.1 0.1 3.0 0.1 0.1
-mission/step.rs	go	file header_operations.py	3.6 1e-6 0.1 1e-6
+mission/step.rs	fill	own limit	
+mission/step.rs	fill_some	own limit	
+mission/step.rs	gait	own unit	
+mission/step.rs	go	file header_operations.py	1e-6 0.1 1e-6
 mission/step.rs	make_room	open walking#body	1.8
-mission/step.rs	new	own search	
 mission/step.rs	run	open walking#speed	0.1
-mission/step.rs	slot	own search	
 mission/things.rs	CARRIES	own search	
 mission/things.rs	DESTRUCTIBLE	file header_scene_props.py	0x8000
 mission/things.rs	DONT_MOVE_AGENT_OVER	file header_scene_props.py	0x20_0000
