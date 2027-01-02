@@ -45,7 +45,7 @@ mission/dress.rs	PLACES	file header_mission_templates.py	4 5 6 7 8
 mission/extras.rs	LARGE	own search	
 mission/extras.rs	MESHES	file header_operations.py	28
 mission/extras.rs	TURNS	file header_animations.py	12
-mission/fight.rs	BUSY	program melee#block	16
+mission/fight.rs	BUSY	said melee#block	16
 mission/fight.rs	LATE	open synchronization#delay	4.0
 mission/fight.rs	LETS_GO	said melee#block	0.5
 mission/fight.rs	TURNS	said wse2:settings/Battle#bSyncBlockDirections	0.1
@@ -63,14 +63,14 @@ mission/items.rs	CANT_RELOAD_WHILE_MOVING	file header_items.py	0x4000_0000_0000
 mission/items.rs	CANT_USE_ON_HORSEBACK	file header_items.py	0x1000_0000
 mission/items.rs	CAN_KNOCK_DOWN	file header_items.py	0x40_0000_0000
 mission/items.rs	CAN_PENETRATE_SHIELD	file header_items.py	0x100_0000
-mission/items.rs	CHANGES	program tables/item_modifiers#all	100 numbers, 4b63845a
+mission/items.rs	CHANGES	said tables/item_modifiers#all	100 numbers, 4b63845a
 mission/items.rs	CIVILIAN	file header_items.py	0x2000_0000
 mission/items.rs	COUCHABLE	file header_items.py	0x8000_0000
 mission/items.rs	COVERS_HEAD	file header_items.py	0x8000_0000
 mission/items.rs	CRUSH_THROUGH	file header_items.py	0x1_0000_0000
 mission/items.rs	EXTRA_PENETRATION	file header_items.py	0x1000_0000_0000
 mission/items.rs	HAS_UPPER_STAB	file header_items.py	0x20_0000_0000_0000
-mission/items.rs	HORSE_CHANGES	program tables/item_modifiers#horses	20 numbers, 074c92a5
+mission/items.rs	HORSE_CHANGES	said tables/item_modifiers#horses	20 numbers, 074c92a5
 mission/items.rs	IS_PIKE	file header_items.py	0x2_0000_0000_0000
 mission/items.rs	NEXT_ITEM_AS_MELEE	file header_items.py	0x2000_0000
 mission/items.rs	NO_PARRY	file header_items.py	0x4000
@@ -145,6 +145,7 @@ mission/mind.rs	SADDLE	open horses#mounting	0.77
 mission/mind.rs	SEES	program spawning#draw	300.0
 mission/mind.rs	SPREADS	open orders#formations	6.0
 mission/mind.rs	SQUARES	own search	
+mission/mind.rs	USUAL	own limit	
 mission/mind.rs	WIDE	own search	
 mission/mind.rs	decide	program targets#clocks	0.75 100.0
 mission/mind.rs	draw	own chance	
@@ -844,14 +845,14 @@ script/operation.rs	FOR_PROPS	file header_operations.py	16
 script/operation.rs	FOR_RANGE	file header_operations.py	6
 script/operation.rs	FOR_RANGE_BACK	file header_operations.py	7
 script/operation.rs	TRY	file header_operations.py	4
-script/outside.rs	DAMAGE	program wse2:operations/changed#op-263	25 50 100
+script/outside.rs	DAMAGE	said wse2:operations/changed#op-263	25 50 100
 script/outside.rs	GAME_KEYS	file header_triggers.py	95
 script/outside.rs	KEYS	file header_triggers.py	256
 script/outside.rs	LETTERS	file header_triggers.py	0x02 0x10 0x1e 0x2c
 script/outside.rs	NAMED	program settings/rgl_config	19 numbers, f8c7fdfc
 script/outside.rs	USUAL	file header_triggers.py	88 numbers, e7b4e6f9
 script/outside.rs	VERSION	file header_common.py	1174
-script/outside.rs	default	program wse2:settings/Battle#fDamageToSelf	50 100 342
+script/outside.rs	default	said wse2:settings/Battle#fDamageToSelf	50 100 342
 script/pace.rs	ATHLETICS	file ID_skills.py	25
 script/pace.rs	CARGO	program map_time#speed	50.0
 script/pace.rs	CARGO_BITS	file header_parties.py	48
