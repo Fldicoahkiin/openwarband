@@ -125,7 +125,7 @@ impl Mission {
     }
 
     /// Finds whom the weapons meet that are on their way. The blows have no effect before [`Self::strike`].
-    pub fn find_blows(&mut self, ground: &dyn Ground) {
+    pub(crate) fn find_blows(&mut self, ground: &dyn Ground) {
         let rules = self.rules.clone();
         let Some(figure) = &rules.figure else { return };
         // Where a weapon is counts in the step before it can hit, because it is on its way from there.

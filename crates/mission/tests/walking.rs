@@ -259,6 +259,37 @@ fn nobody_is_in_the_place_of_somebody_else() {
 }
 
 #[test]
+fn whoever_does_a_step_once_more_makes_room_as_in_any_other_step() {
+    let mut field = Field::new();
+    let (stays, moves) = (field.man(0.0, 0.0), field.man(0.0, 0.3));
+    field.0.agents.bodies[stays].fixed = true;
+    let apart = |field: &Field| field.at(stays).distance(field.at(moves));
+    let before = apart(&field);
+    // In a mission that has not had a step yet, and in one where somebody has come since the last one.
+    field.0.replay(moves, &Level);
+    let first = apart(&field);
+    assert!(first > before, "{first}");
+    field.step(1.0);
+    let (new, other) = (field.man(5.0, 0.0), field.man(5.0, 0.3));
+    field.0.replay(other, &Level);
+    assert!(field.at(new).distance(field.at(other)) > 0.3);
+}
+
+#[test]
+fn a_rider_who_does_a_step_once_more_gets_where_he_has_got_before() {
+    let mut field = Field::new();
+    let (horse, rider) = (field.add(Kind::Horse, 1, Vec3::ZERO), field.man(0.0, 0.0));
+    field.0.agents.mount(rider, Some(horse));
+    field.go(rider, 0.0, 1.0);
+    field.step(0.5);
+    let mut again = Field(field.0.clone());
+    field.step(STEP);
+    again.0.replay(rider, &Level);
+    assert!(field.at(horse).y > 0.1);
+    assert_eq!([field.at(horse), field.at(rider)], [again.at(horse), again.at(rider)]);
+}
+
+#[test]
 fn whoever_must_not_move_stays_and_the_others_go_around_him() {
     let mut field = Field::new();
     let (fixed, walks) = (field.man(0.0, 0.0), field.man(0.1, -3.0));

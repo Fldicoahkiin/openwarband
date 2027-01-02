@@ -626,8 +626,12 @@ impl Mission {
             return;
         }
         let riding = self.agents.riding[id];
-        let who: Vec<AgentId> =
+        let mut who: Vec<AgentId> =
             [Some(id), riding.horse, riding.rider].into_iter().flatten().collect();
+        who.sort_unstable();
+        // Somebody may have come or gone since the last step, in which everybody had his turn.
+        let agents = &self.agents;
+        self.lists.alive = among(agents.len(), |id| agents.there[id] && agents.is_alive(id));
         (self.replays, self.asks.quiet) = (true, true);
         let plans = self.plans_of(&who);
         self.move_people(&who, plans, ground, STEP * self.time_speed);
