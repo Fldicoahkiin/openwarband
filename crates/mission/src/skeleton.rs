@@ -6,7 +6,8 @@ use crate::{
 };
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use openwarband_assets as assets;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
+use smallvec::{SmallVec, smallvec};
 
 /// Which half of the body a bone belongs to. `skeleton_model_set_bone_body_section` of WSE2 sets it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,9 +45,88 @@ impl Sections {
     }
 }
 
+/// Key frames, laid out for being looked up by many people in every step.
+#[derive(Clone, Debug)]
+struct Keys<T> {
+    times: Vec<f32>,
+    values: Vec<T>,
+    /// For each frame from the first key to the last one, how many keys there are up to it. Empty if they are too far
+    /// apart for that.
+    before: Vec<u16>,
+}
+
+/// Frames between the first and the last key of a clip whose keys are looked up in a list of all frames.
+const MOST_FRAMES: i32 = 8192;
+
+impl<T: Copy> Keys<T> {
+    fn new(keys: &[(i32, T)]) -> Self {
+        let (first, last) =
+            (keys.first().map_or(0, |key| key.0), keys.last().map_or(0, |key| key.0));
+        let is_short = last.checked_sub(first).is_some_and(|long| (0..MOST_FRAMES).contains(&long))
+            // Each of these frames is a number of its own.
+            && first > -(1 << 23)
+            && last < 1 << 23
+            && keys.len() <= usize::from(u16::MAX);
+        let before = |frame: i32| keys.partition_point(|key| key.0 <= frame) as u16;
+        Self {
+            times: keys.iter().map(|key| key.0 as f32).collect(),
+            values: keys.iter().map(|key| key.1).collect(),
+            before: if is_short { (first..=last).map(before).collect() } else { vec![] },
+        }
+    }
+
+    /// The keys around a time, and how far it is from the first to the second.
+    fn around(&self, time: f32) -> Option<(T, T, f32)> {
+        let first = *self.times.first()?;
+        let after = match self.before.last() {
+            Some(all) if time >= first => {
+                let frame = (time - first) as usize;
+                usize::from(*self.before.get(frame).unwrap_or(all))
+            }
+            Some(_) => 0,
+            None => self.times.partition_point(|key| *key <= time),
+        };
+        let at = after.saturating_sub(1);
+        match self.times.get(after) {
+            Some(&end) if after > 0 => {
+                let start = self.times[at];
+                Some((self.values[at], self.values[after], (time - start) / (end - start)))
+            }
+            _ => Some((self.values[at], self.values[at], 0.0)),
+        }
+    }
+}
+
+/// A clip with its keys laid out.
+#[derive(Clone, Debug)]
+pub(crate) struct Film {
+    turns: Vec<Keys<Quat>>,
+    shift: Keys<Vec3>,
+}
+
+impl Film {
+    fn new(clip: &assets::Clip) -> Self {
+        let turn = |key: &(i32, [f32; 4])| (key.0, Quat::from_array(key.1).normalize());
+        let turns = clip.rotations.iter().map(|keys| keys.iter().map(turn).collect::<Vec<_>>());
+        let shift: Vec<_> = clip.translation.iter().map(|key| (key.0, key.1.into())).collect();
+        Self { turns: turns.map(|keys| Keys::new(&keys)).collect(), shift: Keys::new(&shift) }
+    }
+
+    /// The same as [`assets::Clip::rotation`].
+    pub fn turn(&self, bone: usize, time: f32) -> Option<Quat> {
+        let (a, b, t) = self.turns.get(bone)?.around(time)?;
+        Some(a.slerp(b, t))
+    }
+
+    /// The same as [`assets::Clip::shift`].
+    pub fn shift(&self, time: f32) -> Vec3 {
+        self.shift.around(time).map_or(Vec3::ZERO, |(a, b, t)| a.lerp(b, t))
+    }
+}
+
 /// The clips that the actions of a module name, by their names in small letters.
 #[derive(Clone, Debug, Default)]
-pub struct Clips(HashMap<String, assets::Clip>);
+pub struct Clips(FxHashMap<String, Film>);
 
 impl Clips {
     /// Those that `find` finds. The answer has the names of the others as well.
@@ -61,14 +141,14 @@ impl Clips {
                 continue;
             }
             match find(&part.clip) {
-                Some(clip) => _ = out.0.insert(name, clip),
+                Some(clip) => _ = out.0.insert(name, Film::new(&clip)),
                 None => missing.push(name),
             }
         }
         (out, missing)
     }
 
-    pub(crate) fn get(&self, name: &str) -> Option<&assets::Clip> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Film> {
         // Nearly all names are in small letters.
         self.0.get(name).or_else(|| self.0.get(&name.to_ascii_lowercase()))
     }
@@ -82,6 +162,9 @@ pub struct Pose {
     /// How far each channel had come in.
     came: [f32; 2],
 }
+
+/// Something for each bone. There is room for those of people and of horses without asking the system for memory.
+type Each<T> = SmallVec<[T; 32]>;
 
 /// The bones of people or of horses.
 #[derive(Clone, Debug)]
@@ -121,15 +204,16 @@ impl Skeleton {
         Pose { turns: self.rest.clone(), ..Pose::default() }
     }
 
-    fn sample(&self, clips: &Clips, part: &Part, frame: f32, out: &mut Pose) {
-        out.turns.clone_from(&self.rest);
-        out.shift = Vec3::ZERO;
-        let Some(clip) = clips.get(&part.clip) else { return };
-        for (bone, turn) in out.turns.iter_mut().enumerate() {
+    /// How a clip turns the bones, and where it puts the whole skeleton.
+    fn sample(&self, clips: &Clips, part: &Part, frame: f32) -> (Each<Quat>, Vec3) {
+        let mut turns = Each::from_slice(&self.rest);
+        let Some(clip) = clips.get(&part.clip) else { return (turns, Vec3::ZERO) };
+        for (bone, turn) in turns.iter_mut().enumerate() {
             // A key takes the place of the turn at rest.
-            *turn = clip.rotation(bone, frame).filter(|turn| turn.is_finite()).unwrap_or(*turn);
+            *turn = clip.turn(bone, frame).filter(|turn| turn.is_finite()).unwrap_or(*turn);
         }
-        out.shift = Some(clip.shift(frame)).filter(|shift| shift.is_finite()).unwrap_or_default();
+        let shift = Some(clip.shift(frame)).filter(|shift| shift.is_finite()).unwrap_or_default();
+        (turns, shift)
     }
 
     /// What both channels make of the body, for somebody who has turned his upper body so many radians to the
@@ -148,12 +232,10 @@ impl Skeleton {
             *was = self.rest();
         }
         let running = [0, 1].map(|n| channels[n].running(actions).map(|now| (channels[n], now)));
-        let mut own = [Pose::default(), Pose::default()];
-        for (out, now) in own.iter_mut().zip(&running) {
-            if let Some((channel, (_, part))) = now {
-                self.sample(clips, part, channel.frame(part), out);
-            }
-        }
+        let own = [0, 1].map(|n| match &running[n] {
+            Some((channel, (_, part))) => self.sample(clips, part, channel.frame(part)),
+            None => (Each::new(), Vec3::ZERO),
+        });
         // The pose before has a part of the new action in it already. This is how much of the rest comes
         // now, so that in sum it comes in evenly.
         let shares = [0, 1].map(|n| {
@@ -165,15 +247,18 @@ impl Skeleton {
         });
         // How a bone is turned in the space of the body, in the pose of each channel and in the one that
         // both make together.
-        let mut world = [vec![Quat::IDENTITY; self.bones()], vec![Quat::IDENTITY; self.bones()]];
-        for (world, own) in world.iter_mut().zip(&own).filter(|(_, own)| !own.turns.is_empty()) {
+        let nowhere: Each<Quat> = smallvec![Quat::IDENTITY; self.bones()];
+        let mut world = [nowhere.clone(), nowhere.clone()];
+        for (world, (turns, _)) in
+            world.iter_mut().zip(&own).filter(|(_, (own, _))| !own.is_empty())
+        {
             for &bone in &self.order {
                 let above = self.parents[bone].map_or(Quat::IDENTITY, |parent| world[parent]);
-                world[bone] = above * own.turns[bone];
+                world[bone] = above * turns[bone];
             }
         }
-        let leads: Vec<_> = (0..self.bones()).map(|bone| self.leads(&running, bone)).collect();
-        let mut both = vec![Quat::IDENTITY; self.bones()];
+        let leads: Each<_> = (0..self.bones()).map(|bone| self.leads(&running, bone)).collect();
+        let mut both = nowhere;
         let mut turned = 0.0;
         for &bone in &self.order {
             let above = self.parents[bone].map_or(Quat::IDENTITY, |parent| both[parent]);
@@ -185,7 +270,7 @@ impl Skeleton {
             let changes = self.parents[bone].is_some_and(|parent| leads[parent] != leads[bone]);
             let to = match changes {
                 true => above.conjugate() * world[which][bone],
-                false => own[which].turns[bone],
+                false => own[which].0[bone],
             };
             let bends = self.bends.iter().find(|(bends, _)| *bends == bone);
             let flags = running[which].map_or(Flags::default(), |(_, (action, _))| action.flags);
@@ -206,7 +291,7 @@ impl Skeleton {
             was.turns[bone] = was.turns[bone].slerp(to, shares[which]).normalize();
         }
         if let Some(which) = self.leads(&running, 0) {
-            was.shift = was.shift.lerp(own[which].shift, shares[which]);
+            was.shift = was.shift.lerp(own[which].1, shares[which]);
         }
     }
 
@@ -248,7 +333,15 @@ impl Skeleton {
 
     /// Where every bone is in the space of the body.
     pub fn places(&self, pose: &Pose) -> Vec<Affine3A> {
-        let mut out = vec![Affine3A::IDENTITY; self.bones()];
+        let mut out = vec![];
+        self.places_into(pose, &mut out);
+        out
+    }
+
+    /// The same in a list that somebody has already.
+    pub fn places_into(&self, pose: &Pose, out: &mut Vec<Affine3A>) {
+        out.clear();
+        out.resize(self.bones(), Affine3A::IDENTITY);
         for &bone in &self.order {
             let own = Affine3A::from_rotation_translation(pose.turns[bone], self.places[bone]);
             out[bone] = match self.parents[bone] {
@@ -256,6 +349,41 @@ impl Skeleton {
                 None => Affine3A::from_translation(pose.shift) * own,
             };
         }
-        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn same(keys: &[(i32, [f32; 4])]) {
+        let clip = assets::Clip {
+            rotations: vec![keys.to_vec()],
+            translation: keys.iter().map(|(at, [x, y, z, _])| (*at, [*x, *y, *z])).collect(),
+        };
+        let film = Film::new(&clip);
+        let ends = [f32::NEG_INFINITY, f32::INFINITY, f32::NAN, -1e9, 1e9];
+        let near = (-40..4000).map(|n| n as f32 * 0.25 - 10.0);
+        let keys =
+            keys.iter().flat_map(|(at, _)| [-0.001, 0.0, 0.001].map(|more| *at as f32 + more));
+        for time in near.chain(keys).chain(ends) {
+            let bits = |turn: Option<Quat>| turn.map(|turn| turn.to_array().map(f32::to_bits));
+            assert_eq!(bits(film.turn(0, time)), bits(clip.rotation(0, time)), "at {time}");
+            let bits = |shift: Vec3| shift.to_array().map(f32::to_bits);
+            assert_eq!(bits(film.shift(time)), bits(clip.shift(time)), "at {time}");
+        }
+        assert_eq!(film.turn(1, 0.0), None);
+    }
+
+    #[test]
+    fn keys_that_are_laid_out_say_what_the_clip_says() {
+        let key = |at: i32| (at, [at as f32 * 0.01, 0.3, (at as f32 * 0.1).sin(), 1.0]);
+        same(&[]);
+        same(&[key(7)]);
+        same(&[0, 1, 2, 5, 9, 40, 41, 200].map(key));
+        same(&[-9, -3, 4].map(key));
+        // Two at the same time, and some that are farther apart than any list is long.
+        same(&[3, 3, 8].map(key));
+        same(&[0, 10, 1_000_000].map(key));
     }
 }

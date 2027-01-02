@@ -76,6 +76,11 @@ impl Shown {
         (self.posed, self.takes) = (step, takes);
     }
 
+    /// The list with his bones in the pose before the last one, for the next one.
+    fn take_old(&mut self) -> Vec<Affine3A> {
+        std::mem::take(&mut self.bones[0])
+    }
+
     /// How he stands `part` of the way from the step before to this one.
     fn stand(&self, step: u64, part: f32) -> Stand {
         let ([before, now], [from, to]) = (&self.places, &self.bones);
@@ -453,7 +458,8 @@ impl Battle {
             let look = Vec2::new(doing.twist, agents.bodies[id].look.y);
             let actions = &mission.rules.actions;
             figure.skeleton.pose(actions, &figure.clips, &doing.channels, look, pose);
-            let mut bones = figure.skeleton.places(pose);
+            let mut bones = shown.as_mut().map(|own| own.take_old()).unwrap_or_default();
+            figure.skeleton.places_into(pose, &mut bones);
             mission.turn_bones(&figure.skeleton, id, &mut bones);
             let far = eye.map_or(0.0, |eye| eye.distance(at));
             let takes = 1 + ((far / POSE_LASTS.0) as u64).min(POSE_LASTS.1 - 1);

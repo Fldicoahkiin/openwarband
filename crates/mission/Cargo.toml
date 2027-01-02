@@ -13,3 +13,5 @@ openwarband-assets.workspace = true
 openwarband-module.workspace = true
 openwarband-table = { path = "../table" }
 rayon = "1"
+rustc-hash = "2"
+smallvec = "1"

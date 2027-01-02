@@ -127,7 +127,7 @@ impl Rulebook {
         let share = Some(passed / part.seconds.max(1e-3)).filter(|share| *share < 1.0)?;
         let [first, last] = part.frames.map(|frame| frame as f32);
         let frame = first + (last - first) * share;
-        let turn = clip.rotation(0, frame).filter(|turn| turn.is_finite()).unwrap_or_default();
+        let turn = clip.turn(0, frame).filter(|turn| turn.is_finite()).unwrap_or_default();
         let at = Some(clip.shift(frame)).filter(|at| at.is_finite()).unwrap_or_default();
         Some(Frame { at, axes: Mat3::from_quat(turn) })
     }
