@@ -557,7 +557,7 @@ impl Battle {
                 *shown = None;
                 return;
             };
-            let Frame { at, axes } = agents.frame(id);
+            let Frame { at, axes } = agents.drawn(id);
             let place = Affine3A::from_mat3_translation(axes * mission.size(id), at);
             // Whoever is put elsewhere does not fly there.
             shown.take_if(|own| own.places[1].translation.distance(place.translation) >= 1.0);

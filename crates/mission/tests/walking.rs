@@ -347,6 +347,48 @@ impl Ground for Floor {
     }
 }
 
+/// Stairs along Y, which go up to the middle and down behind it.
+struct Stairs;
+
+const MIDDLE: f32 = 6.0;
+
+impl Ground for Stairs {
+    fn walk(&self, walk: &Walk) -> Footing {
+        let to = walk.foot + walk.way;
+        let steps = ((MIDDLE - (to.y - MIDDLE).abs()) / 0.8).floor().max(0.0);
+        Footing::level(to.with_z(steps * 0.15))
+    }
+
+    fn touches(&self, _: Vec3, _: Vec3) -> Option<Touch> {
+        None
+    }
+
+    fn terrain(&self, _: Vec2) -> Option<f32> {
+        None
+    }
+}
+
+#[test]
+fn on_stairs_he_is_drawn_without_the_jumps() {
+    let mut field = Field::new();
+    let id = field.man(0.0, 0.0);
+    field.go(id, 0.0, 1.0);
+    let highs = |field: &Field| [field.at(id).z, field.0.agents.drawn(id).at.z];
+    let (mut before, mut jumps) = (highs(&field), [0.0f32; 2]);
+    while field.at(id).y < 2.0 * MIDDLE {
+        field.0.step(&Stairs);
+        let now = highs(&field);
+        jumps = [0, 1].map(|n| jumps[n].max((now[n] - before[n]).abs()));
+        before = now;
+    }
+    assert!(jumps[0] > 0.149 && jumps[1] < 0.03, "{jumps:?}");
+    // A second later he is drawn where he is.
+    field.go(id, 0.0, 0.0);
+    (0..60).for_each(|_| field.0.step(&Stairs));
+    let [is, drawn] = highs(&field);
+    assert!((is - drawn).abs() < 0.01, "{is} and {drawn}");
+}
+
 #[test]
 fn whoever_stands_still_asks_for_the_ground_again_when_it_has_changed() {
     let mut field = Field::new();

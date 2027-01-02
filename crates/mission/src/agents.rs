@@ -508,6 +508,12 @@ impl Agents {
         Frame::upright(body.at, body.yaw)
     }
 
+    /// The same as it is drawn. On stairs that goes up and down without the jump from step to step.
+    pub fn drawn(&self, id: AgentId) -> Frame {
+        let Frame { at, axes } = self.frame(id);
+        Frame { at: at + Vec3::Z * self.strides[self.carrier(id)].offset, axes }
+    }
+
     /// Puts him somewhere, together with whom he rides or who rides him.
     pub fn put(&mut self, id: AgentId, frame: Frame) {
         let yaw = frame.yaw();

@@ -92,7 +92,7 @@ impl World {
         let held = mission.held(who).and_then(|item| item.of(&mission.rules.items));
         let shoots = held.is_some_and(|kind| kind.what.is_ranged());
         let lies = bone(0).filter(|_| !agents.is_alive(who));
-        let Frame { at, axes } = agents.frame(who);
+        let Frame { at, axes } = agents.drawn(who);
         let size = mission.size(who);
         Some(Followed {
             who,
