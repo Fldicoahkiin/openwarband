@@ -56,7 +56,32 @@ fn worked() -> Option<Duration> {
     Some(Duration::new(time.tv_sec as u64, time.tv_nsec as u32))
 }
 
-#[cfg(windows)]
+/// The times of processes and threads that Windows tells come from looking every 16 ms at who works, and miss the many
+/// short pieces of work of a crowd. Cycles miss nothing. They are counted at the same pace as the clock of the
+/// processor, whatever speed it runs at.
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn worked() -> Option<Duration> {
+    use windows::Win32::System::{
+        Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+        Threading::GetCurrentProcess,
+        WindowsProgramming::QueryProcessCycleTime,
+    };
+    static START: std::sync::OnceLock<(u64, i64)> = std::sync::OnceLock::new();
+    let (mut cycles, mut count, mut pace) = (0u64, 0i64, 0i64);
+    // SAFETY: every place is valid for the call, and every processor that this is made for has the clock.
+    let clock = unsafe {
+        QueryProcessCycleTime(GetCurrentProcess(), &mut cycles).ok()?;
+        QueryPerformanceCounter(&mut count).ok()?;
+        QueryPerformanceFrequency(&mut pace).ok()?;
+        std::arch::x86_64::_rdtsc()
+    };
+    let (first_clock, first_count) = *START.get_or_init(|| (clock, count));
+    let passed = (count - first_count) as f64 / pace as f64;
+    let a_second = (clock - first_clock) as f64 / passed;
+    (passed > 0.01).then(|| Duration::from_secs_f64(cycles as f64 / a_second))
+}
+
+#[cfg(all(windows, not(target_arch = "x86_64")))]
 fn worked() -> Option<Duration> {
     use windows::Win32::{
         Foundation::FILETIME,

@@ -1,22 +1,43 @@
 //! Where the memory has gone, for whoever finds that it grows.
 
+use mimalloc::MiMalloc;
 use openwarband_words::{Words, say};
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicI64, Ordering},
+    alloc::{GlobalAlloc, Layout},
+    cell::Cell,
+    sync::atomic::{AtomicI64, AtomicUsize, Ordering},
 };
 
-/// Bytes that the program has asked for and not given back, those of Lua included.
-static HELD: AtomicI64 = AtomicI64::new(0);
+/// A number with a line of the cache of its own, so that two cores do not wait for each other.
+#[repr(align(128))]
+struct Apart(AtomicI64);
 
-/// The allocator of the system, which is told how much it holds.
+/// Bytes that the program has asked for and not given back, those of Lua included: what the threads of each place have
+/// taken and given. Only the sum says anything.
+static HELD: [Apart; 64] = [const { Apart(AtomicI64::new(0)) }; 64];
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// The place of this thread, or behind all of them while it has none.
+    static PLACE: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// Many threads ask for memory at the same time, and the allocators of most systems let them wait for each other.
+/// This one is told how much it holds.
 struct Counting;
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
 fn note(bytes: i64) {
-    HELD.fetch_add(bytes, Ordering::Relaxed);
+    // A thread that is about to end may have let go of its place already.
+    let place = PLACE.try_with(|own| {
+        if own.get() == usize::MAX {
+            own.set(THREADS.fetch_add(1, Ordering::Relaxed) % HELD.len());
+        }
+        own.get()
+    });
+    HELD[place.unwrap_or_default()].0.fetch_add(bytes, Ordering::Relaxed);
 }
 
 // SAFETY: everything is passed on as it came.
@@ -24,25 +45,25 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         note(layout.size() as i64);
         // SAFETY: as above.
-        unsafe { System.alloc(layout) }
+        unsafe { MiMalloc.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         note(layout.size() as i64);
         // SAFETY: as above.
-        unsafe { System.alloc_zeroed(layout) }
+        unsafe { MiMalloc.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, place: *mut u8, layout: Layout) {
         note(-(layout.size() as i64));
         // SAFETY: as above.
-        unsafe { System.dealloc(place, layout) }
+        unsafe { MiMalloc.dealloc(place, layout) }
     }
 
     unsafe fn realloc(&self, place: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         note(size as i64 - layout.size() as i64);
         // SAFETY: as above.
-        unsafe { System.realloc(place, layout, size) }
+        unsafe { MiMalloc.realloc(place, layout, size) }
     }
 }
 
@@ -89,7 +110,7 @@ fn mb(bytes: u64) -> f64 {
 }
 
 fn engine() -> u64 {
-    HELD.load(Ordering::Relaxed).max(0) as u64
+    HELD.iter().map(|own| own.0.load(Ordering::Relaxed)).sum::<i64>().max(0) as u64
 }
 
 /// Megabytes that the program holds, as the system counts them where it does.
