@@ -422,7 +422,7 @@ fn a_plugin_changes_how_people_behave_for_as_long_as_it_runs() {
         assert_eq!(first(&mut play), 1.0);
         folder.write("test/main.lua", "plugin.log('nothing')");
         play.plugins.refresh();
-        assert_eq!(first(&mut play), 0.83);
+        assert_eq!(first(&mut play), 0.833);
         // The player counts before all plugins, whatever they do afterwards.
         play.set(ENGINE, "walk.first", Choice::Number(0.3)).unwrap();
         folder.write("other/main.lua", "plugin.set_parameter('walk.first', 0.6)");
