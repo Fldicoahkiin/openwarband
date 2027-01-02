@@ -10,6 +10,7 @@ beside it has a line for each of them: the file, the name, the origin and the nu
 
     file <name>            a file of the game, of its module system or of that of WSE2
     program <page#part>    the description of the program of the original, see docs/provenance.md
+    said <page#part>       the same, but no example from the original has checked it yet
     public <name>          source that its authors have published
     own <why>              the original has nothing like it: a limit, a search, a unit, a look ...
     open <page#part>       nobody has compared it yet. The rule stands there, or `missing` if nobody knows it
@@ -25,7 +26,7 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIST = ROOT / "tools" / "origins.tsv"
 CRATES = ("mission", "script", "play", "terrain", "screens", "stage")
-ORIGINS = ("file", "program", "public", "own", "open")
+ORIGINS = ("file", "program", "said", "public", "own", "open")
 PARAMETER = "parameter"
 # What the page of the parameters says of those that are not compared yet.
 NOT_COMPARED = ("not compared with the original yet", "measured, its rule is still missing")

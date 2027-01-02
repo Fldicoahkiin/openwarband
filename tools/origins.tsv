@@ -1,8 +1,43 @@
-248 may be open
+223 may be open
 mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
 mission/agents.rs	WEAPON_SLOTS	file header_items.py	4
+mission/channel.rs	AT_LEAST	said animations#blending	0.01
+mission/channel.rs	NOT_SAID	said animations#blending	15.0
+mission/contact.rs	ARMS	own search	
+mission/contact.rs	BEFORE_GUARD	said melee#contact	0.15
+mission/contact.rs	BEFORE_THINGS	said melee#contact	0.3
+mission/contact.rs	FEET	file skeletons.brf	3 6
+mission/contact.rs	GROUND	own tolerance	
+mission/contact.rs	HAND	said melee#contact	0.15
+mission/contact.rs	HEAD	file skeletons.brf	9
+mission/contact.rs	POINT	said melee#contact	1.0
+mission/contact.rs	SHORTEST	said melee#contact	0.4
+mission/contact.rs	SOON	own limit	
+mission/contact.rs	TO_BODY	said melee#contact	0.05
+mission/contact.rs	TO_GUARD	said melee#contact	0.1
+mission/contact.rs	is_near_body	own search	
+mission/contact.rs	settle	said melee#contact	0.4 0.2 10.0 0.4 0.2
+mission/damage.rs	HEAD	program damage#armor	9
+mission/damage.rs	HEAD_OF_HORSE	program damage#armor	7
+mission/damage.rs	LAME	program damage#knockdown	30
+mission/damage.rs	SWAYBACKED	program damage#knockdown	31
+mission/damage.rs	at_bone	program damage#armor	1.2 1.75 5 0.9
+mission/damage.rs	charge	program horses#charge	0.007 5.0 0.1
+mission/damage.rs	couched	program damage#couch	1e-6 5.0 1.8 0.2 0.2
+mission/damage.rs	dies	program damage#death	0.25 0.04
+mission/damage.rs	difficulty	program damage#experience	1e-6 4.0 0.25 0.3 0.25 4.0 12.0
+mission/damage.rs	held	program damage#melee	1.25 1.1 0.3 1.1 1.1
+mission/damage.rs	horse_suffers	program damage#knockdown	0.2
+mission/damage.rs	kick	program melee#kick	10.0
+mission/damage.rs	one_handed	program damage#melee	0.85 0.85 0.9
+mission/damage.rs	pace	program damage#melee	1e-6 15.5 19.5 100.0 0.93 1e-3 3.0
+mission/damage.rs	practice	program damage#experience	0.33 10.0 0.05 50.0 20.0 20.0 0.04 70.0 70.0 0.65
+mission/damage.rs	reaction	program damage#knockdown	25 numbers, e2fe476f
+mission/damage.rs	shot	program damage#missile	0.8 0.019 0.9 0.75
+mission/damage.rs	strike	program damage#melee	1.1
+mission/damage.rs	swing_power	program damage#melee	0.45 0.7 0.85 0.3 0.45 0.05 0.55 0.2 0.45 0.7 0.9
 mission/dress.rs	ARCHERS	file header_mission_templates.py	1
 mission/dress.rs	CAVALRY	file header_mission_templates.py	2
 mission/dress.rs	NO_FULL_HELMET	file header_mission_templates.py	0x200
@@ -10,57 +45,73 @@ mission/dress.rs	PLACES	file header_mission_templates.py	4 5 6 7 8
 mission/extras.rs	LARGE	own search	
 mission/extras.rs	MESHES	file header_operations.py	28
 mission/extras.rs	TURNS	file header_animations.py	12
-mission/fight.rs	ARMS	own search	
-mission/fight.rs	FASTEST	open damage#melee	2.0
+mission/fight.rs	BUSY	program melee#block	16
 mission/fight.rs	LATE	open synchronization#delay	4.0
-mission/fight.rs	THRUSTS	open damage#melee	5.0
-mission/fight.rs	armor	open damage#armor	9
-mission/fight.rs	fight	open melee#speed	100.0 10.0 5
-mission/fight.rs	find_blows	program melee#contact	0.15 1000 100.0 1e-3
-mission/fight.rs	grip	file header_items.py	0x10_0000_0000_0000 0x80_0000 0x100_0000 0x800_0000 0x10_0000 0x400_0000
-mission/fight.rs	stagger	open damage#armor	9
-mission/fight.rs	strike	open damage#death	9 5 4.0
-mission/fight.rs	strike_prop	open melee#contact	1.2
+mission/fight.rs	LETS_GO	said melee#block	0.5
+mission/fight.rs	TURNS	said wse2:settings/Battle#bSyncBlockDirections	0.1
+mission/fight.rs	can_guard	said melee#strike	100 8.0
+mission/fight.rs	grip	file header_items.py	0x10_0000_0000_0000 0x80_0000 0x100_0000 0x400_0000 0x400_0000 0x80_0000_0000_0000 0x40_0000_0000_0000
+mission/fight.rs	guard_grip	file header_items.py	0x100_0000_0000 0x1000_0000_0000 0x1_0000_0000_0000
+mission/fight.rs	proficiency	file header_troops.py	5 6
+mission/fight.rs	raise	said tables/findings#header	5 5
 mission/hands.rs	FALLS	open equipment#drop	0.6
 mission/hands.rs	WANTS	open missing	0.5
 mission/hands.rs	item_ahead	open equipment#pickup	0.2
-mission/items.rs	BATTERED	file header_item_modifiers.py	5
 mission/items.rs	BONUS_AGAINST_SHIELD	file header_items.py	0x400_0000
 mission/items.rs	CANT_RELOAD_ON_HORSEBACK	file header_items.py	0x10_0000
 mission/items.rs	CANT_RELOAD_WHILE_MOVING	file header_items.py	0x4000_0000_0000
 mission/items.rs	CANT_USE_ON_HORSEBACK	file header_items.py	0x1000_0000
 mission/items.rs	CAN_KNOCK_DOWN	file header_items.py	0x40_0000_0000
 mission/items.rs	CAN_PENETRATE_SHIELD	file header_items.py	0x100_0000
+mission/items.rs	CHANGES	program tables/item_modifiers#all	100 numbers, 4b63845a
 mission/items.rs	CIVILIAN	file header_items.py	0x2000_0000
 mission/items.rs	COUCHABLE	file header_items.py	0x8000_0000
 mission/items.rs	COVERS_HEAD	file header_items.py	0x8000_0000
-mission/items.rs	CRACKED	file header_item_modifiers.py	1
 mission/items.rs	CRUSH_THROUGH	file header_items.py	0x1_0000_0000
 mission/items.rs	EXTRA_PENETRATION	file header_items.py	0x1000_0000_0000
-mission/items.rs	HEAVY	file header_item_modifiers.py	18
+mission/items.rs	HAS_UPPER_STAB	file header_items.py	0x20_0000_0000_0000
+mission/items.rs	HORSE_CHANGES	program tables/item_modifiers#horses	20 numbers, 074c92a5
 mission/items.rs	IS_PIKE	file header_items.py	0x2_0000_0000_0000
-mission/items.rs	LARGE_BAG	file header_item_modifiers.py	42
-mission/items.rs	LORDLY	file header_item_modifiers.py	29
 mission/items.rs	NEXT_ITEM_AS_MELEE	file header_items.py	0x2000_0000
 mission/items.rs	NO_PARRY	file header_items.py	0x4000
 mission/items.rs	NO_PICK_UP	file header_items.py	0x20_0000_0000
 mission/items.rs	PENALTY_WITH_SHIELD	file header_items.py	0x800_0000
 mission/items.rs	PRIMARY	file header_items.py	0x40_0000
-mission/items.rs	REINFORCED	file header_item_modifiers.py	27
 mission/items.rs	REMOVE_ON_USE	file header_items.py	0x4_0000_0000
-mission/items.rs	STUBBORN	file header_item_modifiers.py	32
-mission/items.rs	THICK	file header_item_modifiers.py	25
 mission/items.rs	TWO_HANDED	file header_items.py	0x20_0000
 mission/items.rs	UNBALANCED	file header_items.py	0x8_0000_0000
 mission/items.rs	UNIQUE	file header_items.py	0x1000
 mission/items.rs	WOODEN_ATTACK	file header_items.py	0x2_0000
 mission/items.rs	WOODEN_PARRY	file header_items.py	0x4_0000
 mission/items.rs	most_ammo	program tables/item_modifiers	0.13
-mission/items.rs	most_hit_points	program tables/item_modifiers	100 56 26 47 83 155 10 5
+mission/leaps.rs	CHEST	said melee#kick	8
 mission/leaps.rs	HARD	open walking#falls	7.0
-mission/leaps.rs	LEG	open walking#kick	1.6
-mission/leaps.rs	MEETS	open walking#kick	0.05 0.6
+mission/leaps.rs	MEETS	said melee#kick	0.5 0.7
+mission/leaps.rs	NEAR	own search	
+mission/leaps.rs	find_kicks	open melee#kick	1.2
 mission/leaps.rs	float	open walking#falls	0.4 0.02 0.3 1000.0
+mission/melee.rs	BATTERED	program melee#shield	5
+mission/melee.rs	CRACKED	program melee#shield	1
+mission/melee.rs	KICKS	program melee#kick	0.1 0.6
+mission/melee.rs	MISSILE	program melee#shield	0.01
+mission/melee.rs	READY	program melee#strike	0.99
+mission/melee.rs	RECOVERS	program melee#after	0.02 0.52
+mission/melee.rs	TRUNK_OF_HORSE	program melee#contact	0.0 0.3 0.8 0.0 0.8 0.85 0.6
+mission/melee.rs	breaks	program melee#shield	0.2
+mission/melee.rs	can_hit	program melee#strike	0.1
+mission/melee.rs	chooses	program melee#direction	0.02 0.4 0.1
+mission/melee.rs	crushes	program melee#after	3.0 0.02 4.0 5.0 5.0 0.2 1.2
+mission/melee.rs	guards	program melee#block	1.2 1.6 2.8 1.4
+mission/melee.rs	guards_after	program melee#block	0.05 100.0
+mission/melee.rs	is_heavy	program melee#after	16 numbers, 17163dcc
+mission/melee.rs	kick_meets	program melee#kick	0.05 0.55 0.25 1e-3 1.05 1.3
+mission/melee.rs	readies	program melee#strike	0.4 0.3
+mission/melee.rs	shield_loses	program melee#shield	0.08
+mission/melee.rs	shield_meets	program melee#shield	13 numbers, 2f04a5bc
+mission/melee.rs	speed	program melee#speed	100.0 0.03 0.89 0.0011 0.93 0.0007 0.15 0.05 0.94 0.03
+mission/melee.rs	stuns	program melee#after	0.2 0.35 0.4
+mission/melee.rs	sweeps	said wse2:differences#melee	6.0 30.0
+mission/melee.rs	trunk	program melee#contact	0.38
 mission/mind.rs	ABOVE	program spawning#draw	0.2
 mission/mind.rs	ANEW	program targets#enemies	2.0
 mission/mind.rs	ARM	open ai_combat#reach	0.6
@@ -121,20 +172,30 @@ mission/mission.rs	USE_BLUNT_WEAPONS	file header_mission_templates.py	9
 mission/mission.rs	USE_MELEE_WEAPONS	file header_mission_templates.py	15
 mission/mission.rs	USE_RANGED_WEAPONS	file header_mission_templates.py	16
 mission/mission.rs	order	file header_mission_templates.py	14
-mission/mount.rs	AGAIN	open damage#couch	0.5
+mission/mount.rs	AGAIN	said horses#couch	2.0
 mission/mount.rs	BACK	open horses#mounting	1.2
 mission/mount.rs	BESIDE	open horses#mounting	0.5
 mission/mount.rs	FAR	own search	
 mission/mount.rs	SLOW	open horses#mounting	2.5
 mission/mount.rs	get_down	open horses#mounting	0.9
-mission/moves.rs	STANDS	open walking#legs	0.1
-mission/moves.rs	TURNS	open walking#legs	0.5
+mission/moves.rs	GOES	said walking#legs	0.3
+mission/moves.rs	STANDS	said walking#legs	0.27
+mission/moves.rs	TURNS	open missing	0.5
+mission/moves.rs	way	own list	
 mission/past.rs	LONGEST	open synchronization#delay	1.0
 mission/paths.rs	ROOM	open targets#path	0.45
 mission/paths.rs	WIDE	own search	
 mission/paths.rs	beside	open targets#path	0.75
 mission/paths.rs	way	open targets#path	0.45
 mission/paths.rs	whole	own search	
+mission/react.rs	BACK	own list	
+mission/react.rs	FRONT	own list	
+mission/react.rs	OFF_BALANCE	said walking#balance	0.6 2.4
+mission/react.rs	RIGHT_ARM	open animations#fall	15 19
+mission/react.rs	ROLLS	said horses#death	3.5
+mission/react.rs	fall	said animations#fall	3.0 0.3 5
+mission/react.rs	place_of	open damage#knockdown	9 7
+mission/react.rs	start	said melee#speed	0.1 10.0
 mission/ride.rs	AGAIN	open horses#charge	0.5
 mission/ride.rs	BACKWARDS	open horses#speed	1.5
 mission/ride.rs	BREAST	open horses#charge	0.8
@@ -144,30 +205,33 @@ mission/ride.rs	STRIDES	open horses#gaits	1.8 3.0 3.9 5.0
 mission/ride.rs	TWIST	program horses#rider	23 numbers, 82539560
 mission/ride.rs	TWISTS	open horses#rider	8.0
 mission/ride.rs	WIDE	open horses#charge	0.7
-mission/ride.rs	charge	open horses#charge	0.1 1.5
 mission/ride.rs	pace	open horses#gaits	0.1 0.1 2.5 5.0 8.0
 mission/ride.rs	past	open targets#charge-7-and-riding-on-8	5.0
 mission/ride.rs	rein	open horses#turning	40 1.2 0.6 0.25 0.1
 mission/rules.rs	answer	own limit	
 mission/shape.rs	capsules	own tolerance	
 mission/shoot.rs	AHEAD	open ranged#start	0.5
+mission/shoot.rs	ARM	file skeletons.brf	12
 mission/shoot.rs	FRESH	open synchronization#delay	0.4
 mission/shoot.rs	GRAVITY	program ranged#flight	9.8
 mission/shoot.rs	HIGH	open ranged#start	1.5
 mission/shoot.rs	LONGEST	open ranged#flight	20.0
+mission/shoot.rs	THICK	said ranged#flight	0.01
 mission/shoot.rs	aims	open ai_combat#shooting	10.0 0.1 0.1 0.1 0.1 0.8
-mission/shoot.rs	damage	open ranged#shot	5 6
+mission/shoot.rs	carried_at	said tables/item_capabilities#carry	22 numbers, e04bc69f
 mission/shoot.rs	fly	own search	
 mission/shoot.rs	launch	open ranged#shot	5 6 0.01
 mission/shoot.rs	path_point	own limit	
+mission/shoot.rs	shield_behind	said damage#armor	100.0 10.0
 mission/shoot.rs	shot_speed	open ranged#shot	2000
 mission/skeleton.rs	new	program tables/bones	20 7 8
 mission/skeleton.rs	of	program tables/bones	20 20 20
 mission/step.rs	FIRST	open walking#speed	2.0
 mission/step.rs	SHARE	own search	
+mission/step.rs	SLIDES	said walking#balance	0.75
 mission/step.rs	STEP	own clock	
 mission/step.rs	THEN	open walking#speed	1.0
-mission/step.rs	act	open walking#legs	0.1 0.1 0.1 3.0 0.1 0.1 0.1
+mission/step.rs	act	open walking#legs	0.1 0.1 0.1 3.0 0.1 0.1
 mission/step.rs	go	file header_operations.py	3.6 1e-6 0.1 1e-6
 mission/step.rs	make_room	open walking#body	1.8
 mission/step.rs	new	own search	
@@ -187,10 +251,10 @@ mission/things.rs	ON_USE	file header_triggers.py	44.0
 mission/things.rs	SCALES	own limit	
 mission/things.rs	WORLD	own limit	
 mission/things.rs	are_turned	own tolerance	
+mission/things.rs	felt_by	said melee#contact	80.0 1.2 0.4
 mission/things.rs	is_still	own tolerance	
 mission/things.rs	person_ahead	open equipment#use_key	0.7
 mission/things.rs	tumble	open missing	0.015 0.01 5.0
-parameter	action.blend	open animations#blending	0.0333
 parameter	agent.aside	open walking#speed	0.83
 parameter	agent.aslant	open walking#speed	0.85
 parameter	agent.backwards	open walking#speed	0.75
@@ -216,7 +280,6 @@ parameter	ai.close	open ai_combat#weapon	4
 parameter	ai.eyes	open missing	1.6
 parameter	ai.guards	open targets#decision	6
 parameter	ai.holds	open ai_combat#waiting	0.18
-parameter	ai.looks	own limit	
 parameter	ai.mounts	open orders#nearby	20
 parameter	ai.moves	open targets#clocks	0.2
 parameter	ai.parries	open ai_combat#melee	0.5
@@ -226,16 +289,7 @@ parameter	ai.row	open orders#formations	10
 parameter	ai.shares	open targets#enemies	1.5
 parameter	ai.shoots	open ai_combat#weapon	60
 parameter	ai.thinks	open targets#clocks	0.5
-parameter	fight.fist	open damage#melee	5
-parameter	fight.from	open melee#contact	0.2
-parameter	fight.kick	open melee#kick	5
-parameter	fight.proficiency	open damage#melee	0.0015
-parameter	fight.strength	open damage#melee	0.2
-parameter	fight.thick	open melee#contact	0.03
-parameter	fight.unskilled	open damage#melee	0.85
-parameter	fight.until	open melee#contact	0.8
 parameter	horse.gains	open horses#speed	4
-parameter	horse.knocks_down	open horses#charge	5
 parameter	horse.loses	open horses#speed	7
 parameter	horse.radius	open walking#body	0.6
 parameter	horse.speed	open horses#speed	0.25
@@ -264,7 +318,6 @@ parameter	shot.spread	open ranged#accuracy	0.03
 parameter	shot.spread_by_proficiency	open ranged#accuracy	0.01
 parameter	troop.gold_teaches_least	open experience#sources	75
 parameter	troop.gold_teaches_most	open experience#sources	114
-parameter	troop.health_strength	open spawning#hitpoints	50
 parameter	walk.ahead	open walking#body	0.355
 parameter	walk.climbs	open walking#falls	0.7
 parameter	walk.first	open walking#acceleration	0.83
@@ -295,13 +348,11 @@ play/battle.rs	POSE_LASTS	own picture
 play/battle.rs	RIGHT	file header_triggers.py	3
 play/battle.rs	SHEATHE	file header_triggers.py	17
 play/battle.rs	SHIELD	file header_triggers.py	15
-play/battle.rs	STILL	open melee#direction	4.0
 play/battle.rs	TURN_WEAPON	file header_triggers.py	9
 play/battle.rs	USE	file header_triggers.py	4
 play/battle.rs	YES	file header_triggers.py	0x1c
 play/battle.rs	meets	own tolerance	
 play/battle.rs	soldier	file header_troops.py	15
-play/battle.rs	steer	open melee#direction	0.8
 play/body.rs	NUMBERS	own names	
 play/body.rs	read_bones	own names	
 play/camera.rs	FAR	own camera	
@@ -650,11 +701,7 @@ script/decide.rs	HUNDRED	own unit
 script/deeds.rs	CHEST	open damage#blood	7
 script/deeds.rs	TRIES	open missing	2.0
 script/deeds.rs	deliver	open damage#blood	1.2
-script/dressing.rs	BATTERED	file header_item_modifiers.py	5
-script/dressing.rs	LAME	file header_item_modifiers.py	30
 script/dressing.rs	REFILLED	file header_items.py	5 6 7
-script/dressing.rs	SUFFERS	program screens#in_scene	0.2
-script/dressing.rs	SWAYBACKED	file header_item_modifiers.py	31
 script/dressing.rs	SYNCH_INVENTORY	file header_mission_templates.py	0x1_0000
 script/dressing.rs	THROWN	file header_items.py	10
 script/dressing.rs	USED_UP	file header_items.py	5 6 7 18
@@ -702,10 +749,8 @@ script/hours.rs	TASTE	program map_time#hourly	0.0008
 script/hours.rs	change_weather	program map_light#weather	15 numbers, 6aa1b068
 script/hours.rs	heal	program map_time#hourly	0.75 0.25 1.5
 script/hours.rs	hour_of_day	own unit	
-script/items.rs	CHANGES	program tables/item_modifiers	100 numbers, 4b63845a
 script/items.rs	DAMAGE	file header_items.py	0xff
 script/items.rs	HORSE	file header_items.py	1
-script/items.rs	HORSE_CHANGES	program tables/item_modifiers	20 numbers, 074c92a5
 script/items.rs	HORSE_TAKES	program formats/item_kinds1	100
 script/items.rs	SHIELD	file header_items.py	7
 script/items.rs	SHOOTS	file header_items.py	8 9 10 16 17
@@ -716,6 +761,7 @@ script/letters.rs	STEPS	file header_operations.py of WSE2	0.01 17 0.02 10
 script/letters.rs	TURN	file header_operations.py of WSE2	4 12
 script/levels.rs	HIGHEST	program experience#levels	63
 script/levels.rs	SHARES	program experience#sources	10 3 1
+script/levels.rs	learn_by_blow	said damage#experience	0.01
 script/levels.rs	price_of_rising	program experience#sources	0.006 30.0
 script/levels.rs	raise_party	program experience#sources	7_500 12_501 10_000.0
 script/looks.rs	BY_SCRIPTS	program spawning#dna	1
@@ -798,14 +844,14 @@ script/operation.rs	FOR_PROPS	file header_operations.py	16
 script/operation.rs	FOR_RANGE	file header_operations.py	6
 script/operation.rs	FOR_RANGE_BACK	file header_operations.py	7
 script/operation.rs	TRY	file header_operations.py	4
-script/outside.rs	DAMAGE	open wse2:differences#damage	25 50 100
+script/outside.rs	DAMAGE	program wse2:operations/changed#op-263	25 50 100
 script/outside.rs	GAME_KEYS	file header_triggers.py	95
 script/outside.rs	KEYS	file header_triggers.py	256
 script/outside.rs	LETTERS	file header_triggers.py	0x02 0x10 0x1e 0x2c
 script/outside.rs	NAMED	program settings/rgl_config	19 numbers, f8c7fdfc
 script/outside.rs	USUAL	file header_triggers.py	88 numbers, e7b4e6f9
 script/outside.rs	VERSION	file header_common.py	1174
-script/outside.rs	default	open wse2:differences#damage	50 75 342
+script/outside.rs	default	program wse2:settings/Battle#fDamageToSelf	50 100 342
 script/pace.rs	ATHLETICS	file ID_skills.py	25
 script/pace.rs	CARGO	program map_time#speed	50.0
 script/pace.rs	CARGO_BITS	file header_parties.py	48
@@ -1053,6 +1099,7 @@ script/wishes.rs	LONGEST_FILE	own limit
 script/wishes.rs	PICTURES	file header_operations_addon.py of WSE2	4
 script/wishes.rs	SECTIONS	file header_operations_addon.py of WSE2	4
 script/world.rs	HOUR	file header_operations_addon.py of WSE2	100_000.0
+script/world.rs	add_to_skills	file header_skills.py	23 33 34 35
 script/world.rs	party_skill	program experience#party	5 8
 stage/air.rs	DIES	own picture	
 stage/air.rs	FLUTTER	open missing	0.15
