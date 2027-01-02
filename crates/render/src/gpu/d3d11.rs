@@ -12,10 +12,11 @@ use super::{
 use crate::{
     Error, Result,
     gpu::{Screen, ScreenDesc, Shown},
+    kept::Kept,
     shader::{Shader, Slot, SlotKind},
 };
 use naga::ShaderStage;
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
 use windows::{
     Win32::{
         Foundation::{HANDLE, HMODULE, S_FALSE},
@@ -251,6 +252,12 @@ fn blob(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
+static KEPT: OnceLock<Kept> = OnceLock::new();
+
+pub(super) fn keep_shaders_in(folder: PathBuf) {
+    KEPT.get_or_init(|| Kept::new(folder));
+}
+
 pub(crate) fn compile(shader: &Shader, stage: ShaderStage, entry: &str) -> Result<Vec<u8>> {
     let profile = match stage {
         ShaderStage::Vertex => s!("vs_5_0"),
@@ -264,6 +271,28 @@ pub(crate) fn compile(shader: &Shader, stage: ShaderStage, entry: &str) -> Resul
         false => D3DCOMPILE_OPTIMIZATION_LEVEL3,
     };
     let (text, entry) = shader.hlsl(stage, entry)?;
+    if shader.foreign {
+        // Its author writes another one every few seconds.
+        return compile_text(shader, &text, entry, profile, effort);
+    }
+    // SAFETY: the names of profiles are texts of this program.
+    let profile_name = unsafe { profile.as_bytes() };
+    let parts = [&b"d3dcompiler_47"[..], profile_name, &effort.to_le_bytes()];
+    let parts = [&parts[..], &[entry.as_bytes(), text.as_bytes()]].concat();
+    let make = || compile_text(shader, &text, entry.clone(), profile, effort);
+    match KEPT.get() {
+        Some(kept) => kept.get(&parts, make),
+        None => make(),
+    }
+}
+
+fn compile_text(
+    shader: &Shader,
+    text: &str,
+    entry: String,
+    profile: PCSTR,
+    effort: u32,
+) -> Result<Vec<u8>> {
     let entry = std::ffi::CString::new(entry)
         .map_err(|_| Error::Invalid("entry point name contains a null".into()))?;
     let (mut code, mut errors) = (None, None);

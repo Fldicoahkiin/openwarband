@@ -6,6 +6,7 @@ mod vulkan;
 
 use crate::{Error, Result, shader::Shader};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
@@ -25,6 +26,15 @@ pub enum AdapterChoice {
     Luid(u64),
     /// Microsoft's software rasteriser. Direct3D 11 only.
     Software,
+}
+
+/// Keeps the shaders that Direct3D 11 compiles in this folder from now on, and takes them from there. The first folder
+/// that a program names counts. Drivers for Vulkan keep theirs by themselves.
+pub fn keep_shaders_in(folder: PathBuf) {
+    #[cfg(windows)]
+    d3d11::keep_shaders_in(folder);
+    #[cfg(not(windows))]
+    drop(folder);
 }
 
 #[derive(Clone, Debug)]

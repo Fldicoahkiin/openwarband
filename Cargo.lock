@@ -3064,6 +3064,7 @@ dependencies = [
  "openwarband-visuals",
  "raw-window-handle",
  "rayon",
+ "sha2",
  "thiserror 2.0.27",
  "windows 0.101.0",
 ]

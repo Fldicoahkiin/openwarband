@@ -18,6 +18,7 @@ gpu-allocator = { version = "0.28", default-features = false, features = ["std",
 naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "spv-out", "hlsl-out"] }
 raw-window-handle = "0.6"
 rayon = "1"
+sha2 = { version = "0.11.3", default-features = false }
 thiserror.workspace = true
 openwarband-surface = { path = "../surface" }
 openwarband-visuals = { path = "../visuals" }

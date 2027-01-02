@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum, parser::ValueSource};
 use openwarband_agent::{Access, Agent, Next, Opening};
 use openwarband_play::{Folder, Language, Places, Recording, Ticks};
-use openwarband_render::{Api, DeviceOptions};
+use openwarband_render::{Api, DeviceOptions, keep_shaders_in};
 use openwarband_site::Visit;
 use openwarband_stage::scene::{Place, View};
 use openwarband_version::VERSION;
@@ -428,6 +428,7 @@ fn main() -> Result<()> {
         steady: arguments.picture.is_some(),
         ..DeviceOptions::default()
     };
+    keep_shaders_in(openwarband_mcp::key::own_folder()?.join("shaders"));
     let keep = match (arguments.agent, &arguments.edit) {
         (_, Some(Some(_))) => Some(Keep::Module),
         (Some(Allowed::Editor), None) | (_, Some(None)) => {
