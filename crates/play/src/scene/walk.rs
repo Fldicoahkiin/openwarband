@@ -1,6 +1,9 @@
 //! How something on two feet gets about: along walls, up steps, down slopes and off ledges.
 
-use super::{Ground, Hit, Scene, near::Near};
+use super::{
+    Ground, Hit, Scene,
+    near::{GENTLE, Near},
+};
 use glam::DVec3;
 
 /// What walks. Its body is a capsule.
@@ -38,9 +41,6 @@ pub struct Walk {
 const MOST_WALLS: usize = 5;
 /// A foot that is this close to the ground stands on it.
 const TOUCHING: f64 = 0.02;
-
-/// Ground that rises by less than this for each metre is gentle: an angle of about 35 degrees.
-const GENTLE: f64 = 0.7;
 
 /// Ground below a foot, and whether it is right under its middle. Otherwise it is a ledge at its side,
 /// or what lies around a gap.
@@ -144,7 +144,7 @@ impl Walker {
         let is_clear = ahead * GENTLE + self.side() * higher + 2.0 * TOUCHING < self.step
             && self.radius * 0.6 * higher < 0.049
             && self.steepest.cos() * (1.0 + GENTLE * GENTLE).sqrt() < 1.0;
-        if !is_clear || way.z > 0.0 || !scene.is_bare(GENTLE) {
+        if !is_clear || way.z > 0.0 || !scene.is_bare() {
             return None;
         }
         let up = DVec3::Z * self.step;
@@ -240,7 +240,7 @@ impl Scene {
         let wide = DVec3::splat(walker.radius + way.truncate().length() + 0.05);
         let low = foot - wide.with_z(walker.step * 2.0 + walker.radius - way.z.min(0.0));
         let high = foot + wide.with_z(walker.step + walker.height + way.z.max(0.0) + 0.05);
-        let near = Near::new(self, low, high);
+        let near = Near::around(self, foot, low, high);
         walker.stroll(&near, foot, way).unwrap_or_else(|| walker.go(&near, foot, way))
     }
 }

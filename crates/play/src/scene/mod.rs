@@ -104,6 +104,8 @@ pub struct Scene {
     /// Those that nobody sees.
     clear: BTreeSet<MaterialId>,
     changes: u64,
+    /// What is near whoever walks in it.
+    patches: near::Patches,
 }
 
 impl Scene {
@@ -156,6 +158,7 @@ impl Scene {
     /// Lets everything pass through a part of a shape, or not any more.
     pub fn hide_part(&mut self, id: ShapeId, part: u32, hidden: bool) {
         self.changes += 1;
+        self.patches = near::Patches::default();
         if let Some(shape) = self.shapes.get_mut(&id) {
             shape.hide(part, hidden);
         }
@@ -181,6 +184,7 @@ impl Scene {
     fn changed(&mut self) {
         self.changes += 1;
         self.tree = OnceLock::new();
+        self.patches = near::Patches::default();
     }
 
     pub fn remove_shape(&mut self, id: ShapeId) -> bool {

@@ -418,9 +418,9 @@ impl Shape {
     }
 
     /// The same among some of its triangles.
-    pub fn ray_among(
+    pub fn ray_among<'f>(
         &self,
-        faces: &[Face],
+        faces: impl Iterator<Item = &'f Face>,
         start: DVec3,
         way: DVec3,
         mut best: Option<Found>,
@@ -456,9 +456,9 @@ impl Shape {
     }
 
     /// The same among some of its triangles.
-    pub fn sweep_among(
+    pub fn sweep_among<'f>(
         &self,
-        faces: &[Face],
+        faces: impl Iterator<Item = &'f Face>,
         capsule: &Capsule,
         way: DVec3,
         mut best: Option<Found>,
@@ -489,6 +489,12 @@ impl Face {
     /// Whether it belongs to the bare ground and rises by no more than this for each metre.
     pub fn is_ground(&self, steepest: f64) -> bool {
         self.part == super::GROUND_PART && self.triangle.rises_less(steepest)
+    }
+
+    /// The corners of the box around it in the scene.
+    pub fn around(&self) -> [Vec3; 2] {
+        let [a, b, c] = self.corners;
+        [a.min(b).min(c), a.max(b).max(c)]
     }
 
     fn found(&self, share: f64, depth: f64, contact: Contact) -> Found {

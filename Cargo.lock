@@ -2918,6 +2918,8 @@ dependencies = [
  "openwarband-module",
  "openwarband-table",
  "rayon",
+ "rustc-hash 2.1.5",
+ "smallvec",
 ]
 
 [[package]]
@@ -3010,6 +3012,7 @@ dependencies = [
  "openwarband-words",
  "serde",
  "serde_json",
+ "smallvec",
  "thiserror 2.0.27",
  "url",
  "windows 0.101.0",
