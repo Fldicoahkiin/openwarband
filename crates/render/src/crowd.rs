@@ -430,6 +430,7 @@ struct Pipelines {
     take_poses: Pipeline,
     bend: Pipeline,
     place: Pipeline,
+    gather: Pipeline,
     look: Pipeline,
     sum: Pipeline,
     sum_blocks: Pipeline,
@@ -439,6 +440,8 @@ struct Pipelines {
 
 struct Buffers {
     settings: Buffer,
+    /// How many parts are in the list.
+    listed: Buffer,
     members: Growing,
     part_news: Growing,
     pose_news: Growing,
@@ -453,6 +456,8 @@ struct Buffers {
     instances: Growing,
     places_before: Growing,
     rooms: Growing,
+    /// A bit for each part of the list that is drawn in this frame.
+    there: Growing,
 }
 
 /// Where a pass finds the instances of the crowd and their joints, now and in the frame before.
@@ -516,6 +521,8 @@ impl Crowd {
         let take = part("crowd take", include_str!("shaders/crowd_take.wgsl"))?;
         let bend = part("crowd bend", include_str!("shaders/crowd_bend.wgsl"))?;
         let place = part("crowd place", include_str!("shaders/crowd_place.wgsl"))?;
+        let gather = include_str!("shaders/crowd_gather.wgsl");
+        let gather = Shader::parse("crowd gather", &[gather])?;
         let sources =
             [include_str!("shaders/crowd_look.wgsl"), include_str!("shaders/hidden.wgsl")];
         let look = Shader::parse("crowd look", &sources)?;
@@ -524,6 +531,7 @@ impl Crowd {
             take_poses: device.create_compute(&take, "take_poses")?,
             bend: device.create_compute(&bend, "bend")?,
             place: device.create_compute(&place, "place")?,
+            gather: device.create_compute(&gather, "gather")?,
             look: device.create_compute(&look, "look")?,
             sum: device.create_compute(&look, "sum")?,
             sum_blocks: device.create_compute(&look, "sum_blocks")?,
@@ -532,6 +540,7 @@ impl Crowd {
         };
         let (affine, settings) = (size_of::<Affine>(), size_of::<Settings>() as u64);
         let settings = device.create_buffer(BufferKind::Uniform, settings, &[], true)?;
+        let listed = device.create_buffer(BufferKind::Uniform, 16, &[], true)?;
         let mut work = |stride, first| Growing::new(device, BufferKind::Work, stride, first);
         let members = work(size_of::<Member>(), FIRST_MEMBERS)?;
         let part_news = work(size_of::<PartNews>(), FIRST_PARTS)?;
@@ -544,6 +553,7 @@ impl Crowd {
         let joints = affine * CROWD_JOINTS;
         let buffers = Buffers {
             settings,
+            listed,
             members,
             part_news,
             pose_news,
@@ -558,6 +568,7 @@ impl Crowd {
             instances: work(80, FIRST_PARTS)?,
             places_before: work(affine, FIRST_PARTS)?,
             rooms: work(32, FIRST_PARTS)?,
+            there: work(4, FIRST_PARTS / 32 + 1)?,
         };
         Ok(Self {
             pipelines,
@@ -805,8 +816,11 @@ impl Crowd {
             | own.rests.fit(device, self.rests.len())?
             | own.reaches.fit(device, self.reaches.len())?
             | own.list.fit(device, self.list.len())?
+            | own.there.fit(device, self.list.len() / 32 + 1)?
             | own.batches.fit(device, self.numbers.len())?;
         device.write_buffer(own.settings, bytemuck::bytes_of(&settings))?;
+        let listed = [self.list.len() as u32, 0, 0, 0];
+        device.write_buffer(own.listed, bytemuck::bytes_of(&listed))?;
         own.members.send(device, &self.members)?;
         own.part_news.send(device, &part_news)?;
         own.pose_news.send(device, &pose_news)?;
@@ -842,25 +856,31 @@ impl Crowd {
             own.places_before.buffer,
             own.rooms.buffer,
         ]);
+        let gather = [own.listed, own.rooms.buffer, own.list.buffer, own.there.buffer];
+        let gather = gather.map(Resource::Buffer);
         let take = self.groups.get(device, self.pipelines.take_parts, &take)?;
         let bend = self.groups.get(device, self.pipelines.bend, &bend)?;
         let place = self.groups.get(device, self.pipelines.place, &place)?;
+        let gather = self.groups.get(device, self.pipelines.gather, &gather)?;
         let [members, parts, part_news, pose_news] = settings.counts;
-        let work = [
+        let people = [
             (self.pipelines.take_parts, take, part_news.div_ceil(32)),
             (self.pipelines.take_poses, take, pose_news.div_ceil(8)),
             (self.pipelines.bend, bend, members.div_ceil(8)),
-            (self.pipelines.place, place, parts.div_ceil(32)),
         ];
-        let work = work.into_iter().filter(|(.., across)| *across > 0);
-        let dispatches: Vec<_> = work
-            .map(|(pipeline, bindings, across)| Dispatch {
-                pipeline,
-                bindings,
-                groups: [across, 1],
-            })
-            .collect();
-        steps.compute("crowd", dispatches);
+        let things = [
+            (self.pipelines.place, place, parts.div_ceil(32)),
+            (self.pipelines.gather, gather, (listed[0] / 32 + 1).div_ceil(8)),
+        ];
+        for (name, work) in [("crowd", &people[..]), ("crowd parts", &things)] {
+            let work = work.iter().filter(|(.., across)| *across > 0);
+            let dispatches = work.map(|(pipeline, bindings, across)| Dispatch {
+                pipeline: *pipeline,
+                bindings: *bindings,
+                groups: [*across, 1],
+            });
+            steps.compute(name, dispatches);
+        }
         Ok(())
     }
 
@@ -1035,6 +1055,7 @@ impl Crowd {
             own.blocks.buffer,
             own.order.buffer,
             own.numbers.buffer,
+            buffers.there.buffer,
         ];
         let resources = resources.map(Resource::Buffer);
         let bindings = own.groups.get(device, self.pipelines.look, &resources)?;

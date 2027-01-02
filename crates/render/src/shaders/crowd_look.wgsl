@@ -35,6 +35,8 @@ struct Batch { first: u32, count: u32, indices: u32, pad: u32 }
 @group(0) @binding(6) var<storage, read_write> blocks: array<u32>;
 @group(0) @binding(7) var<storage, read_write> order: array<u32>;
 @group(0) @binding(8) var<storage, read_write> numbers: array<u32>;
+// A bit for each of 32 parts that is drawn at all
+@group(0) @binding(9) var<storage, read> there: array<u32>;
 
 fn outside(room: Room) -> bool {
     for (var i = 0u; i < 6u; i++) {
@@ -53,20 +55,17 @@ fn outside(room: Room) -> bool {
         return;
     }
     let first = id.x * 32u;
-    var drawn = 0u;
+    var left = there[id.x];
     if counts.w == 1u {
-        drawn = words[id.x].x;
+        left &= ~words[id.x].x;
     }
     var seen = 0u;
-    for (var i = 0u; i < 32u; i++) {
-        if first + i >= counts.x {
-            break;
-        }
-        if ((drawn >> i) & 1u) == 0u {
-            let room = rooms[list[first + i]];
-            if room.center.w != 0.0 && !outside(room) && !hidden(room.center.xyz, room.extent.xyz) {
-                seen |= 1u << i;
-            }
+    while left != 0u {
+        let i = firstTrailingBit(left);
+        left &= left - 1u;
+        let room = rooms[list[first + i]];
+        if !outside(room) && !hidden(room.center.xyz, room.extent.xyz) {
+            seen |= 1u << i;
         }
     }
     words[counts.w * counts.z + id.x] = vec2u(seen, countOneBits(seen));
