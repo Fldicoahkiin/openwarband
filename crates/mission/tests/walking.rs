@@ -2,10 +2,11 @@
 
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_mission::{
-    Actions, AgentId, Arrival, Frame, Gear, Item, ItemKind, Kind, Law, Level, Mission, Origin,
-    Rulebook, STEP, Side,
+    Actions, AgentId, Arrival, Frame, Gear, Ground, Item, ItemKind, Kind, Law, Level, Mission,
+    Origin, Rulebook, STEP, Side, Touch,
 };
 use std::{
+    cell::Cell,
     f32::consts::{FRAC_PI_2, PI},
     sync::Arc,
 };
@@ -266,6 +267,55 @@ fn whoever_must_not_move_stays_and_the_others_go_around_him() {
     field.step(4.0);
     assert_eq!(field.at(fixed), Vec3::ZERO);
     assert!(field.at(walks).y > 2.0, "{}", field.at(walks));
+}
+
+/// A floor at this height, which says how often anybody has walked on it.
+struct Floor {
+    high: f32,
+    changes: u64,
+    walks: Cell<usize>,
+}
+
+impl Ground for Floor {
+    fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
+        self.walks.set(self.walks.get() + 1);
+        (foot + way).with_z(self.high)
+    }
+
+    fn changes(&self) -> Option<u64> {
+        Some(self.changes)
+    }
+
+    fn touches(&self, _: Vec3, _: Vec3) -> Option<Touch> {
+        None
+    }
+
+    fn terrain(&self, _: Vec2) -> Option<f32> {
+        None
+    }
+}
+
+#[test]
+fn whoever_stands_still_asks_for_the_ground_again_when_it_or_he_has_changed() {
+    let mut field = Field::new();
+    let stands = field.man(0.0, 0.0);
+    let mut floor = Floor { high: 0.0, changes: 1, walks: Cell::new(0) };
+    let steps = |field: &mut Field, floor: &Floor| {
+        (0..10).for_each(|_| field.0.step(floor));
+        floor.walks.take()
+    };
+    assert_eq!(steps(&mut field, &floor), 1);
+    assert_eq!(steps(&mut field, &floor), 0);
+    // The floor goes up.
+    (floor.high, floor.changes) = (0.5, 2);
+    assert_eq!(steps(&mut field, &floor), 2);
+    assert_eq!(field.at(stands).z, 0.5);
+    // He gets larger.
+    field.0.walking.radius *= 2.0;
+    assert_eq!(steps(&mut field, &floor), 1);
+    // He goes, and stands still somewhere else.
+    field.go(stands, 0.0, 1.0);
+    assert_eq!(steps(&mut field, &floor), 10);
 }
 
 #[test]

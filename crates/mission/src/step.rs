@@ -694,7 +694,8 @@ impl Mission {
         floats.sort_unstable();
         let mut lists = std::mem::take(&mut self.lists);
         // Whoever has stood in the same place before stays there, as long as nothing has changed.
-        let (radius, changes) = (self.walking.radius, ground.changes());
+        let radius = self.walking.radius;
+        let changes = ground.changes().map(|changes| (changes, radius));
         if changes.is_none() || lists.rested != changes {
             lists.rests.clear();
             lists.rested = changes;

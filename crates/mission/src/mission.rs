@@ -260,9 +260,10 @@ pub struct Mission {
 pub(crate) struct Lists {
     /// What becomes of everybody who walks by himself, and where he wants to go.
     pub gaits: Vec<Gait>,
-    /// Where everybody stands who has not gone anywhere, and for which [`crate::Ground::changes`]. He stays there.
+    /// Where everybody stands who has not gone anywhere, and the [`crate::Ground::changes`] and the radius of people with which
+    /// that was found out. He stays there as long as both are the same.
     pub rests: Vec<Option<Vec3>>,
-    pub rested: Option<u64>,
+    pub rested: Option<(u64, f32)>,
     /// The numbers of everybody, what is known about each of them, and who is alive.
     pub numbers: Vec<AgentId>,
     pub glances: Vec<Glance>,
