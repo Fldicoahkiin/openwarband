@@ -477,6 +477,8 @@ impl Mission {
         } else {
             let runs = walking::sprints(go, control.walks, hands_rest, false, false);
             own.runs_for = if runs { own.runs_for + seconds } else { 0.0 };
+            // Whoever has him under control again falls by himself.
+            own.pushed_by = own.pushed_by.filter(|_| pushed);
             own.fallen = walking::fallen(own.fallen, 0.0, seconds);
             let now = match () {
                 () if slides => walking::slides(body.speed.xy(), seconds),

@@ -928,6 +928,26 @@ fn a_kick_meets_somebody_once_and_makes_him_stumble() {
 }
 
 #[test]
+fn a_fall_is_the_fault_of_whoever_has_just_pushed_him() {
+    let by = |later: f32| {
+        let mut mission = duel(0.8, &[SWORD], &[SWORD]);
+        mission.agents.controls[0].kicks = true;
+        while go(&mut mission, STEP).is_empty() {}
+        mission.agents.controls[0].kicks = false;
+        go(&mut mission, later);
+        // Twelve metres above the ground.
+        mission.agents.bodies[1].at.z = 12.0;
+        mission.agents.bodies[1].lifts = Some(0.0);
+        let blows = go(&mut mission, 3.0);
+        let [(blow, _)] = blows[..] else { panic!("{blows:?}") };
+        assert!(blow.how.falls && blow.raw > 30.0, "{blow:?}");
+        blow.by
+    };
+    // He has himself under control again after 0.6 seconds.
+    assert_eq!([0.1, 1.0].map(by), [0, 1]);
+}
+
+#[test]
 fn a_strike_meets_those_whom_somebody_sees_late_where_he_sees_them() {
     let blows = |late: f32| {
         let mut mission = duel(1.1, &[SWORD], &[SWORD]);
