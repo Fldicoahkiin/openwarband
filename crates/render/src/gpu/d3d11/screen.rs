@@ -21,13 +21,17 @@ pub(super) struct ScreenEntry {
     chain: IDXGISwapChain1,
     size: [u32; 2],
     synced: bool,
-    /// Pictures need not wait for the screen.
+    /// Pictures need not wait for the screen, if they are told so.
     tearing: bool,
     /// A picture is in the chain that the window could not take yet.
     full: bool,
 }
 
 impl ScreenEntry {
+    pub(super) fn set_synced(&mut self, synced: bool) {
+        self.synced = synced;
+    }
+
     fn flags(&self) -> DXGI_SWAP_CHAIN_FLAG {
         if self.tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { DXGI_SWAP_CHAIN_FLAG(0) }
     }
@@ -52,7 +56,7 @@ impl Direct3d11 {
                     size_of::<BOOL>() as u32,
                 )
             });
-            let tearing = !desc.synced && asked.is_ok() && allowed.as_bool();
+            let tearing = asked.is_ok() && allowed.as_bool();
             let [width, height] = desc.size;
             let flags = if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32 } else { 0 };
             let info = DXGI_SWAP_CHAIN_DESC1 {
@@ -99,8 +103,11 @@ impl Direct3d11 {
                 let onto: ID3D11Texture2D = entry.chain.GetBuffer(0)?;
                 self.context.CopyResource(&onto, &picture.texture);
             }
-            let mut flags =
-                if entry.tearing { DXGI_PRESENT_ALLOW_TEARING } else { DXGI_PRESENT(0) };
+            let mut flags = if entry.tearing && !entry.synced {
+                DXGI_PRESENT_ALLOW_TEARING
+            } else {
+                DXGI_PRESENT(0)
+            };
             if !waits {
                 flags |= DXGI_PRESENT_DO_NOT_WAIT;
             }

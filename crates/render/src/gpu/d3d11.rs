@@ -1310,6 +1310,12 @@ impl Device for Direct3d11 {
         self.show_texture(screen, texture, waits)
     }
 
+    fn set_synced(&mut self, screen: Screen, synced: bool) -> Result<()> {
+        let entry = self.screens.get_mut(screen.0).ok_or_else(|| missing("screen"))?;
+        entry.set_synced(synced);
+        Ok(())
+    }
+
     fn destroy_screen(&mut self, screen: Screen) {
         self.screens.remove(screen.0);
     }

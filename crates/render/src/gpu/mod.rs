@@ -462,6 +462,8 @@ pub(crate) trait Device: Send {
     /// Copies a target into a window, after everything that has been submitted.
     /// With `waits`, it is never too early.
     fn show(&mut self, screen: Screen, texture: Texture, waits: bool) -> Result<Shown>;
+    /// Whether pictures wait for the screen from now on.
+    fn set_synced(&mut self, screen: Screen, synced: bool) -> Result<()>;
     fn destroy_screen(&mut self, screen: Screen);
     /// Tightly packed rows of the first mip level and layer.
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;

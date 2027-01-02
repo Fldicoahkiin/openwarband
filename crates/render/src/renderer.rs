@@ -1611,6 +1611,11 @@ impl Renderer {
         self.device.show(Screen(screen.0), entry.texture, waits)
     }
 
+    /// Whether a picture stays for at least one refresh of the screen from now on.
+    pub fn set_synced(&mut self, screen: ScreenId, synced: bool) -> Result<()> {
+        self.device.set_synced(Screen(screen.0), synced)
+    }
+
     pub fn destroy_screen(&mut self, screen: ScreenId) {
         self.device.destroy_screen(Screen(screen.0));
     }
