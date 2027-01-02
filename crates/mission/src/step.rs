@@ -372,6 +372,12 @@ pub fn take_part() {
     let _ = rayon::ThreadPoolBuilder::new().use_current_thread().build_global();
 }
 
+/// The largest whole number that is no larger than this. It takes less time than [`f32::floor`], which not every processor has.
+pub(crate) fn whole(v: f32) -> i32 {
+    let near = v as i32;
+    near.saturating_sub(i32::from(v < near as f32))
+}
+
 /// As many as one core gets at least. Fewer are done sooner than another one is woken up.
 const SHARE: usize = 64;
 
@@ -559,7 +565,7 @@ impl Squares {
     }
 
     fn square(&self, at: Vec3) -> [i32; 2] {
-        [at.x, at.y].map(|v| (v / self.wide).floor() as i32)
+        [at.x, at.y].map(|v| whole(v / self.wide))
     }
 
     /// Those in the squares around, always in the same order. Nobody within `wide` is left out.
@@ -680,12 +686,11 @@ impl Mission {
             if self.agents.bodies[id].lifts.is_none() && self.goes_by_himself(id) {
                 self.leap(id);
             }
-            let floats = self.agents.there[id] && self.agents.bodies[id].lifts.is_some();
-            if floats {
-                self.float(id, ground, seconds * self.agents.pace(id));
-            }
-            floats
+            self.agents.there[id] && self.agents.bodies[id].lifts.is_some()
         });
+        for (id, falls) in floats.iter().zip(self.falls(&floats, ground, seconds)) {
+            self.float(*id, falls);
+        }
         floats.sort_unstable();
         let mut lists = std::mem::take(&mut self.lists);
         // Whoever has stood in the same place before stays there, as long as nothing has changed.
@@ -1122,6 +1127,12 @@ mod tests {
         // Only these are there then.
         squares.fill(&[210, 7], 2.0, place);
         assert_eq!(squares.near(at).collect::<Vec<_>>(), [210]);
+    }
+
+    #[test]
+    fn whole_numbers_are_below_what_they_come_from() {
+        let all = [0.0, 0.5, 1.0, 7.9, -0.0, -0.1, -1.0, -1.5, 1e-30, -1e-30, 3e9, -3e9];
+        assert_eq!(all.map(whole), all.map(|v: f32| v.floor() as i32));
     }
 
     #[test]

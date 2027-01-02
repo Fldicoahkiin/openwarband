@@ -6,7 +6,7 @@
 use crate::{
     AgentId, Blow, CONFIG, Control, Defence, Hurts, ItemType, Kind, Mission, Start, Way, damage,
     fight::How,
-    step::{for_who, those, wrap},
+    step::{each_hard, for_who, those, wrap},
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -312,8 +312,8 @@ impl Mission {
         }
         let rules = self.rules.clone();
         let squares = self.gather(BREAST + WIDE);
-        for horse in horses {
-            let Some(rider) = self.agents.riding[horse].rider else { continue };
+        let met = each_hard(&horses, |&horse| {
+            let rider = self.agents.riding[horse].rider?;
             let frame = self.agents.frame(horse);
             let breast = frame.at + frame.axes * Vec3::Y * BREAST;
             // Of several, it is the one in the first square of this size around the breast, and there the one who came first.
@@ -325,7 +325,9 @@ impl Mission {
                     && self.relation(rider, *id) < 0
             });
             let first = near.min_by_key(|(id, at)| (square(*at).to_array(), *id));
-            let Some((to, _)) = first else { continue };
+            first.map(|(to, _)| (horse, rider, frame.at, to))
+        });
+        for (horse, rider, at, to) in met.into_iter().flatten() {
             self.agents.doing[horse].charged_at = self.time;
             let raw = (rules.laws.charge.run)(self, horse, to);
             let damage = self.hurts(to, 8, (raw, Hurts::Blunt), None);
@@ -341,7 +343,7 @@ impl Mission {
                 raw,
                 damage,
                 at: theirs + Vec3::Z,
-                from: (frame.at - theirs).with_z(0.0).normalize_or(Vec3::Y),
+                from: (at - theirs).with_z(0.0).normalize_or(Vec3::Y),
                 bone: 8,
                 blocked: false,
                 beyond: damage,

@@ -8,8 +8,7 @@ use crate::{
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rest,
-    Rulebook, STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each, each_hard,
-    each_mut,
+    Rulebook, STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Walk, Way, each_hard, each_mut,
     melee::{self, Chooses},
 };
 use openwarband_script::{Keys, Machine, Pressed, Stage};
@@ -423,7 +422,7 @@ impl openwarband_mission::Ground for Walkable<'_> {
     }
 
     fn walk_all(&self, walks: &[Walk]) -> Vec<Vec3> {
-        each(walks, |walk| self.walk(walk.foot, walk.radius, walk.way))
+        each_hard(walks, |walk| self.walk(walk.foot, walk.radius, walk.way))
     }
 
     fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {

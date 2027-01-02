@@ -88,8 +88,8 @@ mission/leaps.rs	CHEST	said melee#kick	8
 mission/leaps.rs	HARD	open walking#falls	7.0
 mission/leaps.rs	MEETS	said melee#kick	0.5 0.7
 mission/leaps.rs	NEAR	own search	
+mission/leaps.rs	falls	open walking#falls	0.4 0.3
 mission/leaps.rs	find_kicks	open melee#kick	1.2
-mission/leaps.rs	float	open walking#falls	0.4 0.02 0.3 1000.0
 mission/melee.rs	BATTERED	program melee#shield	5
 mission/melee.rs	CRACKED	program melee#shield	1
 mission/melee.rs	KICKS	program melee#kick	0.1 0.6

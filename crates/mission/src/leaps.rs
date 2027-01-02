@@ -7,9 +7,9 @@ use crate::{
     fight::How,
     melee,
     shoot::GRAVITY,
-    step::{Ground, Squares, those},
+    step::{Ground, Squares, Touch, Walk, those},
 };
-use glam::{Quat, Vec3, Vec3Swizzles};
+use glam::{Quat, Vec3};
 
 /// Metres a second from which on somebody lands hard.
 const HARD: f32 = 7.0;
@@ -57,6 +57,16 @@ impl Leaps {
     }
 }
 
+/// How somebody goes on who is in the air.
+pub(crate) struct Falls {
+    /// Metres a second upwards, before and after.
+    lifts: f32,
+    falls: f32,
+    to: Vec3,
+    /// What he lands on.
+    floor: Option<Touch>,
+}
+
 impl Mission {
     /// Whether somebody stands still because he kicks.
     pub(crate) fn is_kicking(&self, id: AgentId) -> bool {
@@ -99,22 +109,40 @@ impl Mission {
         Start { choice: self.agents.origins[id].dna, blend: self.walking.blend, ..Start::default() }
     }
 
+    /// Where these get in this time, all of whom are in the air.
+    pub(crate) fn falls(&self, who: &[AgentId], ground: &dyn Ground, seconds: f32) -> Vec<Falls> {
+        let radius = self.walking.radius;
+        let walk = |id: &AgentId| {
+            let body = &self.agents.bodies[*id];
+            let over = Quat::from_rotation_z(body.yaw) * body.speed.with_z(0.0);
+            Walk { foot: body.at, radius, way: over * (seconds * self.agents.pace(*id)) }
+        };
+        let beside = ground.walk_all(&who.iter().map(walk).collect::<Vec<_>>());
+        let falls = who.iter().zip(beside).map(|(id, beside)| {
+            let (at, lifts) = (self.agents.bodies[*id].at, self.agents.bodies[*id].lifts);
+            let (lifts, seconds) = (lifts.unwrap_or(0.0), seconds * self.agents.pace(*id));
+            let falls = lifts - GRAVITY * seconds;
+            let to = beside.with_z(at.z + (lifts + falls) / 2.0 * seconds);
+            Falls { lifts, falls, to, floor: None }
+        });
+        let mut falls: Vec<Falls> = falls.collect();
+        // From his knees, so that he lands on what he has jumped upon.
+        let line = |own: &Falls| [own.to + Vec3::Z * 0.4, own.to - Vec3::Z * 0.02];
+        let lines: Vec<[Vec3; 2]> = falls.iter().filter(|own| own.lifts <= 0.0).map(line).collect();
+        let floors = ground.touch_all(&lines);
+        for (own, floor) in falls.iter_mut().filter(|own| own.lifts <= 0.0).zip(floors) {
+            own.floor = floor.filter(|floor| floor.normal.z > 0.3);
+        }
+        falls
+    }
+
     /// Lets somebody who is in the air fly on, as fast as he was over the ground, until he lands.
-    pub(crate) fn float(&mut self, id: AgentId, ground: &dyn Ground, seconds: f32) {
-        let Some(lifts) = self.agents.bodies[id].lifts else { return };
+    pub(crate) fn float(&mut self, id: AgentId, own: Falls) {
+        let Falls { lifts, falls, to, floor } = own;
         let look = self.agents.controls[id].look;
-        let (radius, alive) = (self.walking.radius, self.agents.is_alive(id));
+        let alive = self.agents.is_alive(id);
         let body = &mut self.agents.bodies[id];
         body.look = if alive { look } else { body.look };
-        let over = Quat::from_rotation_z(body.yaw) * body.speed.with_z(0.0) * seconds;
-        let beside = ground.walk(body.at, radius, over).xy();
-        let falls = lifts - GRAVITY * seconds;
-        let to = beside.extend(body.at.z + (lifts + falls) / 2.0 * seconds);
-        // From his knees, so that he lands on what he has jumped upon.
-        let floor = (lifts <= 0.0)
-            .then(|| ground.touches(to + Vec3::Z * 0.4, to - Vec3::Z * 0.02))
-            .flatten()
-            .filter(|floor| floor.normal.z > 0.3);
         body.speed.z = lifts;
         let Some(floor) = floor else {
             (body.at, body.lifts) = (to, Some(falls));

@@ -8,7 +8,7 @@ use crate::{
     Act, AgentId, Attack, Carry, Control, DIVISIONS, Frame, Ground, Handled, ItemType, Kind,
     Mission, Orders, Rule, Status, TEAMS, WEAPON_SLOTS, Way, itp, ride, rules,
     shoot::{LANES, flat},
-    step::{Plans, SOME, Squares, among, each, each_hard, with},
+    step::{Plans, SOME, Squares, among, each, each_hard, whole, with},
 };
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -518,7 +518,7 @@ impl Field {
         self.known.clear();
         self.count = 0;
         for (id, team, place, is_alarmed) in people {
-            let at = [place.x, place.y].map(|v| (v / WIDE).floor() as i32);
+            let at = [place.x, place.y].map(|v| whole(v / WIDE));
             let square = *self.known.entry((at, team)).or_insert_with(|| {
                 if self.count == self.all.len() {
                     self.all.push(Square::default());
@@ -1081,19 +1081,17 @@ impl Mission {
         let mut least = taken.clone();
         due.iter().filter_map(|id| target(self, *id)).for_each(|other| least[other] -= 1);
         let shares = self.thinking.shares;
-        let about: Vec<_> = due.iter().zip(places.into_iter().zip(lanes)).collect();
-        let thought = each_hard(&about, |&(&id, (place, lane))| {
+        let about: Vec<_> = due.iter().zip(&places).collect();
+        let thought = each_hard(&about, |&(&id, place)| {
             let nearest = self.enemies_of(id, field, &least);
             let own = target(self, id);
             let others = |other: AgentId| taken[other] - u32::from(own == Some(other));
             let usual = nearest.best(|other| others(other) as f32 * shares).flatten();
-            let decision = self.decides(id, usual, place);
-            let way = self.way_of(id, &decision, lane);
-            (nearest, decision, way)
+            (nearest, self.decides(id, usual, *place))
         });
-        for ((&id, (place, lane)), (nearest, mut decision, mut way)) in
-            about.into_iter().zip(thought)
-        {
+        // Each one counts those who have decided before him.
+        let mut decided = Vec::with_capacity(due.len());
+        for ((&id, place), (nearest, mut decision)) in about.into_iter().zip(thought) {
             if let Some(before) = target(self, id) {
                 taken[before] -= 1;
             }
@@ -1101,13 +1099,17 @@ impl Mission {
                 .best(|other| taken[other] as f32 * shares)
                 .unwrap_or_else(|| self.enemies_of(id, field, &taken).first());
             if usual != decision.usual {
-                decision = self.decides(id, usual, place);
-                way = self.way_of(id, &decision, lane);
+                decision = self.decides(id, usual, *place);
             }
-            self.decide(id, decision, lane, way);
-            if let Some(after) = target(self, id) {
+            if let Some(after) = decision.target {
                 taken[after] += 1;
             }
+            decided.push((id, decision));
+        }
+        let about: Vec<_> = decided.iter().zip(&lanes).collect();
+        let ways = each_hard(&about, |((id, own), lane)| self.way_of(*id, own, **lane));
+        for (((id, decision), lane), way) in decided.into_iter().zip(lanes).zip(ways) {
+            self.decide(id, decision, lane, way);
         }
         self.lists.taken = taken;
     }
