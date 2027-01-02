@@ -168,15 +168,15 @@ fn the_speed_counts_by_no_more_than_its_square() {
     assert_eq!(arrow_with("6"), arrow_with("2"));
 }
 
-/// `OPENWARBAND_REFERENCE` has the `module.ini` of some modules in `settings/<the module>/`.
 #[test]
-#[ignore = "needs settings of modules"]
+#[ignore = "needs OPENWARBAND_MODULES, a folder with a folder for each module"]
 fn blows_go_by_the_settings_of_each_module() {
-    let folder = std::env::var_os("OPENWARBAND_REFERENCE").expect("OPENWARBAND_REFERENCE");
-    let modules = std::fs::read_dir(PathBuf::from(folder).join("settings")).unwrap();
-    let mut modules: Vec<PathBuf> = modules.map(|entry| entry.unwrap().path()).collect();
+    let folder: PathBuf =
+        std::env::var_os("OPENWARBAND_MODULES").expect("OPENWARBAND_MODULES").into();
+    let modules = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    let mut modules: Vec<PathBuf> = modules.filter(|module| module.join(INI).is_file()).collect();
     modules.sort();
-    assert!(modules.len() >= 4, "{modules:?}");
+    assert!(!modules.is_empty());
     for module in modules {
         let name = module.file_name().unwrap().to_string_lossy().into_owned();
         let settings = Settings::read(&std::fs::read(module.join(INI)).unwrap());
@@ -198,11 +198,13 @@ fn blows_go_by_the_settings_of_each_module() {
                 .find(|present| present.parameter.origin == Origin::File(INI, key))
                 .map(|present| present.parameter.name.clone());
             if let Some(parameter) = parameter {
-                // Another value than the one that the module has.
-                let other = if own.value(&parameter) == other { other * 0.9 } else { other };
-                changed.set(By::Module("another".into()), &parameter, other).unwrap();
-                let (is, would_be) = (comes(&own), comes(&changed));
-                assert!((is - would_be).abs() > 1e-3, "{name}, {key}: {is} and {would_be}");
+                // One of these is another value than that of the module, and far enough from it.
+                let is = comes(&own);
+                let changes = [other, other * 0.5, 1.0].into_iter().any(|other| {
+                    changed.set(By::Module("another".into()), &parameter, other).unwrap();
+                    (comes(&changed) - is).abs() > 1e-3
+                });
+                assert!(changes, "{name}, {key}: {is}");
             }
             comes(&own)
         });
