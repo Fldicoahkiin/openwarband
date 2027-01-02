@@ -671,13 +671,12 @@ fn a_quiver_may_say_that_it_holds_less_than_nothing() {
 }
 
 #[test]
-fn strength_adds_health_up_to_fifty_points() {
+fn each_point_of_strength_adds_one_of_health() {
     let health = |strength: i64, ironflesh: i64| {
         let mut troop =
             Troop { attributes: vec![strength], skills: vec![0; 42], ..Troop::default() };
         troop.skills[36] = ironflesh;
         troop.most_health(&Default::default())
     };
-    // As `store_troop_health` tells it in the original.
-    assert_eq!([health(0, 0), health(7, 5), health(30, 10), health(63, 10)], [35, 52, 85, 105]);
+    assert_eq!([health(0, 0), health(7, 5), health(30, 10), health(63, 10)], [35, 52, 85, 118]);
 }

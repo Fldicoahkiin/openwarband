@@ -99,7 +99,7 @@ impl Troop {
     }
 
     pub fn most_health(&self, rules: &Rules) -> i64 {
-        let strength = self.attributes.first().copied().unwrap_or(0).min(rules.health_strength);
+        let strength = self.attributes.first().copied().unwrap_or(0);
         rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
     }
 

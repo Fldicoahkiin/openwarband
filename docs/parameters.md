@@ -413,7 +413,6 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `troop.gold_teaches_most` | 114 | 0, 10000 | not compared with the original yet | The same at most. |
 | `troop.health` | 35 | 1, 10000 | fixed in the program of the original | Health of somebody without any strength or skill. Each point of strength adds one. |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | `skl_ironflesh` in `skills.txt` of the original | What each level of ironflesh adds to it. |
-| `troop.health_strength` | 50 | 0, 10000 | measured, its rule is still missing | Strength beyond this adds no more health. |
 | `troop.proficiencies_by_agility` | 5 | 0, 1000 | `ui_explanation_agility` in `ui.csv` of the original | Weapon points that come with a point spent on agility. |
 | `troop.proficiencies_by_level` | 10 | 0, 1000 | `weapon_points_per_level` in `module.ini` of the original | The same for proficiencies. |
 | `troop.proficiency` | 60 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | How far a proficiency can rise without weapon master. |

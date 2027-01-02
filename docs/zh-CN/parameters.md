@@ -413,7 +413,6 @@
 | `troop.gold_teaches_most` | 114 | 0, 10000 | 还没有照原版核对 | 最多换百分之多少。 |
 | `troop.health` | 35 | 1, 10000 | 原版程序里写死的 | 没有任何力量和技能时的生命值。每点力量加一。 |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | 原版 `skills.txt` 里的 `skl_ironflesh` | 铁骨每一级加多少生命值。 |
-| `troop.health_strength` | 50 | 0, 10000 | 量出来的，还没有换成规则 | 力量超过这个数，生命值不再增加。 |
 | `troop.proficiencies_by_agility` | 5 | 0, 1000 | 原版 `ui.csv` 里的 `ui_explanation_agility` | 用属性点加一点敏捷，另外得几点武器点。 |
 | `troop.proficiencies_by_level` | 10 | 0, 1000 | 原版 `module.ini` 里的 `weapon_points_per_level` | 得几点熟练度。 |
 | `troop.proficiency` | 60 | 0, 1000 | 原版 `skills.txt` 里的 `skl_weapon_master` | 没有武器掌握时，熟练度最高能升到多少。 |

@@ -3,15 +3,12 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 39] = [
+pub static PARAMETERS: [Parameter; 38] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Program, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
             "没有任何力量和技能时的生命值。每点力量加一。"
         )
-    }),
-    Parameter::whole("troop.health_strength", 50.0, [0.0, 10000.0], Origin::Measured, || {
-        say!("Strength beyond this adds no more health.", "力量超过这个数，生命值不再增加。")
     }),
     Parameter::number(
         "troop.experience_of_player",
@@ -545,7 +542,6 @@ const GROUND: [(usize, &str); 10] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
     pub health: i64,
-    pub health_strength: i64,
     /// What the experience for bringing down an enemy is multiplied by: for the player, for other heroes and for soldiers.
     pub experience_by_blows: [f32; 3],
     pub health_by_ironflesh: i64,
@@ -647,7 +643,6 @@ impl Rules {
         let real = |name| parameters.value(name) as f32;
         Self {
             health: whole("troop.health"),
-            health_strength: whole("troop.health_strength"),
             experience_by_blows: [
                 "troop.experience_of_player",
                 "troop.experience_of_heroes",
