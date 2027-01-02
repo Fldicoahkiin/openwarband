@@ -72,7 +72,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             damage_to_player: 50,
-            damage_to_friends: 75,
+            damage_to_friends: 100,
             combat_ai: 2,
             campaign_ai: 2,
             combat_speed: 2,
@@ -249,7 +249,8 @@ fn switch(m: &mut Machine, v: Given, which: Choice) -> bool {
     true
 }
 
-/// What the three choices for damage mean, in hundredths. They are the same for the player and his friends.
+/// What the three choices for damage mean in operations, in hundredths. In WSE2 they are the same for the player and his
+/// party, while the original begins with half of it for the party.
 const DAMAGE: [i64; 3] = [25, 50, 100];
 
 /// The present choice, or hundredths if they are asked for.

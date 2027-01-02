@@ -234,11 +234,11 @@ mod tests {
             ..usual.clone()
         };
         let easy = Options { damage_to_player: 0, damage_to_friends: 0, ..usual.clone() };
-        assert_eq!([&usual, &hard, &easy].map(rating), [27.0, 84.0, 4.0]);
+        assert_eq!([&usual, &hard, &easy].map(rating), [33.0, 84.0, 4.0]);
         let mut campaign = Campaign::default();
         campaign.rate(1000.0, &usual);
         campaign.rate(3000.0, &hard);
-        assert_eq!(campaign.rated, [4000.0, 279_000.0]);
+        assert_eq!(campaign.rated, [4000.0, 285_000.0]);
     }
 
     /// The ten thousandth number, by the standard of C++ for `mt19937`.
