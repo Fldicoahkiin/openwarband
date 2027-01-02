@@ -3,6 +3,15 @@ mission/actions.rs	rider_turn	file header_animations.py	5 6 7 8 9 10 11
 mission/agents.rs	CARRIES	own limit	
 mission/agents.rs	ITEM_SLOTS	file header_items.py	10
 mission/agents.rs	WEAPON_SLOTS	file header_items.py	4
+mission/aiming.rs	BEFORE_HEAD	program ranged#start	0.15
+mission/aiming.rs	POINT	program ranged#flight	0.02
+mission/aiming.rs	POINTS	program ranged#flight	499
+mission/aiming.rs	begins	program ranged#start	0.1
+mission/aiming.rs	by_weapon	program ranged#accuracy	0.065 0.08 0.15 0.08
+mission/aiming.rs	errs	program ranged#accuracy	20.0 0.65 0.3 10.0 0.001 200.0 0.05 10.0 0.2
+mission/aiming.rs	goes_to	program ranged#accuracy	5.0
+mission/aiming.rs	launches	program ranged#start	0.12 0.1 0.8 0.019 0.9 0.75 1.2
+mission/aiming.rs	spread	program ranged#accuracy	65 numbers, 8af1575e
 mission/channel.rs	AT_LEAST	said animations#blending	0.01
 mission/channel.rs	NOT_SAID	said animations#blending	15.0
 mission/contact.rs	ARMS	own search	
@@ -57,6 +66,30 @@ mission/fight.rs	raise	said tables/findings#header	5 5
 mission/hands.rs	FALLS	open equipment#drop	0.6
 mission/hands.rs	WANTS	open missing	0.5
 mission/hands.rs	item_ahead	open equipment#pickup	0.2
+mission/horses.rs	AGAIN	said horses#charge	0.6
+mission/horses.rs	ALONE	said horses#speed	5
+mission/horses.rs	COUCHES	said horses#couch	6.5
+mission/horses.rs	FITS	said horses#gaits	0.01 2.1 2.0 3.9 3.8 6.3 6.2
+mission/horses.rs	HIGH	said horses#jumps	1.05 1.15
+mission/horses.rs	JUMPS	said horses#jumps	3.5 4.0 6.0
+mission/horses.rs	LONG	said horses#jumps	0.3 0.67
+mission/horses.rs	PULLS_WITH_LANCE	said horses#turning	0.7
+mission/horses.rs	SHIES	said horses#jumps	0.21
+mission/horses.rs	SLOW	said horses#speed	0.9
+mission/horses.rs	STEEPEST	said horses#jumps	40.0
+mission/horses.rs	THICK	said horses#jumps	0.35 0.4
+mission/horses.rs	full_speed	program horses#speed	0.19 0.02
+mission/horses.rs	goes	program horses#speed	0.01 0.0006 3.0 18.0 0.04 0.08
+mission/horses.rs	goes_on	said horses#couch	0.9 0.11 0.9 0.23 0.15 0.01 0.9 0.95
+mission/horses.rs	held_up	said horses#jumps	3.0 4.1 5.2
+mission/horses.rs	is_night	program ranged#accuracy	24.0
+mission/horses.rs	loses	said horses#charge	0.75 0.014 0.3 0.4
+mission/horses.rs	obeys	program horses#turning	25.0 27.0
+mission/horses.rs	pace	said horses#gaits	0.01 0.01 0.2
+mission/horses.rs	rounds	said horses#gaits	1.7 3.0 4.8 0.1
+mission/horses.rs	slope	said horses#speed	0.01 0.9 1.852 0.9 0.27 0.8 0.05 1.667 0.25 1.3 0.27
+mission/horses.rs	turns	program horses#turning	4.0 5.0
+mission/horses.rs	weather	said horses#speed	0.6 0.3 0.9 0.9
 mission/items.rs	BONUS_AGAINST_SHIELD	file header_items.py	0x400_0000
 mission/items.rs	CANT_RELOAD_ON_HORSEBACK	file header_items.py	0x10_0000
 mission/items.rs	CANT_RELOAD_WHILE_MOVING	file header_items.py	0x4000_0000_0000
@@ -264,6 +297,38 @@ mission/things.rs	felt_by	said melee#contact	80.0 1.2 0.4
 mission/things.rs	is_still	own tolerance	
 mission/things.rs	person_ahead	open equipment#use_key	0.7
 mission/things.rs	tumble	open missing	0.015 0.01 5.0
+mission/walking.rs	AIR	said walking#jump	0.002
+mission/walking.rs	CLIFF	said walking#falls	2.5 1.5 5.0
+mission/walking.rs	CLIMBS	said walking#falls	4.5
+mission/walking.rs	FLEES	program walking#speed	1.1
+mission/walking.rs	HURTS	said walking#falls	10.5 7.5 1.0 9.0 6.5 1.5
+mission/walking.rs	LANDS_HARD	said walking#falls	10.0
+mission/walking.rs	LEAPS	said walking#jump	4.5 0.6
+mission/walking.rs	STAIR	said walking#falls	0.06
+mission/walking.rs	TOO_HIGH	said walking#falls	1.5
+mission/walking.rs	TURNS	program walking#turning	6.0 3.0
+mission/walking.rs	WIDE	said walking#body	0.37 0.25
+mission/walking.rs	default	program walking#turning_multiplayer	40.0
+mission/walking.rs	fallen	said walking#falls	5.0
+mission/walking.rs	full_speed	program walking#speed	6.0 25.0 0.3 30.0 0.7 3.0 25.0 0.7 70.0 2.5 0.9
+mission/walking.rs	gains	said walking#acceleration	6.0 15.0 40.0 40.0 70.0 70.0 5.0
+mission/walking.rs	gait	said walking#legs	2.27 2.32 0.3 0.27 2.32
+mission/walking.rs	held_up	said walking#acceleration	1e-6 1e-6 9.9
+mission/walking.rs	in_hand	program walking#speed	2.5
+mission/walking.rs	lands	said walking#falls	50.0 0.35 6.0 7.0
+mission/walking.rs	makes_way	said walking#body	0.4
+mission/walking.rs	most	program walking#turning_multiplayer	20.0 40.0 7.0 16.0 14.0 7.0 11.0 16.0 15.0 0.1 60.0 0.1
+mission/walking.rs	rounds	said walking#legs	1.5 2.1 30.0 30.0 0.1 0.7 1.8
+mission/walking.rs	settles	program walking#falls	0.3 0.3 1e-3 5.0 0.7 1e-3
+mission/walking.rs	slides	said walking#balance	0.75
+mission/walking.rs	slope	program walking#speed	0.05 0.01 0.6 0.3 0.3 0.8 0.3 0.7 0.05 0.2
+mission/walking.rs	speed	program walking#speed	0.1 0.9 0.95 2.25
+mission/walking.rs	sprint	program walking#speed	0.2 0.2
+mission/walking.rs	stairs	program walking#speed	1e-4 0.2 1e-4 0.7
+mission/walking.rs	turned	program walking#turning	5.0
+mission/walking.rs	turns	program walking#turning_multiplayer	5.0 4.0 30.0 13.0 10.0
+mission/walking.rs	wanted	program walking#input	0.0015 0.7 0.6 0.9 0.75 0.85 0.8 0.6
+mission/walking.rs	wet	program walking#speed	0.4 0.9
 parameter	agent.aside	open walking#speed	0.83
 parameter	agent.aslant	open walking#speed	0.85
 parameter	agent.backwards	open walking#speed	0.75

@@ -8,6 +8,7 @@
 
 mod actions;
 mod agents;
+pub mod aiming;
 mod book;
 mod channel;
 mod contact;
@@ -16,6 +17,7 @@ mod dress;
 mod extras;
 mod fight;
 mod hands;
+pub mod horses;
 mod items;
 mod law;
 mod leaps;
@@ -34,6 +36,7 @@ mod shoot;
 mod skeleton;
 mod step;
 mod things;
+pub mod walking;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
 pub use agents::{
