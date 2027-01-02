@@ -148,7 +148,8 @@ fn what_other_limits_open_and_close() {
                         let size = heights.size().as_dvec2();
                         let name = &about.name;
                         assert!(low.x > 23.0 && low.y > 23.0, "{name}: {low}");
-                        assert!(high.x < size.x - 23.0 && high.y < size.y - 23.0, "{name}: {high}");
+                        // The outer wall on these sides is 20 to 24 metres from the end of the ground.
+                        assert!(high.x < size.x - 20.0 && high.y < size.y - 20.0, "{name}: {high}");
                     }
                     let mut sums = sums.lock().unwrap();
                     for (sum, more) in

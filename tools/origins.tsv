@@ -495,6 +495,7 @@ play/scene/solid.rs	UNEVEN	own search
 play/scene/solid.rs	new	own search	
 play/scene/walk.rs	AT_ONCE	own tolerance	
 play/scene/walk.rs	CRACK	own tolerance	
+play/scene/walk.rs	NEAR	own search	
 play/scene/walk.rs	PIECE	own search	
 play/scene/walk.rs	TOUCHING	own tolerance	
 play/scene/walk.rs	WIDE	said walking#body	0.25 0.05

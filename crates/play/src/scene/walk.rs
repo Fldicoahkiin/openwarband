@@ -184,14 +184,30 @@ impl Walker {
         }
         let (foot, wall) = self.slide(scene, foot, way, pace.floats);
         let down = if pace.floats { 0.0 } else { pace.drops + (foot.z - before.z).max(0.0) };
-        let Some(ground) = self.ground(scene, foot, down) else {
-            return Walk { foot, ground: None, wall };
-        };
-        let lower = foot.z - ground.height;
-        if lower <= 0.0 {
-            return self.stands(foot, before.z, ground, pace, wall);
+        match self.ground(scene, foot, down) {
+            Some(ground) => self.stands(foot, before.z, ground, pace, wall),
+            None => match self.held(scene, foot) {
+                Some(ground) => {
+                    Walk { foot: foot.with_z(ground.height), ground: Some(ground), wall }
+                }
+                None => Walk { foot, ground: None, wall },
+            },
         }
-        self.stands(foot, before.z, ground, pace, wall)
+    }
+
+    /// What holds it up that has no ground under its middle: edges on two sides of a gap that is too narrow for it. From a single
+    /// one it slides off.
+    fn held(&self, scene: &Near, foot: DVec3) -> Option<Ground> {
+        /// Metres down in which it has to touch something, and aside in which something else has to be.
+        const NEAR: [f64; 2] = [0.05, 0.03];
+        let [down, aside] = NEAR;
+        let hit = self.sweep(scene, foot, DVec3::NEG_Z * down).filter(|hit| hit.normal.z > 0.0)?;
+        let at = foot - DVec3::Z * (down * hit.share);
+        // It does not climb the other one for that.
+        let flat = Self { steepest: 0.0, ..*self };
+        let (to, _) = flat.slide(scene, at, level(hit.normal) * aside, false);
+        let Hit { normal, material, part, .. } = hit;
+        (to.distance(at) < aside / 2.0).then_some(Ground { height: at.z, normal, material, part })
     }
 
     /// Goes as far as it can, then on along what is in the way. Nothing holds it back there.
@@ -470,6 +486,21 @@ mod tests {
         let all = runs(&scene, &person(), DVec3::X * 0.1, DVec2::X * 3.5, 1.5);
         assert!(all.iter().all(|walk| walk.wall.is_none() && walk.ground.is_some()));
         assert!(all.iter().all(|walk| walk.foot.z > -0.11), "{:?}", all.last());
+    }
+
+    #[test]
+    fn two_edges_hold_up_whoever_does_not_fit_between_them_and_one_does_not() {
+        let mut scene = Scene::default();
+        block(&mut scene, [-3.0, -3.0, 0.0], [-0.2, 3.0, 1.0]);
+        let falls = |scene: &Scene| scene.walk(DVec3::Z * 1.5, &Walker::default(), DVec3::Z * -3.0);
+        let walk = falls(&scene);
+        assert!(walk.ground.is_none() && walk.foot.z < 0.0 && walk.foot.x > 0.0, "{walk:?}");
+        // Both are 0.2 metres from his middle. The line in his body is 0.3 metres from them then, which is 0.224 above them,
+        // and it begins 0.75 metres above his feet.
+        block(&mut scene, [0.2, -3.0, 0.0], [3.0, 3.0, 1.0]);
+        let walk = falls(&scene);
+        let high = 1.0 + (0.09f64 - 0.04).sqrt() - 0.75;
+        assert!(walk.ground.is_some() && (walk.foot.z - high).abs() < 1e-3, "{walk:?} {high}");
     }
 
     #[test]
